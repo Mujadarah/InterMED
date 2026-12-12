@@ -145,6 +145,18 @@ describe('credential shape detector', () => {
       expect(findCredentialShape(source), source).toBeNull();
   });
 
+  it('permits npm SHA-512 integrity values only in validated lockfile context', () => {
+    const digest = Buffer.alloc(64, 255).toString('base64');
+    const lockEntry = JSON.stringify({ integrity: `sha512-${digest}` });
+    expect(findCredentialShape(lockEntry, { npmLockfile: true })).toBeNull();
+    expect(findCredentialShape(lockEntry)).toBe('long base64 secret');
+    expect(
+      findCredentialShape(JSON.stringify({ value: `sha512-${digest}` }), {
+        npmLockfile: true,
+      }),
+    ).toBe('long base64 secret');
+  });
+
   it('still flags the same digest away from any public value marker', () => {
     expect(findCredentialShape(`const leaked = '${syntheticDigest}';`)).toBe(
       'long hexadecimal secret',
@@ -202,7 +214,11 @@ describe('secret scan', () => {
   it('finds no credential-shaped strings in the scanned files', async () => {
     for (const path of scannedFiles) {
       const source = await readTextFile(path);
-      expect(findCredentialShape(source), path).toBeNull();
+      const npmLockfile =
+        /^infra\/appwrite\/toolchain-lock\/(?:linux-x64|win32-x64)\/package-lock\.json$/.test(
+          path,
+        );
+      expect(findCredentialShape(source, { npmLockfile }), path).toBeNull();
     }
   });
 

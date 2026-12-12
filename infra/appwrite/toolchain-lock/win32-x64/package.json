@@ -1,0 +1,9 @@
+{
+  "name": "intermed-appwrite-toolchain-win32-x64",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "node-win-x64": "24.21.0",
+    "npm": "11.19.0"
+  }
+}
