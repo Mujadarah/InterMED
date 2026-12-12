@@ -2,6 +2,7 @@ import { createHash, webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { expect, it, vi } from 'vitest';
 import type { ShellRelease } from './shell-build';
+import { maxInstallConcurrency } from './shell-budget';
 import { renderWorker } from './worker';
 
 const origin = 'https://shell.example';
@@ -270,6 +271,146 @@ it('deletes partial candidate writes when a later download fails', async () => {
     )
     .mockRejectedValueOnce(new Error('offline'));
   await expect(env.dispatch('install')).rejects.toThrow('offline');
+  expect(env.stores.has(prefix + version)).toBe(false);
+  expect(env.client.postMessage).toHaveBeenCalledWith({
+    type: 'SHELL_UPDATE_FAILED',
+  });
+});
+
+it('fetches shell assets concurrently up to maxInstallConcurrency while preserving fetch order', async () => {
+  const assetBodies = new Map(bodies);
+  const assets = [...release.assets];
+  for (let i = assets.length; i < 16; i++) {
+    const url = '/assets/pool-' + i + '.js';
+    const body = '/* synthetic pool asset ' + i + ' */';
+    assetBodies.set(url, body);
+    assets.push({
+      url,
+      hash: createHash('sha256').update(body).digest('hex'),
+      type: 'javascript',
+    });
+  }
+  const env = worker({ version, assets }, assetBodies);
+  let inFlight = 0;
+  let maxConcurrent = 0;
+  const deferred: { path: string; resolve: (response: Response) => void }[] =
+    [];
+  env.fetch.mockImplementation((input: WorkerRequest) => {
+    const path = new URL(input.url).pathname;
+    inFlight++;
+    maxConcurrent = Math.max(maxConcurrent, inFlight);
+    return new Promise<Response>((resolve) => {
+      deferred.push({
+        path,
+        resolve: (response) => {
+          inFlight--;
+          resolve(response);
+        },
+      });
+    });
+  });
+
+  const installPromise = env.dispatch('install');
+  await vi.waitFor(() => {
+    expect(deferred.length).toBeGreaterThanOrEqual(maxInstallConcurrency);
+  });
+  expect(inFlight).toBe(maxInstallConcurrency);
+
+  while (deferred.length > 0) {
+    const wave = deferred.splice(0, deferred.length);
+    for (const entry of wave) {
+      entry.resolve(
+        new Response(assetBodies.get(entry.path), {
+          headers: {
+            'content-type': entry.path.endsWith('.html')
+              ? 'text/html'
+              : entry.path.endsWith('.css')
+                ? 'text/css'
+                : 'text/javascript',
+          },
+        }),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  await installPromise;
+  expect(maxConcurrent).toBeGreaterThan(1);
+  expect(maxConcurrent).toBeLessThanOrEqual(maxInstallConcurrency);
+  expect(maxConcurrent).toBe(maxInstallConcurrency);
+  expect(
+    env.fetch.mock.calls.map(([value]) => new URL(value.url).pathname),
+  ).toEqual(assets.map(({ url }) => url));
+  expect(await env.message('SHELL_STATUS')).toHaveBeenCalledWith(
+    expect.objectContaining({ ready: true, version, fallback: false }),
+  );
+});
+
+it('rolls back cleanly without late cache writes when a concurrent fetch fails mid-wave', async () => {
+  const assetBodies = new Map(bodies);
+  const assets = [...release.assets];
+  for (let i = assets.length; i < 10; i++) {
+    const url = '/assets/rollback-' + i + '.js';
+    const body = '/* synthetic rollback asset ' + i + ' */';
+    assetBodies.set(url, body);
+    assets.push({
+      url,
+      hash: createHash('sha256').update(body).digest('hex'),
+      type: 'javascript',
+    });
+  }
+  const env = worker({ version, assets }, assetBodies);
+  const deferred: {
+    path: string;
+    resolve: (response: Response) => void;
+    reject: (reason: Error) => void;
+  }[] = [];
+  env.fetch.mockImplementation((input: WorkerRequest) => {
+    const path = new URL(input.url).pathname;
+    return new Promise<Response>((resolve, reject) => {
+      deferred.push({ path, resolve, reject });
+    });
+  });
+
+  const installPromise = env.dispatch('install');
+  await vi.waitFor(() => {
+    expect(deferred).toHaveLength(maxInstallConcurrency);
+  });
+
+  const candidateCache = env.stores.get(prefix + version);
+  expect(candidateCache).toBeDefined();
+
+  // Fail one in-flight fetch while sibling fetches are still pending.
+  let settled = false;
+  void installPromise.catch(() => {
+    settled = true;
+  });
+  deferred[1]!.reject(new Error('mid-wave network drop'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(settled).toBe(false);
+  expect(env.fetch).toHaveBeenCalledTimes(maxInstallConcurrency);
+
+  // Settle all remaining sibling fetches with valid responses.
+  for (const [index, entry] of deferred.entries()) {
+    if (index === 1) continue;
+    entry.resolve(
+      new Response(assetBodies.get(entry.path), {
+        headers: {
+          'content-type': entry.path.endsWith('.html')
+            ? 'text/html'
+            : entry.path.endsWith('.css')
+              ? 'text/css'
+              : 'text/javascript',
+        },
+      }),
+    );
+  }
+
+  await expect(installPromise).rejects.toThrow('mid-wave network drop');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(env.fetch).toHaveBeenCalledTimes(maxInstallConcurrency);
+  expect(candidateCache!.put).not.toHaveBeenCalled();
   expect(env.stores.has(prefix + version)).toBe(false);
   expect(env.client.postMessage).toHaveBeenCalledWith({
     type: 'SHELL_UPDATE_FAILED',

@@ -4,12 +4,15 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { presentField } from '@intermed/domain';
+import { presentField, toMedicationSearchIndexEntry } from '@intermed/domain';
 import { product } from '../../../tests/domain/builders';
 import { developmentShell } from './application/shell';
 import { Bootstrap } from './Bootstrap';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.title = '';
+});
 it('shows an accessible startup error for invalid configuration without leaking values', () => {
   render(
     <MemoryRouter>
@@ -23,6 +26,9 @@ it('shows an accessible startup error for invalid configuration without leaking 
     'synthetic-invalid-value',
   );
   expect(screen.getByText('Development · Not for clinical use')).toBeVisible();
+  expect(document.title).toBe(
+    'Configuration unavailable · InterMED · Development',
+  );
 });
 
 it.each(['/', '/status'])(
@@ -85,17 +91,19 @@ it('reuses the search service and in-memory index across Bootstrap renders', asy
     recordCounts: { products: 1 },
     synthetic: true,
   };
-  const searchRecords = vi.fn(async () => [
-    {
-      product: product('SP-FICTIVOL', 'Fictivol', {
-        strengthText: presentField('250 mg'),
-      }),
-      ingredientNames: ['Fictivolinum'],
-      atcCodes: ['SYN-SP-FICTIVOL'],
-      dosageFormName: 'fictional tablet',
-      manufacturerNames: ['Synthetica Laboratories'],
-    },
+  const record = {
+    product: product('SP-FICTIVOL', 'Fictivol', {
+      strengthText: presentField('250 mg'),
+    }),
+    ingredientNames: ['Fictivolinum'],
+    atcCodes: ['SYN-SP-FICTIVOL'],
+    dosageFormName: 'fictional tablet',
+    manufacturerNames: ['Synthetica Laboratories'],
+  };
+  const searchIndexEntries = vi.fn(async () => [
+    toMedicationSearchIndexEntry(record),
   ]);
+  const searchRecordsByIds = vi.fn(async () => [record]);
   const release = vi.fn();
   const localStore = {
     getState: vi.fn(() => state),
@@ -105,7 +113,8 @@ it('reuses the search service and in-memory index across Bootstrap renders', asy
     },
     openReader: vi.fn(async () => ({
       generationId: generation.generationId,
-      searchRecords,
+      searchIndexEntries,
+      searchRecordsByIds,
       release,
     })),
   };
@@ -139,6 +148,7 @@ it('reuses the search service and in-memory index across Bootstrap renders', asy
   ).toBeVisible();
 
   expect(localStore.openReader).toHaveBeenCalledOnce();
-  expect(searchRecords).toHaveBeenCalledOnce();
-  expect(release).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).toHaveBeenCalledOnce();
+  expect(searchRecordsByIds).toHaveBeenCalledOnce();
+  expect(localStore.subscribe).toHaveBeenCalled();
 });
