@@ -97,6 +97,10 @@ interface StagePortsShape {
 }
 
 interface PublishPortsShape {
+  readBaseline: (expected?: {
+    baselineVersionId: string | null;
+    baselineFingerprint: string | null;
+  }) => ReturnType<StagePortsShape['readBaseline']>;
   readPublishedBundleFile: (
     datasetVersionId: string,
     fileName: string,
@@ -916,6 +920,48 @@ describe('baseline reads', () => {
     seedBaseline(harness, `sha256:${'9'.repeat(64)}`);
     await expect(bridge.ports.readBaseline()).rejects.toThrow(/verif/i);
     harness.dispose();
+  });
+
+  it('does not fetch an artifact when the published identity already rejects a stale approval', async () => {
+    const harness = createHarness();
+    try {
+      const current = `sha256:${'9'.repeat(64)}`;
+      seedBaseline(harness, current);
+      const bridge = publishBridge(harness);
+      await expect(
+        bridge.ports.readBaseline({
+          baselineVersionId: 'approved-older-version',
+          baselineFingerprint: null,
+        }),
+      ).resolves.toEqual({
+        baselineVersionId: 'base-1',
+        baselineFingerprint: current,
+      });
+      expect(
+        harness.rest.calls.some((call: { path: string }) =>
+          /\/dataset-bundles\/rows|\/files\/.*\/download/.test(call.path),
+        ),
+      ).toBe(false);
+    } finally {
+      harness.dispose();
+    }
+  });
+
+  it('still verifies the artifact when the approved identity matches', async () => {
+    const harness = createHarness();
+    try {
+      const current = `sha256:${'9'.repeat(64)}`;
+      seedBaseline(harness, current);
+      const bridge = publishBridge(harness);
+      await expect(
+        bridge.ports.readBaseline({
+          baselineVersionId: 'base-1',
+          baselineFingerprint: current,
+        }),
+      ).rejects.toThrow(/verif/i);
+    } finally {
+      harness.dispose();
+    }
   });
 
   it('reports an empty baseline when nothing is published', async () => {
