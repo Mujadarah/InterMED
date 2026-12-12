@@ -80,3 +80,83 @@ it('adds product ids when source product ids also collide', () => {
     makeProduct('PRODUCT-B', 'Fictivol').id,
   ]);
 });
+
+it('builds concise summaries and aria-labels without repeating Not provided by source', () => {
+  const [active, unresolved] = createDisambiguatedSearchResults([
+    candidate('SP-ACTIVE', {
+      strengthText: presentField('500 mg'),
+      route: presentField('oral-fictional'),
+      cim: presentField('FICT-CIM-0001'),
+    }),
+    {
+      record: {
+        product: makeProduct('SP-VACANTOL', 'Vacantol', {
+          status: 'unresolved',
+        }),
+        ingredientNames: [],
+        atcCodes: [],
+        dosageFormName: null,
+        manufacturerNames: [],
+      },
+      rank: 'prefix',
+    },
+  ]);
+
+  expect(active?.summary).toBe('Fictivolinum · 500 mg · fictional tablet');
+  expect(active?.warning).toBeNull();
+  expect(active?.promotedFields).toEqual([]);
+  expect(active?.meta).toContain('Synthetica Laboratories');
+  expect(active?.meta).toContain('2 source fields: Not provided by source');
+  expect(active?.meta).not.toContain('Present in local dataset');
+  expect(active?.ariaLabel.length).toBeLessThan(140);
+  expect(active?.ariaLabel).not.toContain('Not provided by source');
+
+  expect(unresolved?.summary).toBeNull();
+  expect(unresolved?.warning).toBe(
+    'Active ingredient, strength, and dosage form: Not provided by source',
+  );
+  expect(unresolved?.meta).toBe(
+    '5 source fields not provided · Full details on product page',
+  );
+  expect(unresolved?.ariaLabel).toContain('Unresolved product record');
+  expect(
+    unresolved?.ariaLabel.match(/Not provided by source/gi)?.length ?? 0,
+  ).toBe(1);
+});
+
+it('promotes only the differing secondary field when summary fields collide', () => {
+  const rows = createDisambiguatedSearchResults([
+    candidate('SP-PACK-10', {
+      strengthText: presentField('500 mg'),
+      route: presentField('oral'),
+      presentationOrPackDescription: presentField('10 tablets'),
+    }),
+    candidate('SP-PACK-100', {
+      strengthText: presentField('500 mg'),
+      route: presentField('oral'),
+      presentationOrPackDescription: presentField('100 tablets'),
+    }),
+  ]);
+
+  expect(rows[0]?.promotedFields).toEqual([
+    { key: 'pack', label: 'Pack', value: '10 tablets' },
+  ]);
+  expect(rows[1]?.promotedFields).toEqual([
+    { key: 'pack', label: 'Pack', value: '100 tablets' },
+  ]);
+  expect(rows[0]?.meta).not.toContain('Route:');
+  expect(rows[0]?.ariaLabel).toContain('Pack: 10 tablets');
+  expect(rows[1]?.ariaLabel).toContain('Pack: 100 tablets');
+});
+
+it('promotes CIM when the active query matches the product CIM code', () => {
+  const [row] = createDisambiguatedSearchResults(
+    [candidate('SP-CIM', { cim: presentField('FICT-CIM-0001') })],
+    'fict-cim',
+  );
+
+  expect(row?.promotedFields).toEqual([
+    { key: 'cim', label: 'CIM', value: 'FICT-CIM-0001' },
+  ]);
+  expect(row?.meta).toContain('CIM: FICT-CIM-0001');
+});

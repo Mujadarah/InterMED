@@ -385,17 +385,24 @@ it('shows local provenance and keeps duplicate names distinct with complete sour
 
   const list = screen.getByRole('list', { name: 'Medication search results' });
   expect(list.querySelectorAll('li')).toHaveLength(2);
-  expect(screen.getAllByRole('link', { name: /Open Fictivol/ })).toHaveLength(
-    2,
+  const links = screen.getAllByRole('link', { name: /Open Fictivol/ });
+  expect(links).toHaveLength(2);
+  expect(links[0]).toHaveTextContent(
+    'Fictivolinum · 250 mg · fictional tablet',
   );
-  expect(screen.getByText('250 mg')).toBeVisible();
-  expect(screen.getByText('500 mg')).toBeVisible();
-  expect(screen.getByText('fictional route A')).toBeVisible();
-  expect(screen.getByText('not authorized in synthetic source')).toBeVisible();
+  expect(links[0]).toHaveTextContent('Synthetica Laboratories');
+  expect(links[0]).not.toHaveTextContent('Present in local dataset');
+  expect(links[0]).not.toHaveTextContent('fictional route A');
+  expect(links[1]).toHaveTextContent(
+    'Fictivolinum · 500 mg · fictional tablet',
+  );
   expect(screen.getByText('Removed from dataset')).toBeVisible();
-  expect(screen.getAllByText('Not provided by source').length).toBeGreaterThan(
-    0,
-  );
+  expect(
+    (links[0]?.textContent?.match(/Not provided by source/gi) ?? []).length,
+  ).toBeLessThanOrEqual(1);
+  expect(
+    (links[1]?.textContent?.match(/Not provided by source/gi) ?? []).length,
+  ).toBeLessThanOrEqual(1);
   expect(screen.getByRole('status')).toHaveTextContent(
     '2 medication candidates',
   );
@@ -1050,4 +1057,77 @@ it('advertises CIM code in the search label and displays results matched by CIM 
   const link = screen.getByRole('link', { name: /Open Fictivol/ });
   expect(link).toBeVisible();
   expect(link).toHaveTextContent('FICT-CIM-0001');
+});
+
+it('clears the query, cancels pending URL sync, restores recents, and refocuses input on Clear search', async () => {
+  vi.useFakeTimers();
+  const search: MedicationSearchService = {
+    search: vi.fn(async () => response([candidate('SP-CLEAR-BTN')])),
+  };
+  const preferences = emptyPreferences({
+    listRecentSearches: async () => [recentFictivol],
+  });
+  render(
+    <MemoryRouter initialEntries={['/search']}>
+      <LocationProbe />
+      <MedicationSearchPage
+        dataset={dataset({ status: 'ready', generation })}
+        search={search}
+        preferences={preferences}
+      />
+    </MemoryRouter>,
+  );
+
+  const input = screen.getByRole('searchbox');
+  expect(
+    screen.queryByRole('button', { name: 'Clear search' }),
+  ).not.toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: 'fict' } });
+  const clearButton = screen.getByRole('button', { name: 'Clear search' });
+  expect(clearButton).toBeVisible();
+
+  fireEvent.click(clearButton);
+  expect(input).toHaveValue('');
+  expect(input).toHaveFocus();
+  expect(
+    screen.queryByRole('button', { name: 'Clear search' }),
+  ).not.toBeInTheDocument();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
+  expect(locationSearch()).toBe('');
+  expect(
+    screen.getByRole('heading', { name: 'Recent searches' }),
+  ).toBeVisible();
+});
+
+it('supports ArrowDown, ArrowUp, Home, End, and Escape keyboard navigation', async () => {
+  const rows = await renderCandidateRows([
+    candidate('SP-KEY-1', { strengthText: presentField('100 mg') }),
+    candidate('SP-KEY-2', { strengthText: presentField('200 mg') }),
+    candidate('SP-KEY-3', { strengthText: presentField('300 mg') }),
+  ]);
+  const input = screen.getByRole('searchbox');
+  input.focus();
+
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(rows[0]).toHaveFocus();
+
+  fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' });
+  expect(rows[1]).toHaveFocus();
+
+  fireEvent.keyDown(rows[1]!, { key: 'End' });
+  expect(rows[2]).toHaveFocus();
+
+  fireEvent.keyDown(rows[2]!, { key: 'Home' });
+  expect(rows[0]).toHaveFocus();
+
+  fireEvent.keyDown(rows[0]!, { key: 'ArrowUp' });
+  expect(input).toHaveFocus();
+
+  fireEvent.keyDown(input, { key: 'Escape' });
+  expect(input).toHaveValue('');
+  expect(input).toHaveFocus();
 });

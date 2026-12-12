@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type {
   DatasetStateSource,
@@ -16,10 +22,7 @@ import type { SearchStatus } from './search-status';
 import type { PreferencesService } from '../application/preferences';
 import { ConfirmationDialog } from './ConfirmationDialog';
 import { useRouteHeadingFocus } from './route-focus';
-import {
-  createDisambiguatedSearchResults,
-  type DisambiguatedSearchResult,
-} from './search-disambiguation';
+import { createDisambiguatedSearchResults } from './search-disambiguation';
 
 const SEARCH_DEBOUNCE_MS = 200;
 type SearchState =
@@ -52,108 +55,6 @@ function generationOf(
   return 'generation' in state ? state.generation : null;
 }
 
-function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
-  return (
-    <dl className="search-result-details">
-      <div>
-        <dt>Active ingredient(s)</dt>
-        <dd>{row.ingredients}</dd>
-      </div>
-      <div>
-        <dt>Strength</dt>
-        <dd>{row.strength}</dd>
-      </div>
-      <div>
-        <dt>Dosage form</dt>
-        <dd>{row.dosageForm}</dd>
-      </div>
-      <div>
-        <dt>Route</dt>
-        <dd>{row.route}</dd>
-      </div>
-      <div>
-        <dt>Authorization status</dt>
-        <dd>{row.authorization}</dd>
-      </div>
-      <div>
-        <dt>Manufacturer</dt>
-        <dd>{row.manufacturer}</dd>
-      </div>
-      <div>
-        <dt>Pack/presentation</dt>
-        <dd>{row.pack}</dd>
-      </div>
-      <div>
-        <dt>CIM</dt>
-        <dd>{row.cim}</dd>
-      </div>
-      <div>
-        <dt>Catalogue record status</dt>
-        <dd>{row.catalogueStatus}</dd>
-      </div>
-      {row.sourceProductIdSuffix && (
-        <div>
-          <dt>Source product ID</dt>
-          <dd>{row.sourceProductIdSuffix}</dd>
-        </div>
-      )}
-      {row.productIdSuffix && (
-        <div>
-          <dt>Product ID</dt>
-          <dd>{row.productIdSuffix}</dd>
-        </div>
-      )}
-    </dl>
-  );
-}
-
-function SearchResult({
-  row,
-  query,
-  onActivate,
-  onCancelPendingWrite,
-}: {
-  row: DisambiguatedSearchResult;
-  query: string;
-  onActivate: () => void;
-  onCancelPendingWrite: () => void;
-}) {
-  const product = row.match.record.product;
-  const path = `/medication/${encodeURIComponent(product.id)}`;
-  const href = query.trim()
-    ? {
-        pathname: path,
-        search: `?${new URLSearchParams({ q: query }).toString()}`,
-      }
-    : path;
-  const sourceProductId = row.sourceProductIdSuffix
-    ? `. Source product ID: ${row.sourceProductIdSuffix}`
-    : '';
-  const productId = row.productIdSuffix
-    ? `. Product ID: ${row.productIdSuffix}`
-    : '';
-
-  return (
-    <li className="search-result">
-      <Link
-        to={href}
-        tabIndex={0}
-        aria-label={`Open ${product.commercialName}. Active ingredient(s): ${row.ingredients}. Strength: ${row.strength}. Dosage form: ${row.dosageForm}. Route: ${row.route}. Authorization status: ${row.authorization}. Manufacturer: ${row.manufacturer}. Pack/presentation: ${row.pack}. CIM: ${row.cim}. Catalogue record status: ${row.catalogueStatus}${sourceProductId}${productId}.`}
-        onClick={onActivate}
-        onKeyDown={(event) => {
-          // Enter on a focused link also fires a click, which records the
-          // search. Cancel the pending URL write here so navigation still
-          // wins on the keyboard path, without recording twice.
-          if (event.key === 'Enter') onCancelPendingWrite();
-        }}
-      >
-        <span className="search-result-name">{product.commercialName}</span>
-        <SearchResultDetails row={row} />
-      </Link>
-    </li>
-  );
-}
-
 /** Local-only nonclinical search through the active, pinned dataset generation. */
 export function MedicationSearchPage({
   dataset,
@@ -179,6 +80,8 @@ export function MedicationSearchPage({
   const [recentNotice, setRecentNotice] = useState('');
   const [recentError, setRecentError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const resultListRef = useRef<HTMLOListElement>(null);
   const requestRevision = useRef(0);
   const hasQuery = query.trim().length > 0;
   const currentRecentLoad =
@@ -344,6 +247,45 @@ export function MedicationSearchPage({
     search: statusSearch,
   });
 
+  function updateQuery(next: string) {
+    setSearchState(null);
+    setRecentError('');
+    setRecentNotice('');
+    setQueryRevision((revision) => revision + 1);
+    setQuery(next);
+  }
+
+  function clearSearch() {
+    cancelQueryUrlSync();
+    updateQuery('');
+    searchInputRef.current?.focus();
+  }
+
+  const disambiguatedResults =
+    result && result.results.length > 0
+      ? createDisambiguatedSearchResults(result.results, query)
+      : [];
+
+  const focusResult = (index: number) =>
+    resultListRef.current?.querySelectorAll('a')[index]?.focus();
+
+  function onResultKeyDown(
+    index: number,
+    event: KeyboardEvent<HTMLAnchorElement>,
+  ) {
+    const { key } = event;
+    if (key === 'Enter') return cancelQueryUrlSync();
+    const last = disambiguatedResults.length - 1;
+    if (key === 'ArrowDown') focusResult(Math.min(index + 1, last));
+    else if (key === 'ArrowUp')
+      if (index === 0) searchInputRef.current?.focus();
+      else focusResult(index - 1);
+    else if (key === 'Home') focusResult(0);
+    else if (key === 'End') focusResult(last);
+    else return;
+    event.preventDefault();
+  }
+
   function recordOpenedSearch(datasetVersionId: string) {
     cancelQueryUrlSync();
     const trimmedQuery = query.trim();
@@ -424,21 +366,40 @@ export function MedicationSearchPage({
           Search local medications by name, active ingredient, ATC code, CIM
           code, or manufacturer
         </label>
-        <input
-          id="local-medication-search"
-          type="search"
-          value={query}
-          disabled={!generation}
-          autoComplete="off"
-          aria-describedby="local-medication-search-help"
-          onChange={(event) => {
-            setSearchState(null);
-            setRecentError('');
-            setRecentNotice('');
-            setQueryRevision((revision) => revision + 1);
-            setQuery(event.currentTarget.value);
-          }}
-        />
+        <div className="search-input-row">
+          <input
+            ref={searchInputRef}
+            id="local-medication-search"
+            type="search"
+            value={query}
+            disabled={!generation}
+            autoComplete="off"
+            aria-describedby="local-medication-search-help"
+            onChange={(event) => updateQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'ArrowDown' &&
+                disambiguatedResults.length > 0
+              ) {
+                event.preventDefault();
+                focusResult(0);
+              } else if (event.key === 'Escape' && query.length > 0) {
+                event.preventDefault();
+                clearSearch();
+              }
+            }}
+          />
+          {generation && query.length > 0 && (
+            <button
+              type="button"
+              className="search-clear-button"
+              aria-label="Clear search"
+              onClick={clearSearch}
+            >
+              Clear
+            </button>
+          )}
+        </div>
         <p id="local-medication-search-help">
           Search reads only this browser’s active dataset. Your query is not
           sent to a server. Choose a result to continue; no product is selected
@@ -484,13 +445,7 @@ export function MedicationSearchPage({
                         className="recent-search-item"
                         type="button"
                         aria-label={`Search again for ${entry.query}`}
-                        onClick={() => {
-                          setSearchState(null);
-                          setRecentNotice('');
-                          setRecentError('');
-                          setQueryRevision((revision) => revision + 1);
-                          setQuery(entry.query);
-                        }}
+                        onClick={() => updateQuery(entry.query)}
                       >
                         {entry.query}
                       </button>
@@ -541,22 +496,62 @@ export function MedicationSearchPage({
           </Link>
         </p>
       )}
-      {result && result.results.length > 0 && (
+      {disambiguatedResults.length > 0 && (
         <ol
+          ref={resultListRef}
           className="search-result-list"
           aria-label="Medication search results"
         >
-          {createDisambiguatedSearchResults(result.results).map((row) => (
-            <SearchResult
-              key={row.match.record.product.id}
-              row={row}
-              query={query}
-              onActivate={() =>
-                recordOpenedSearch(row.match.record.product.datasetVersionId)
-              }
-              onCancelPendingWrite={cancelQueryUrlSync}
-            />
-          ))}
+          {disambiguatedResults.map((row, index) => {
+            const product = row.match.record.product;
+            const path = `/medication/${encodeURIComponent(product.id)}`;
+            const href = hasQuery
+              ? {
+                  pathname: path,
+                  search: `?${new URLSearchParams({ q: query })}`,
+                }
+              : path;
+            return (
+              <li key={product.id} className="search-result">
+                <Link
+                  to={href}
+                  tabIndex={0}
+                  aria-label={row.ariaLabel}
+                  onClick={() => recordOpenedSearch(product.datasetVersionId)}
+                  onKeyDown={(event) => onResultKeyDown(index, event)}
+                >
+                  <span className="search-result-header">
+                    <span className="search-result-name">
+                      {product.commercialName}
+                    </span>
+                    {product.status !== 'active' && (
+                      <span
+                        className="search-result-badge"
+                        data-status={product.status}
+                      >
+                        {row.catalogueStatus}
+                      </span>
+                    )}
+                  </span>
+                  <div className="search-result-details">
+                    {row.summary && (
+                      <span className="search-result-primary">
+                        {row.summary}
+                      </span>
+                    )}
+                    {row.warning && (
+                      <span className="search-result-warning">
+                        {row.warning}
+                      </span>
+                    )}
+                    {row.meta && (
+                      <span className="search-result-meta">{row.meta}</span>
+                    )}
+                  </div>
+                </Link>
+              </li>
+            );
+          })}
         </ol>
       )}
       {recentDialogOpen && (
