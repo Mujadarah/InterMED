@@ -78,6 +78,17 @@ function isPublicChecksumValue(source: string, start: number): boolean {
 }
 
 /**
+ * Whether `prefix` ends with an npm lockfile `"integrity": "sha512-` field
+ * prefix (with optional whitespace around `:`), checked without a regex.
+ */
+function hasNpmIntegrityPrefix(prefix: string): boolean {
+  if (!prefix.endsWith('"sha512-')) return false;
+  const beforeValue = prefix.slice(0, -'"sha512-'.length).trimEnd();
+  if (!beforeValue.endsWith(':')) return false;
+  return beforeValue.slice(0, -1).trimEnd().endsWith('"integrity"');
+}
+
+/**
  * Report the first credential-shaped match in a source text. A long digest is
  * tolerated only when the value itself is a checksum value (see
  * {@link isPublicChecksumValue}); key-shaped matches are never tolerated
@@ -104,7 +115,7 @@ export function findCredentialShape(
         npmLockfile &&
         label === 'long base64 secret' &&
         /^[A-Za-z0-9+/]{86}==$/.test(match[0]) &&
-        /"integrity"\s*:\s*"sha512-$/.test(
+        hasNpmIntegrityPrefix(
           source.slice(Math.max(0, start - publicValueWindow), start),
         ) &&
         source[start + match[0].length] === '"'
