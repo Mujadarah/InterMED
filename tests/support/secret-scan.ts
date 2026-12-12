@@ -32,7 +32,7 @@ export const secretPatterns: readonly SecretPattern[] = [
   },
   {
     label: 'long base64 secret',
-    pattern: /(?<![A-Za-z0-9+/=])[A-Za-z0-9+]{56,}={0,2}(?![A-Za-z0-9+/=])/,
+    pattern: /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{56,}={0,2}(?![A-Za-z0-9+/=])/,
     allowPublicValueContext: true,
   },
 ];

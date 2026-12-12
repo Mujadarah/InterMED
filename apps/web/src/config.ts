@@ -22,7 +22,7 @@ const invalidConfigurationMessage =
 const credentialShapes: readonly RegExp[] = [
   /standard_[A-Za-z0-9._-]{8,}/,
   /\b[a-fA-F0-9]{32,}\b/,
-  /(?<![A-Za-z0-9+/=])[A-Za-z0-9+]{56,}={0,2}(?![A-Za-z0-9+/=])/,
+  /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{56,}={0,2}(?![A-Za-z0-9+/=])/,
 ];
 
 /**

@@ -58,6 +58,30 @@ describe('post-build bundle secret scan', () => {
     expect(result.stderr).not.toContain(syntheticKey);
   });
 
+  it('reports slash-containing base64 secrets without echoing the value', async () => {
+    const directory = await fakeBundleDirectory();
+    const syntheticSlashBase64 = [
+      'G'.repeat(20),
+      '+',
+      'H'.repeat(20),
+      '/',
+      'J'.repeat(21),
+      '=',
+    ].join('');
+    await writeFile(
+      join(directory, 'app.js'),
+      `export const placeholder = "${syntheticSlashBase64}";`,
+    );
+    const result = runScan(directory);
+    expect(
+      result.status,
+      'slash-containing base64 output must fail the scan',
+    ).toBe(1);
+    expect(result.stderr).toContain('app.js');
+    expect(result.stderr).toContain('long base64 secret');
+    expect(result.stderr).not.toContain(syntheticSlashBase64);
+  });
+
   it('passes clean build output', async () => {
     const directory = await fakeBundleDirectory();
     await writeFile(
@@ -78,11 +102,19 @@ describe('post-build scan wiring', () => {
     expect(manifest.scripts['scan:dist']).toBe(
       'node scripts/scan-dist-secrets.mjs',
     );
+    const checkFast = manifest.scripts['check:fast'] ?? '';
+    const build = checkFast.indexOf('npm run build');
+    const scan = checkFast.indexOf('npm run scan:dist');
+    expect(build, 'check:fast must run npm run build').toBeGreaterThan(-1);
+    expect(scan, 'check:fast must run npm run scan:dist').toBeGreaterThan(-1);
+    expect(build).toBeLessThan(scan);
+
     const check = manifest.scripts.check ?? '';
-    const scan = check.indexOf('npm run scan:dist');
-    expect(scan, 'check must run npm run scan:dist').toBeGreaterThan(-1);
-    expect(check.indexOf('npm run build')).toBeLessThan(scan);
-    expect(scan).toBeLessThan(check.indexOf('npm run test:browser'));
+    const fast = check.indexOf('npm run check:fast');
+    const browser = check.indexOf('npm run test:browser');
+    expect(fast, 'check must run npm run check:fast').toBeGreaterThan(-1);
+    expect(browser, 'check must run npm run test:browser').toBeGreaterThan(-1);
+    expect(fast).toBeLessThan(browser);
   });
 
   it('keeps CI on the full check script', async () => {
