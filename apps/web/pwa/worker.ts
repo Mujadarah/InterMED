@@ -14,7 +14,10 @@ const PREFIX = 'intermed-public-shell-v1-';
 const CACHE = PREFIX + SHELL.version;
 // Every route this shell renders from its own HTML is served from the
 // precache, so a cold deep link works offline exactly like a warm navigation.
-const shellRoute = path => path === '/' || path === '/status' || path === '/search' || path === '/favorites' || ${mode === 'reference' ? '' : "path === '/calculators' || "} ${mode === 'clinical-preview' ? "path === '/interactions' || " : ''}path.startsWith('/medication/');
+const shellRoute = path => {
+  const normalized = path.length > 1 ? path.replace(/\/+$/, '') : path;
+  return normalized === '/' || normalized === '/status' || normalized === '/search' || normalized === '/favorites' || ${mode === 'reference' ? '' : "normalized === '/calculators' || "}${mode === 'clinical-preview' ? "normalized === '/interactions' || " : ''}path.startsWith('/medication/');
+};
 // The app itself creates /search?q=… and detail links keep it as
 // /medication/<id>?q=…, so a navigation to a shell route may carry one q. Any
 // other query, a repeated q or a query on an asset is not part of a shell
