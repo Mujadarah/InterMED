@@ -14,7 +14,6 @@ import type { ReactNode } from 'react';
 import type { ShellController } from '../application/shell';
 import { developmentShell } from '../application/shell';
 import { DatasetStatus } from './DatasetStatus';
-import { DiagnosticsSection } from './DiagnosticsSection';
 import { FavoritesPage } from './FavoritesPage';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
@@ -40,14 +39,24 @@ const MedicationDetailPage = lazy(() =>
 );
 // The calculators page runs the versioned M11 domain engine for BMI and
 // Mosteller BSA on ephemeral inputs. It loads lazily like the other route
-// pages and takes the last precache slot: the shell is now at its
-// sixteen-asset cap, so no further lazy chunk fits without raising it.
+// pages within the 24-asset public-shell precache budget (ADR 0004).
 const CalculatorsPage =
   import.meta.env.MODE === 'reference'
     ? null
     : lazy(() =>
         import('./CalculatorsPage').then((module) => ({
           default: module.CalculatorsPage,
+        })),
+      );
+// DiagnosticsSection is only rendered on /status and reports domain calculator
+// formula metadata; loading it lazily keeps calculator code out of the entry
+// chunk while still precaching it for offline /status visits.
+const DiagnosticsSection =
+  import.meta.env.MODE === 'reference'
+    ? null
+    : lazy(() =>
+        import('./DiagnosticsSection').then((module) => ({
+          default: module.DiagnosticsSection,
         })),
       );
 // The favorites page and the local preferences settings stay eager imports.
@@ -351,12 +360,18 @@ export function App({
                           DDI Fixture v1.0 · No clinical approval
                         </p>
                       )}
-                      <DiagnosticsSection
-                        dataset={services.dataset}
-                        shell={shell}
-                        schemaVersion={services.localStoreSchemaVersion ?? null}
-                        runtimeMode={services.runtimeMode ?? 'mock'}
-                      />
+                      {DiagnosticsSection && (
+                        <Suspense fallback={null}>
+                          <DiagnosticsSection
+                            dataset={services.dataset}
+                            shell={shell}
+                            schemaVersion={
+                              services.localStoreSchemaVersion ?? null
+                            }
+                            runtimeMode={services.runtimeMode ?? 'mock'}
+                          />
+                        </Suspense>
+                      )}
                       <p>
                         This build uses contributor mock mode without accounts
                         or cloud connections. Future clinical content requires

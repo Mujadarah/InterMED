@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod/mini';
 
 /**
  * Public, nonsecret identifiers of the published-dataset reader. They locate
@@ -36,22 +36,26 @@ export function looksLikeCredential(value: string): boolean {
 /** Appwrite resource identifiers are short public slugs. */
 const resourceIdentifier = z
   .string()
-  .min(1)
-  .max(36)
-  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/);
+  .check(
+    z.minLength(1),
+    z.maxLength(36),
+    z.regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+  );
 
 /** Public API base URL: https only, without embedded credentials or queries. */
 const apiEndpoint = z
   .string()
-  .min(1)
-  .max(200)
-  .regex(/^https:\/\/[^/\s@?#]+\/[^?\s#]*$/);
+  .check(
+    z.minLength(1),
+    z.maxLength(200),
+    z.regex(/^https:\/\/[^/\s@?#]+\/[^?\s#]*$/),
+  );
 
 const publicEnvironment = z.strictObject({
-  VITE_RUNTIME_MODE: z.literal('mock').default('mock'),
-  VITE_PUBLISHED_DATASETS_ENDPOINT: apiEndpoint.optional(),
-  VITE_APPWRITE_PROJECT_ID: resourceIdentifier.optional(),
-  VITE_APPWRITE_PUBLISHED_BUCKET_ID: resourceIdentifier.optional(),
+  VITE_RUNTIME_MODE: z._default(z.literal('mock'), 'mock'),
+  VITE_PUBLISHED_DATASETS_ENDPOINT: z.optional(apiEndpoint),
+  VITE_APPWRITE_PROJECT_ID: z.optional(resourceIdentifier),
+  VITE_APPWRITE_PUBLISHED_BUCKET_ID: z.optional(resourceIdentifier),
 });
 
 /**

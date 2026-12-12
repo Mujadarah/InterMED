@@ -57,24 +57,23 @@ function effectiveHeaders(
 
 /** Gzip budgets are baseline measurements plus roughly 15%, rounded up to 100 bytes. */
 const gzipBudgets = {
-  'CalculatorsPage-[hash].js': 3_600,
+  'CalculatorsPage-[hash].js': 8_300,
+  'DiagnosticsSection-[hash].js': 2_800,
   'MedicationDetailPage-[hash].js': 4_800,
   'MedicationSearchPage-[hash].js': 4_000,
   'dexie-vendor-[hash].js': 35_700,
+  'formula-review-[hash].js': 10_300,
   'framework-vendor-[hash].js': 93_500,
   'index-[hash].css': 3_200,
-  // Split the original 45,500-byte entry allowance across shared chunks,
-  // plus local backup validation/restore in LocalPreferencesSettings.
+  // Entry chunk after moving DiagnosticsSection/calculators to lazy chunks and
+  // tree-shaking unused @intermed/data-access fixtures.
   'index-[hash].js': 31_000,
-  'src-[hash].js': 15_300,
-  'route-focus-[hash].js': 500,
-  'dataset-age-[hash].js': 300,
   'rolldown-runtime-[hash].js': 500,
   'search-status-[hash].js': 1_200,
   'sw.js': 6_000,
-  'zod-vendor-[hash].js': 29_300,
+  'zod-vendor-[hash].js': 6_300,
 } as const;
-const totalGzipBudgetBytes = 226_900;
+const totalGzipBudgetBytes = 211_200;
 
 function stableAssetName(name: string): string {
   return name.replace(/-[\w-]{8}(?=\.(?:js|css)$)/u, '-[hash]');
