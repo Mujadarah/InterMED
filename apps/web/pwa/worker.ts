@@ -1,5 +1,9 @@
 import type { ShellRelease } from './shell-build.ts';
-import { maxPrecacheAssets, maxPrecacheBytes } from './shell-budget.ts';
+import {
+  maxInstallConcurrency,
+  maxPrecacheAssets,
+  maxPrecacheBytes,
+} from './shell-budget.ts';
 
 /** Generate a classic, browser-native worker without broad runtime caching. */
 export function renderWorker(shell: ShellRelease): string {
@@ -112,17 +116,37 @@ const install = async (repair = false) => {
     stagingStarted = true;
     const cache = await caches.open(CACHE);
     const retainedVersion = priorVersion === SHELL.version ? (await cache.match('/index.html'))?.headers.get('X-Intermed-Prior-Shell') : priorVersion;
-    for (const asset of SHELL.assets) {
-      const response = await fetch(new Request(asset.url, {cache: 'no-store', credentials: 'omit', redirect: 'error'}));
-      const bytes = await verifiedBytes(response, asset);
-      if (!bytes) throw new Error('Unusable shell asset');
-      const headers = new Headers(response.headers);
-      if (asset.url === '/index.html') {
-        headers.set('X-Intermed-Shell-Version', SHELL.version);
-        headers.set('X-Intermed-Shell-Assets', JSON.stringify(SHELL.assets));
-        if (retainedVersion && /^[a-f0-9]{20}$/.test(retainedVersion) && retainedVersion !== SHELL.version) headers.set('X-Intermed-Prior-Shell', retainedVersion);
+    const staged = new Array(SHELL.assets.length);
+    let next = 0;
+    let totalBytes = 0;
+    let failed;
+    let stop = false;
+    const pull = async () => {
+      while (!stop && next < SHELL.assets.length) {
+        const index = next++;
+        const asset = SHELL.assets[index];
+        try {
+          const response = await fetch(new Request(asset.url, {cache: 'no-store', credentials: 'omit', redirect: 'error'}));
+          const bytes = await verifiedBytes(response, asset);
+          if (!bytes) throw new Error('Unusable shell asset');
+          totalBytes += bytes.byteLength;
+          if (totalBytes > ${maxPrecacheBytes}) throw new Error('Unusable shell asset');
+          const headers = new Headers(response.headers);
+          if (asset.url === '/index.html') {
+            headers.set('X-Intermed-Shell-Version', SHELL.version);
+            headers.set('X-Intermed-Shell-Assets', JSON.stringify(SHELL.assets));
+            if (retainedVersion && /^[a-f0-9]{20}$/.test(retainedVersion) && retainedVersion !== SHELL.version) headers.set('X-Intermed-Prior-Shell', retainedVersion);
+          }
+          staged[index] = {url: asset.url, bytes, status: response.status, headers};
+        } catch (error) {
+          if (!stop) { stop = true; failed = error; }
+        }
       }
-      await cache.put(asset.url, new Response(bytes, {status: response.status, headers}));
+    };
+    await Promise.allSettled(Array.from({length: Math.min(${maxInstallConcurrency}, SHELL.assets.length)}, pull));
+    if (stop) throw failed;
+    for (const entry of staged) {
+      await cache.put(entry.url, new Response(entry.bytes, {status: entry.status, headers: entry.headers}));
     }
     // Superseded waiting workers must not accumulate caches indefinitely.
     // Cleanup happens only once the entire replacement is usable.

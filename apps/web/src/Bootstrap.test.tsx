@@ -9,7 +9,10 @@ import { product } from '../../../tests/domain/builders';
 import { developmentShell } from './application/shell';
 import { Bootstrap } from './Bootstrap';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.title = '';
+});
 it('shows an accessible startup error for invalid configuration without leaking values', () => {
   render(
     <MemoryRouter>
@@ -23,6 +26,9 @@ it('shows an accessible startup error for invalid configuration without leaking 
     'synthetic-invalid-value',
   );
   expect(screen.getByText('Development · Not for clinical use')).toBeVisible();
+  expect(document.title).toBe(
+    'Configuration unavailable · InterMED · Development',
+  );
 });
 
 it.each(['/', '/status'])(

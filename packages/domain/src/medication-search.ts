@@ -32,6 +32,7 @@ interface IndexedRecord {
   readonly foldedId: string;
   readonly textTerms: readonly string[];
   readonly atcTerms: readonly string[];
+  readonly cimTerms: readonly string[];
 }
 
 /** Fixed upper bound for visible candidates. */
@@ -90,6 +91,9 @@ export function createMedicationSearchIndex(
       ...record.manufacturerNames,
     ]),
     atcTerms: uniqueFolded(record.atcCodes),
+    cimTerms: uniqueFolded(
+      record.product.cim.status === 'present' ? [record.product.cim.value] : [],
+    ),
   }));
   return { size: entries.length, entries };
 }
@@ -123,7 +127,16 @@ function rankOrder(rank: MedicationSearchMatchRank): number {
   }
 }
 
-/** Search folded commercial/DCI/manufacturer text and ATC prefixes locally. */
+function bestRank(
+  left: MedicationSearchMatchRank | null,
+  right: MedicationSearchMatchRank | null,
+): MedicationSearchMatchRank | null {
+  if (left === null) return right;
+  if (right === null) return left;
+  return rankOrder(left) <= rankOrder(right) ? left : right;
+}
+
+/** Search folded commercial/DCI/manufacturer text and ATC/CIM prefixes locally. */
 export function searchMedicationIndex(
   index: MedicationSearchIndex,
   query: string,
@@ -144,12 +157,8 @@ export function searchMedicationIndex(
   for (const entry of index.entries) {
     const textRank = textMatchRank(entry.textTerms, foldedQuery, true);
     const atcRank = textMatchRank(entry.atcTerms, foldedQuery, false);
-    const rank =
-      textRank === null
-        ? atcRank
-        : atcRank === null || rankOrder(textRank) <= rankOrder(atcRank)
-          ? textRank
-          : atcRank;
+    const cimRank = textMatchRank(entry.cimTerms, foldedQuery, false);
+    const rank = bestRank(bestRank(textRank, atcRank), cimRank);
     if (rank !== null) matches.push({ entry, rank });
   }
 
