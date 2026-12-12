@@ -1,0 +1,176 @@
+name: Release artifacts
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-package:
+    name: Build and package release artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact-name: ${{ steps.release-meta.outputs.artifact-name }}
+      release-label: ${{ steps.release-meta.outputs.release-label }}
+      web-archive: ${{ steps.release-meta.outputs.web-archive }}
+      importer-archive: ${{ steps.release-meta.outputs.importer-archive }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Pin the exact Node 22 runtime matching web-checks.yml and the Appwrite Function runtime.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.23.2
+      - name: Capture Node 22 runtime path
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime_version="$(node --version | tr -d '\r')"
+          if [ "$runtime_version" != "v22.23.2" ]; then
+            echo "::error::Expected the pinned Node 22 runtime v22.23.2, got $runtime_version"
+            exit 1
+          fi
+          runtime_path="$(node -p 'process.execPath' | tr -d '\r')"
+          if [ -z "$runtime_path" ]; then
+            echo "::error::Could not resolve process.execPath for the pinned Node 22 runtime"
+            exit 1
+          fi
+          echo "INTERMED_NODE22_RUNTIME=$runtime_path" >> "$GITHUB_ENV"
+          echo "Captured INTERMED_NODE22_RUNTIME=$runtime_path ($runtime_version)"
+      # Restore the repository runtime from .node-version for install, build, and packaging.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Scan web dist for credential shapes
+        run: npm run scan:dist
+      - name: Derive release metadata
+        id: release-meta
+        shell: bash
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          short_sha="${COMMIT_SHA:0:12}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if ! printf '%s' "$REF_NAME" | grep -Eq '^v[0-9A-Za-z._-]+$'; then
+              echo "::error::Tag name contains unsupported characters."
+              exit 1
+            fi
+            release_label="$REF_NAME"
+          else
+            safe_ref="$(printf '%s' "$REF_NAME" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^-*//;s/-*$//')"
+            if [ -z "$safe_ref" ]; then
+              safe_ref="ref"
+            fi
+            release_label="${safe_ref}-${short_sha}"
+          fi
+          artifact_name="release-artifacts-${release_label}-${short_sha}-${RUN_ID}-${RUN_ATTEMPT}"
+          web_archive="intermed-web-${release_label}.tar.gz"
+          importer_archive="intermed-import-anmdmr-${release_label}.tar.gz"
+          {
+            echo "release-label=${release_label}"
+            echo "artifact-name=${artifact_name}"
+            echo "web-archive=${web_archive}"
+            echo "importer-archive=${importer_archive}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Package deterministic release archives and checksums
+        shell: bash
+        env:
+          RELEASE_LABEL: ${{ steps.release-meta.outputs.release-label }}
+        run: |
+          set -euo pipefail
+          npm run package:release -- --out-dir artifacts/release --label "$RELEASE_LABEL"
+          (cd artifacts/release && sha256sum -c SHA256SUMS.txt)
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.release-meta.outputs.artifact-name }}
+          path: artifacts/release/
+          retention-days: 14
+          if-no-files-found: error
+
+  attest-and-publish:
+    name: Attest and publish release artifacts
+    needs: [build-and-package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write # nosemgrep: codacy.yaml.security.hard-coded-tokens -- GitHub Actions OIDC permission for SLSA attestation
+      attestations: write
+    steps:
+      - name: Download packaged release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build-and-package.outputs.artifact-name }}
+          path: release-dist
+      - name: Verify SHA-256 manifest before attestation
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release-dist && sha256sum -c SHA256SUMS.txt)
+      - name: Attest SLSA build provenance for archives and checksums
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release-dist/${{ needs.build-and-package.outputs.web-archive }}
+            release-dist/${{ needs.build-and-package.outputs.importer-archive }}
+            release-dist/SHA256SUMS.txt
+      - name: Publish immutable GitHub Release for version tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          WEB_ARCHIVE: ${{ needs.build-and-package.outputs.web-archive }}
+          IMPORTER_ARCHIVE: ${{ needs.build-and-package.outputs.importer-archive }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9A-Za-z._-]+$'; then
+            echo "::error::Tag name contains unsupported characters."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            --verify-tag \
+            --generate-notes \
+            --title "$RELEASE_TAG" \
+            "release-dist/${WEB_ARCHIVE}" \
+            "release-dist/${IMPORTER_ARCHIVE}" \
+            "release-dist/SHA256SUMS.txt"

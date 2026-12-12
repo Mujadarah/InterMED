@@ -36,10 +36,106 @@ const defaultFunctionSourceDir = join(
 const packageNames = ['domain', 'data-access', 'importer'];
 
 /**
- * Exact runtime version pins for the only external dependencies the artifact
- * closure may contain. Anything else fails the build closed.
+ * Allow-list of external runtime dependencies the artifact closure may contain.
+ * Exact versions are derived from workspace manifests and verified to match.
+ * Anything unlisted or unpinned fails the build closed.
  */
-const runtimeDependencyPins = { zod: '4.6.7' };
+const allowedRuntimeDependencies = Object.freeze(['zod']);
+const allowedRuntimeDependencySet = new Set(allowedRuntimeDependencies);
+const exactSemverPattern =
+  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Derive and validate exact runtime dependency pins from workspace manifests.
+ * Rejects unlisted external packages in `packages/data-access/package.json`,
+ * semver range prefixes (`^`, `~`, `*`, `>=`, etc.), missing allow-listed
+ * packages, and version mismatches between `packages/data-access/package.json`
+ * and `apps/web/package.json`.
+ *
+ * @param {{
+ *   dataAccessManifest: { dependencies?: Record<string, unknown> },
+ *   webManifest: { dependencies?: Record<string, unknown> },
+ * }} input
+ * @returns {Record<string, string>}
+ */
+export function resolveRuntimeDependencyPins({
+  dataAccessManifest,
+  webManifest,
+}) {
+  const dataAccessDeps = dataAccessManifest?.dependencies;
+  if (!dataAccessDeps || typeof dataAccessDeps !== 'object') {
+    throw new Error(
+      'packages/data-access/package.json must declare a dependencies object',
+    );
+  }
+  const webDeps = webManifest?.dependencies;
+  if (!webDeps || typeof webDeps !== 'object') {
+    throw new Error('apps/web/package.json must declare a dependencies object');
+  }
+
+  for (const name of Object.keys(dataAccessDeps)) {
+    if (name.startsWith('@intermed/')) continue;
+    if (!allowedRuntimeDependencySet.has(name)) {
+      throw new Error(
+        `Unapproved external runtime dependency '${name}' in packages/data-access/package.json`,
+      );
+    }
+  }
+
+  /** @type {Record<string, string>} */
+  const pins = {};
+  for (const name of allowedRuntimeDependencies) {
+    const dataAccessVersion = dataAccessDeps[name];
+    if (typeof dataAccessVersion !== 'string') {
+      throw new Error(
+        `Missing exact runtime pin for '${name}' in packages/data-access/package.json`,
+      );
+    }
+    if (!exactSemverPattern.test(dataAccessVersion)) {
+      throw new Error(
+        `External runtime dependency '${name}' in packages/data-access/package.json must use an exact version pin without range prefixes (got '${dataAccessVersion}')`,
+      );
+    }
+    const webVersion = webDeps[name];
+    if (typeof webVersion !== 'string') {
+      throw new Error(
+        `Missing exact runtime pin for '${name}' in apps/web/package.json`,
+      );
+    }
+    if (!exactSemverPattern.test(webVersion)) {
+      throw new Error(
+        `External runtime dependency '${name}' in apps/web/package.json must use an exact version pin without range prefixes (got '${webVersion}')`,
+      );
+    }
+    if (webVersion !== dataAccessVersion) {
+      throw new Error(
+        `Runtime pin mismatch for '${name}': packages/data-access/package.json has '${dataAccessVersion}' but apps/web/package.json has '${webVersion}'`,
+      );
+    }
+    pins[name] = dataAccessVersion;
+  }
+
+  return Object.freeze(pins);
+}
+
+/**
+ * Load workspace manifests from disk and derive exact runtime dependency pins.
+ *
+ * @param {string} [repoRoot]
+ * @returns {Record<string, string>}
+ */
+export function loadRuntimeDependencyPins(repoRoot = rootDir) {
+  const dataAccessManifest = JSON.parse(
+    readFileSync(
+      join(repoRoot, 'packages', 'data-access', 'package.json'),
+      'utf8',
+    ),
+  );
+  const webManifest = JSON.parse(
+    readFileSync(join(repoRoot, 'apps', 'web', 'package.json'), 'utf8'),
+  );
+  return resolveRuntimeDependencyPins({ dataAccessManifest, webManifest });
+}
 
 const compileOptions = {
   target: ts.ScriptTarget.ES2022,
@@ -119,7 +215,7 @@ function assertInside(child, parent) {
 }
 
 /** Return the approved exact runtime dependency version or reject an unknown package. */
-function pinOf(specifier) {
+function pinOf(specifier, runtimeDependencyPins) {
   const pin = runtimeDependencyPins[specifier];
   if (typeof pin !== 'string') {
     throw new Error(
@@ -511,7 +607,11 @@ function buildDecisions(facts) {
  * demanded, so unrelated exports cannot drag mocks or fixtures into the
  * artifact.
  */
-function analyzeRuntimeClosure({ program, functionFacts }) {
+function analyzeRuntimeClosure({
+  program,
+  functionFacts,
+  runtimeDependencyPins,
+}) {
   const sourceByPath = new Map();
   for (const sourceFile of program.getSourceFiles()) {
     sourceByPath.set(resolve(sourceFile.fileName), sourceFile);
@@ -568,7 +668,7 @@ function analyzeRuntimeClosure({ program, functionFacts }) {
       }
       resolved = classifyWorkspaceFile(result.resolvedFileName, specifier);
     } else {
-      pinOf(specifier);
+      pinOf(specifier, runtimeDependencyPins);
       resolved = { kind: 'external', specifier };
     }
     resolutionCache.set(cacheKey, resolved);
@@ -907,7 +1007,7 @@ function compilePackages(staging) {
 }
 
 /** Copy only runtime-closure modules, derive package dependencies and rewrite emitted imports. */
-function emitVendorTree(staging, compileDir, closure) {
+function emitVendorTree(staging, compileDir, closure, runtimeDependencyPins) {
   const packagesInClosure = new Map();
   for (const file of closure.included) {
     const packageName = packageNameOfFile(file);
@@ -946,7 +1046,7 @@ function emitVendorTree(staging, compileDir, closure) {
             dependencies[specifier] = `file:../${dependency}`;
           }
         } else if (!isBuiltin(specifier) && !specifier.startsWith('node:')) {
-          dependencies[specifier] = pinOf(specifier);
+          dependencies[specifier] = pinOf(specifier, runtimeDependencyPins);
         }
       }
     }
@@ -986,7 +1086,13 @@ function emitVendorTree(staging, compileDir, closure) {
 }
 
 /** Write the artifact manifest with local vendor links and pinned external dependencies. */
-function writeRootPackage(staging, closure, functionFacts, packagesInClosure) {
+function writeRootPackage(
+  staging,
+  closure,
+  functionFacts,
+  packagesInClosure,
+  runtimeDependencyPins,
+) {
   const dependencies = {};
   for (const facts of functionFacts) {
     for (const specifier of functionBareSpecifiers(facts)) {
@@ -998,7 +1104,7 @@ function writeRootPackage(staging, closure, functionFacts, packagesInClosure) {
         dependencies[specifier] = `file:vendor/@intermed/${packageName}`;
       } else if (!isBuiltin(specifier) && !specifier.startsWith('node:')) {
         // Function-direct external imports need an exact root pin (W3).
-        dependencies[specifier] = pinOf(specifier);
+        dependencies[specifier] = pinOf(specifier, runtimeDependencyPins);
       }
     }
   }
@@ -1010,7 +1116,7 @@ function writeRootPackage(staging, closure, functionFacts, packagesInClosure) {
         specifier.startsWith('node:')
       )
         continue;
-      dependencies[specifier] = pinOf(specifier);
+      dependencies[specifier] = pinOf(specifier, runtimeDependencyPins);
     }
   }
   writeFileSync(
@@ -1086,10 +1192,16 @@ function resolveRegistryEntry(registryPackages, name, requiredBy) {
  *   rootLock: { packages: Record<string, Record<string, unknown>> },
  *   rootManifest: { name: string, version: string, dependencies?: Record<string, string> },
  *   vendorManifests: Array<{ path: string, manifest: { name: string, version?: string, dependencies?: Record<string, string> } }>,
+ *   runtimeDependencyPins?: Record<string, string>,
  * }} input
  * @returns {{ name: string, version: string, lockfileVersion: number, requires: boolean, packages: Record<string, Record<string, unknown>> }}
  */
-export function deriveRuntimeLock({ rootLock, rootManifest, vendorManifests }) {
+export function deriveRuntimeLock({
+  rootLock,
+  rootManifest,
+  vendorManifests,
+  runtimeDependencyPins = loadRuntimeDependencyPins(),
+}) {
   const registryPackages = rootLock?.packages;
   if (!registryPackages || typeof registryPackages !== 'object') {
     throw new Error('Root package-lock.json has no packages map');
@@ -1291,7 +1403,7 @@ export function deriveRuntimeLock({ rootLock, rootManifest, vendorManifests }) {
  * root `package-lock.json` (see {@link deriveRuntimeLock}). Never invokes npm:
  * lock generation needs no registry metadata and no network.
  */
-function writeRuntimeLock(staging) {
+function writeRuntimeLock(staging, runtimeDependencyPins) {
   const rootManifest = JSON.parse(
     readFileSync(join(staging, 'package.json'), 'utf8'),
   );
@@ -1316,7 +1428,12 @@ function writeRuntimeLock(staging) {
   const rootLock = JSON.parse(
     readFileSync(join(rootDir, 'package-lock.json'), 'utf8'),
   );
-  const lock = deriveRuntimeLock({ rootLock, rootManifest, vendorManifests });
+  const lock = deriveRuntimeLock({
+    rootLock,
+    rootManifest,
+    vendorManifests,
+    runtimeDependencyPins,
+  });
   writeFileSync(
     join(staging, 'package-lock.json'),
     `${JSON.stringify(lock, null, 2)}\n`,
@@ -1343,6 +1460,7 @@ export function buildImporterFunctionArtifact(options = {}) {
     typeof options.functionSourceDir === 'string'
       ? resolve(options.functionSourceDir)
       : defaultFunctionSourceDir;
+  const runtimeDependencyPins = loadRuntimeDependencyPins();
   const parent = resolve(outputParent ?? tmpdir());
   mkdirSync(parent, { recursive: true });
   const staging = mkdtempSync(join(parent, 'intermed-importer-function-'));
@@ -1350,8 +1468,17 @@ export function buildImporterFunctionArtifact(options = {}) {
     const { files: functionFiles, factsList: functionFacts } =
       collectFunctionGraph(functionSourceDir);
     const { program, compileDir } = compilePackages(staging);
-    const closure = analyzeRuntimeClosure({ program, functionFacts });
-    const packagesInClosure = emitVendorTree(staging, compileDir, closure);
+    const closure = analyzeRuntimeClosure({
+      program,
+      functionFacts,
+      runtimeDependencyPins,
+    });
+    const packagesInClosure = emitVendorTree(
+      staging,
+      compileDir,
+      closure,
+      runtimeDependencyPins,
+    );
 
     const functionEntry = join(staging, 'src');
     mkdirSync(functionEntry, { recursive: true });
@@ -1367,8 +1494,14 @@ export function buildImporterFunctionArtifact(options = {}) {
       assertInside(destination, staging);
     }
 
-    writeRootPackage(staging, closure, functionFacts, packagesInClosure);
-    writeRuntimeLock(staging);
+    writeRootPackage(
+      staging,
+      closure,
+      functionFacts,
+      packagesInClosure,
+      runtimeDependencyPins,
+    );
+    writeRuntimeLock(staging, runtimeDependencyPins);
     assertInside(compileDir, staging);
     rmSync(compileDir, { recursive: true, force: true });
     return staging;

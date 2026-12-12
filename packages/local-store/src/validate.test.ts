@@ -10,8 +10,8 @@ import {
   type MedicationCatalogueSnapshot,
   type PublishedDatasetManifest,
 } from '@intermed/domain';
-import type { SyntheticBundle } from './synthetic-bundle';
-import { bundle } from './test-support';
+import { bundleByteLength, type SyntheticBundle } from './synthetic-bundle';
+import { bundle, fakePublishedSource, testStore } from './test-support';
 import {
   checkBundle,
   decodeBundleBytes,
@@ -224,4 +224,38 @@ it('treats exactly the two preserved source-token codes as non-fatal', () => {
     'invalid-unit',
     'ambiguous-decimal',
   ]);
+});
+
+it('computes UTF-8 bundleByteLength identically to TextEncoder without encoding', async () => {
+  const encoder = new TextEncoder();
+  const samples = [
+    '',
+    'plain ascii',
+    '\uFEFFFictivol \u0219 \u021b \u0103 \u00e2 \u00ee Placebex',
+    'Surrogates \u{1F48A} \u{1F9EC} \u{20000}',
+    'Lone surrogates \ud800 \udfff \ud800a',
+  ];
+  for (const sample of samples) {
+    expect(bundleByteLength(sample)).toBe(encoder.encode(sample).length);
+  }
+  const alpha = await bundle('alpha-bytes');
+  expect(bundleByteLength(alpha.text)).toBe(encoder.encode(alpha.text).length);
+});
+
+it('UTF-8 encodes the bundle text at most once during downloadAndActivate', async () => {
+  const alpha = await bundle('single-encode');
+  const source = fakePublishedSource(alpha);
+  const store = testStore(source);
+  const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    await store.updates.downloadAndActivate();
+    expect(store.getState()).toMatchObject({
+      status: 'ready',
+      generation: { generationId: alpha.generationId },
+    });
+    expect(encodeSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    encodeSpy.mockRestore();
+    store.close();
+  }
 });

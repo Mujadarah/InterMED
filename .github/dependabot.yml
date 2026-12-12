@@ -5,7 +5,15 @@ updates:
     schedule:
       interval: weekly
     groups:
-      minor-and-patch:
+      production:
+        dependency-type: production
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+      development:
+        dependency-type: development
         patterns:
           - '*'
         update-types:

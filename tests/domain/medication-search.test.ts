@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   createMedicationSearchIndex,
+  createSlimMedicationSearchIndex,
+  foldForMedicationSearch,
   normalizeMedicationSearchQuery,
   presentField,
   searchMedicationIndex,
+  searchSlimMedicationIndex,
+  toMedicationSearchIndexEntry,
   unknownField,
   type MedicationProduct,
   type MedicationSearchRecord,
@@ -234,5 +238,92 @@ describe('local medication search', () => {
     );
 
     expect(page).toEqual({ matches: [], total: 0, truncated: false });
+  });
+
+  it('folds Romanian legacy cedilla and comma-below letters identically via direct NFD', () => {
+    expect(foldForMedicationSearch('ȘșȚțĂăÂâÎî')).toBe('ssttaaaaii');
+    expect(foldForMedicationSearch('ȘșȚț')).toBe('sstt');
+    expect(foldForMedicationSearch('ŞşŢţ')).toBe('sstt');
+    expect(foldForMedicationSearch('ĂăÂâÎî')).toBe('aaaaii');
+    expect(foldForMedicationSearch('Fictăşî Ţiplex')).toBe(
+      foldForMedicationSearch('Fictășî Țiplex'),
+    );
+  });
+
+  it('produces identical ranked product IDs, ranks, totals, and truncation between full and slim indexes', () => {
+    const records: MedicationSearchRecord[] = [
+      searchRecord('partial', 'Ultra Fictivol'),
+      searchRecord('prefix', 'Fictivol Plus'),
+      searchRecord('exact', 'Fictivol'),
+      searchRecord('ingredient', 'Other Brand', {
+        ingredients: ['Fictivol'],
+      }),
+      searchRecord('accented', 'Fictívöl'),
+      searchRecord('same-b', 'Fictivol'),
+      searchRecord('same-a', 'Fictivol'),
+      searchRecord('matched', 'Brand Fictional', {
+        ingredients: ['Imaginary Compound'],
+        atcCodes: ['SYN-A10BC02'],
+        manufacturerNames: ['Fictional Laboratories'],
+      }),
+      searchRecord('cim-exact', 'Fictivol 500 mg', {
+        cim: presentField('FICT-CIM-5001'),
+      }),
+      searchRecord('cim-prefix', 'Placebex 250 mg', {
+        cim: presentField('FICT-CIM-5002'),
+      }),
+      searchRecord('exact-cim', 'Omega Brand', {
+        cim: presentField('W12345'),
+      }),
+      searchRecord('prefix-cim-a', 'Alpha Brand', {
+        cim: presentField('W12345001'),
+      }),
+      searchRecord('prefix-cim-b', 'Zeta Brand', {
+        cim: presentField('W12345002'),
+      }),
+      searchRecord('partial-text', 'Ultra W12345 Plus'),
+      ...Array.from({ length: 55 }, (_, index) =>
+        searchRecord(
+          `bulk-${index.toString().padStart(2, '0')}`,
+          'BulkFictivol',
+        ),
+      ),
+    ];
+
+    const fullIndex = createMedicationSearchIndex(records);
+    const slimIndex = createSlimMedicationSearchIndex(
+      records.map(toMedicationSearchIndexEntry),
+    );
+
+    expect(slimIndex.size).toBe(fullIndex.size);
+
+    const queries = [
+      'FICTIVOL',
+      'compound',
+      'laborator',
+      'syn-a10',
+      'a10',
+      '  fict-cim-5001  ',
+      'fict-cim-500',
+      '500',
+      '5001',
+      'w12345',
+      'bulkfictivol',
+      '   \n  ',
+    ];
+
+    for (const query of queries) {
+      const fullPage = searchMedicationIndex(fullIndex, query);
+      const slimPage = searchSlimMedicationIndex(slimIndex, query);
+
+      expect(slimPage.total).toBe(fullPage.total);
+      expect(slimPage.truncated).toBe(fullPage.truncated);
+      expect(slimPage.matches).toEqual(
+        fullPage.matches.map((match) => ({
+          productId: match.record.product.id,
+          rank: match.rank,
+        })),
+      );
+    }
   });
 });
