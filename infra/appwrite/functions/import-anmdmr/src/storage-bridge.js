@@ -581,21 +581,54 @@ function createSharedPorts(options) {
   }
 
   /**
-   * Load the latest baseline and verify its bundle checksum, decoding and
-   * declared counts. Returns null version and fingerprint fields for an empty
-   * manifest listing. Missing or invalid baseline components and store errors
-   * propagate as errors; a successful read updates the journal's baseline.
+   * Resolve the newest published manifest row and validate its projected
+   * fields. Returns null when no published manifest exists.
    */
-  async function readBaseline() {
+  async function readLatestBaselineManifest() {
     const newest = pickNewest(await listBaselineRows());
-    if (!newest) {
+    if (!newest) return null;
+    return projectManifestRow(newest);
+  }
+
+  /**
+   * Read only the latest published baseline identity (version ID and
+   * checksum) from the manifest table without querying bundle descriptors or
+   * downloading/decoding the published bundle. Returns null version and
+   * fingerprint fields for an empty manifest listing; malformed manifest rows
+   * fail closed via projectManifestRow.
+   */
+  async function readBaselineIdentity() {
+    const manifest = await readLatestBaselineManifest();
+    if (!manifest) {
       journal.baseline = {
         baselineVersionId: null,
         baselineFingerprint: null,
       };
       return { baselineVersionId: null, baselineFingerprint: null };
     }
-    const manifest = projectManifestRow(newest);
+    const identity = {
+      baselineVersionId: manifest.datasetVersionId,
+      baselineFingerprint: manifest.checksum,
+    };
+    journal.baseline = identity;
+    return { ...identity };
+  }
+
+  /**
+   * Load the latest baseline and verify its bundle checksum, decoding and
+   * declared counts. Returns null version and fingerprint fields for an empty
+   * manifest listing. Missing or invalid baseline components and store errors
+   * propagate as errors; a successful read updates the journal's baseline.
+   */
+  async function readBaseline() {
+    const manifest = await readLatestBaselineManifest();
+    if (!manifest) {
+      journal.baseline = {
+        baselineVersionId: null,
+        baselineFingerprint: null,
+      };
+      return { baselineVersionId: null, baselineFingerprint: null };
+    }
     const canonicalVersionId = manifest.datasetVersionId;
     const descriptorRows = rowsOf(
       await store.listRows(TABLES.publishedBundles, [
@@ -640,6 +673,7 @@ function createSharedPorts(options) {
     createPrivateRowSemantics,
     createPrivateFileSemantics,
     createPublic,
+    readBaselineIdentity,
     readBaseline,
     filteredLog,
   };
@@ -788,7 +822,7 @@ export function createPublishBridge(options) {
   const ports = {
     sha256,
     log: shared.filteredLog,
-    readBaseline: shared.readBaseline,
+    readBaseline: shared.readBaselineIdentity,
     publicationTimestamp,
     resolvePublicUrl,
     publicBaseUrl,

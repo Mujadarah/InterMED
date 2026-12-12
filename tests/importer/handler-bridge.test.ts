@@ -4,16 +4,21 @@
  * flat rows with real metadata, real Storage `bucketId`, SDK query objects).
  * Real serializer, validator, deserializer and crypto throughout.
  */
+import { validateSyntheticSource } from '@intermed/data-access';
 import {
   deserializeCatalogue,
+  serializeCatalogue,
   type MedicationCatalogueSnapshot,
   type PublishedBundleDescriptor,
   type PublishedDatasetManifest,
 } from '@intermed/domain';
 import {
   AmbiguousWriteError,
+  canonicalizeConfig,
+  publish,
   PublicationConflictError,
   PublicationLeaseError,
+  type PublishPorts,
 } from '@intermed/importer';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -31,9 +36,11 @@ import {
   publicationRowId,
   quarantineFileId,
   reviewFileId,
+  reviewFileName,
 } from '../../infra/appwrite/functions/import-anmdmr/src/intent.js';
 import {
   APPROVED_AT,
+  buildSnapshotDocument,
   candidateBytes,
   catalogueCounts,
   createHarness,
@@ -97,6 +104,11 @@ interface StagePortsShape {
 }
 
 interface PublishPortsShape {
+  readBaseline: () => Promise<{
+    baselineVersionId: string | null;
+    baselineFingerprint: string | null;
+    catalogue?: MedicationCatalogueSnapshot;
+  }>;
   readPublishedBundleFile: (
     datasetVersionId: string,
     fileName: string,
@@ -924,6 +936,369 @@ describe('baseline reads', () => {
     const baseline = await bridge.ports.readBaseline();
     expect(baseline.baselineVersionId).toBeNull();
     expect(baseline.baselineFingerprint).toBeNull();
+    harness.dispose();
+  });
+
+  function buildCandidateForBaseline(previousVersionKey: string) {
+    const doc = buildSnapshotDocument();
+    const validated = validateSyntheticSource({
+      synthetic: true,
+      dataSource: doc.dataSource,
+      datasetVersion: {
+        ...(doc.datasetVersion as Record<string, unknown>),
+        previousVersionKey: { status: 'present', value: previousVersionKey },
+      },
+      products: doc.products,
+      activeIngredients: doc.activeIngredients,
+      medicationIngredients: doc.medicationIngredients,
+      atcCodes: doc.atcCodes,
+      dosageForms: doc.dosageForms,
+      manufacturers: doc.manufacturers,
+      marketingAuthorizationHolders: doc.marketingAuthorizationHolders,
+      regulatoryDocuments: doc.regulatoryDocuments,
+    });
+    if (!validated.ok) throw new Error('expected valid synthetic candidate');
+    const catalogue = validated.snapshot;
+    const version = catalogue.datasetVersions[0];
+    if (!version) {
+      throw new Error('expected datasetVersion on candidate');
+    }
+    const prevField = version.previousVersionId;
+    if (prevField.status !== 'present') {
+      throw new Error('expected previousVersionId on candidate');
+    }
+    const bytes = utf8Bytes(serializeCatalogue(catalogue));
+    return {
+      catalogue,
+      bytes,
+      sha: sha256Hex(bytes),
+      candidateVersionId: version.id,
+      baselineVersionId: prevField.value,
+      recordCounts: {
+        dataSources: catalogue.dataSources.length,
+        datasetVersions: catalogue.datasetVersions.length,
+        ...catalogueCounts(catalogue as unknown as Record<string, unknown>),
+      },
+    };
+  }
+
+  function seedCanonicalBaseline(
+    harness: Harness,
+    baselineVersionId: string,
+    checksum: string,
+  ) {
+    const bytes = candidateBytes();
+    const catalogue = JSON.parse(
+      bytesToText(bytes),
+    ) as MedicationCatalogueSnapshot;
+    const fileId = bundleFileId(sha256, baselineVersionId);
+    harness.seedFile(
+      'published-datasets',
+      fileId,
+      `bundle-${fileId}.json`,
+      bytes,
+    );
+    harness.seedRow('dataset-bundles', 'd'.repeat(36), {
+      datasetVersionId: baselineVersionId,
+      fileId,
+      fileName: `bundle-${fileId}.json`,
+      contentType: 'application/json',
+      byteSize: bytes.length,
+      checksum,
+    });
+    harness.seedRow('dataset-versions', 'm'.repeat(36), {
+      datasetVersionId: baselineVersionId,
+      dataset: DATASET,
+      version: 'synthetic-2026-10-05',
+      sourceIds: ['dsrclnksource.syntheticsynthetic'],
+      importedAt: '2026-10-05T00:00:00Z',
+      publishedAt: '2026-10-05T01:00:00Z',
+      checksum,
+      schemaVersion: 'medication-catalogue-1',
+      minimumClientVersion: '0.0.0',
+      recordCounts: JSON.stringify(
+        catalogueCounts(catalogue as unknown as Record<string, unknown>),
+      ),
+      coverage: 'Fictional coverage only. Not for clinical use.',
+      rightsApprovalReference: 'FICT-APPROVAL-0000',
+      clinicalReviewReference: 'FICT-REVIEW-0000',
+      previousVersionId: null,
+      status: 'published',
+    });
+    return { fileId, bytes };
+  }
+
+  it('publishes against a seeded baseline without downloading the baseline bundle under lock', async () => {
+    const harness = createHarness();
+    const cand = buildCandidateForBaseline('synthetic-2026-10-05');
+    const baselineChecksum = `sha256:${createHash('sha256').update(candidateBytes()).digest('hex')}`;
+    const baseline = seedCanonicalBaseline(
+      harness,
+      cand.baselineVersionId,
+      baselineChecksum,
+    );
+
+    const candFileId = candidateFileId(sha256, cand.candidateVersionId);
+    harness.seedFile(
+      'import-run-logs',
+      candFileId,
+      candidateFileName(candFileId),
+      cand.bytes,
+    );
+    const configSha256 = sha256Hex(canonicalizeConfig(TEST_CONFIG));
+    const rawSnapshotSha256 = sha256Hex('raw-publish-regression');
+    const revFileId = reviewFileId(sha256, {
+      stageOperationId: STAGE_OPERATION,
+      candidateVersionId: cand.candidateVersionId,
+      baselineVersionId: cand.baselineVersionId,
+      baselineFingerprint: baselineChecksum,
+    });
+    harness.seedFile(
+      'import-run-logs',
+      revFileId,
+      reviewFileName(revFileId),
+      utf8Bytes(
+        JSON.stringify({
+          purpose: 'intermed-stage-review/v1',
+          stageOperationId: STAGE_OPERATION,
+          dataset: DATASET,
+          candidateVersionId: cand.candidateVersionId,
+          configSha256,
+          rawSnapshotSha256,
+          candidateSha256: cand.sha,
+          baselineVersionId: cand.baselineVersionId,
+          baselineFingerprint: baselineChecksum,
+          completeness: 'complete',
+          recordCounts: cand.recordCounts,
+          diffSummary: {
+            added: 0,
+            changed: 0,
+            renamed: 0,
+            removed: 0,
+            netProducts: 0,
+          },
+          largeRemovalRequired: false,
+          issues: [],
+        }),
+      ),
+    );
+
+    const logs: string[] = [];
+    const { deserializeCatalogue: _omitted, ...publishBaseOptions } =
+      baseOptions(logs);
+    void _omitted;
+    const bridge = createPublishBridge({
+      store: storeFor(harness),
+      ...publishBaseOptions,
+      candidateVersionId: cand.candidateVersionId,
+      baselineVersionId: cand.baselineVersionId,
+      baselineFingerprint: baselineChecksum,
+      publicationTimestamp: APPROVED_AT,
+    }) as unknown as { ports: PublishPorts; journal: Record<string, unknown> };
+
+    let lockStartCallCount = 0;
+    let lockEndCallCount = 0;
+    const origAcquire = bridge.ports.acquirePublicationLock;
+    bridge.ports.acquirePublicationLock = async () => {
+      const handle = await origAcquire();
+      lockStartCallCount = harness.rest.calls.length;
+      const origRelease = handle.release;
+      return {
+        lease: handle.lease,
+        release: async () => {
+          lockEndCallCount = harness.rest.calls.length;
+          return origRelease();
+        },
+      };
+    };
+
+    const result = await publish({
+      config: {
+        ...TEST_CONFIG,
+        syntheticAllowlist: [...TEST_CONFIG.syntheticAllowlist],
+      },
+      candidateVersionId: cand.candidateVersionId,
+      approval: {
+        candidateVersionId: cand.candidateVersionId,
+        candidateSha256: cand.sha,
+        configSha256,
+        rawSnapshotSha256,
+        baselineVersionId: cand.baselineVersionId,
+        baselineFingerprint: baselineChecksum,
+        approvedBy: 'test-operator',
+        approvedAt: APPROVED_AT,
+        approvalReference: 'FICT-PUBLISH-0001',
+        largeRemovalApproved: false,
+        operationalApproval: true,
+        largeRemovalRequired: false,
+      },
+      ports: bridge.ports,
+    });
+
+    expect(result).toEqual({
+      datasetVersionId: cand.candidateVersionId,
+      status: 'published',
+    });
+    expect(bridge.journal.baseline).toEqual({
+      baselineVersionId: cand.baselineVersionId,
+      baselineFingerprint: baselineChecksum,
+    });
+
+    const underLockCalls = harness.rest.calls.slice(
+      lockStartCallCount,
+      lockEndCallCount,
+    );
+    const baselineDownloads = underLockCalls.filter(
+      (call: { method: string; path: string }) =>
+        call.method === 'GET' &&
+        call.path.includes(
+          `/buckets/published-datasets/files/${baseline.fileId}/download`,
+        ),
+    );
+    expect(baselineDownloads).toHaveLength(0);
+
+    const baselineDescriptorQueries = underLockCalls.filter(
+      (call: { method: string; path: string; search: string }) =>
+        call.method === 'GET' &&
+        call.path.includes('/tables/dataset-bundles/rows') &&
+        decodeURIComponent(call.search).includes(cand.baselineVersionId),
+    );
+    expect(baselineDescriptorQueries).toHaveLength(0);
+    harness.dispose();
+  });
+
+  it('rejects publish with stale-baseline from the manifest row without downloading the bundle', async () => {
+    const harness = createHarness();
+    const cand = buildCandidateForBaseline('synthetic-2026-10-05');
+    const approvedBaselineChecksum = `sha256:${'1'.repeat(64)}`;
+    const newerBaselineChecksum = `sha256:${'2'.repeat(64)}`;
+    const baseline = seedCanonicalBaseline(
+      harness,
+      cand.baselineVersionId,
+      newerBaselineChecksum,
+    );
+
+    const candFileId = candidateFileId(sha256, cand.candidateVersionId);
+    harness.seedFile(
+      'import-run-logs',
+      candFileId,
+      candidateFileName(candFileId),
+      cand.bytes,
+    );
+    const configSha256 = sha256Hex(canonicalizeConfig(TEST_CONFIG));
+    const rawSnapshotSha256 = sha256Hex('raw-stale-baseline');
+    const revFileId = reviewFileId(sha256, {
+      stageOperationId: STAGE_OPERATION,
+      candidateVersionId: cand.candidateVersionId,
+      baselineVersionId: cand.baselineVersionId,
+      baselineFingerprint: approvedBaselineChecksum,
+    });
+    harness.seedFile(
+      'import-run-logs',
+      revFileId,
+      reviewFileName(revFileId),
+      utf8Bytes(
+        JSON.stringify({
+          purpose: 'intermed-stage-review/v1',
+          stageOperationId: STAGE_OPERATION,
+          dataset: DATASET,
+          candidateVersionId: cand.candidateVersionId,
+          configSha256,
+          rawSnapshotSha256,
+          candidateSha256: cand.sha,
+          baselineVersionId: cand.baselineVersionId,
+          baselineFingerprint: approvedBaselineChecksum,
+          completeness: 'complete',
+          recordCounts: cand.recordCounts,
+          diffSummary: {
+            added: 0,
+            changed: 0,
+            renamed: 0,
+            removed: 0,
+            netProducts: 0,
+          },
+          largeRemovalRequired: false,
+          issues: [],
+        }),
+      ),
+    );
+
+    const logs: string[] = [];
+    const { deserializeCatalogue: _omitted, ...publishBaseOptions } =
+      baseOptions(logs);
+    void _omitted;
+    const bridge = createPublishBridge({
+      store: storeFor(harness),
+      ...publishBaseOptions,
+      candidateVersionId: cand.candidateVersionId,
+      baselineVersionId: cand.baselineVersionId,
+      baselineFingerprint: approvedBaselineChecksum,
+      publicationTimestamp: APPROVED_AT,
+    }) as unknown as { ports: PublishPorts; journal: Record<string, unknown> };
+
+    const result = await publish({
+      config: {
+        ...TEST_CONFIG,
+        syntheticAllowlist: [...TEST_CONFIG.syntheticAllowlist],
+      },
+      candidateVersionId: cand.candidateVersionId,
+      approval: {
+        candidateVersionId: cand.candidateVersionId,
+        candidateSha256: cand.sha,
+        configSha256,
+        rawSnapshotSha256,
+        baselineVersionId: cand.baselineVersionId,
+        baselineFingerprint: approvedBaselineChecksum,
+        approvedBy: 'test-operator',
+        approvedAt: APPROVED_AT,
+        approvalReference: 'FICT-PUBLISH-0002',
+        largeRemovalApproved: false,
+        operationalApproval: true,
+        largeRemovalRequired: false,
+      },
+      ports: bridge.ports,
+    });
+
+    expect(result).toEqual({
+      datasetVersionId: cand.candidateVersionId,
+      status: 'rejected',
+      reason: 'stale-baseline',
+    });
+    const baselineDownloads = harness.rest.calls.filter(
+      (call: { method: string; path: string }) =>
+        call.method === 'GET' &&
+        call.path.includes(
+          `/buckets/published-datasets/files/${baseline.fileId}/download`,
+        ),
+    );
+    expect(baselineDownloads).toHaveLength(0);
+    harness.dispose();
+  });
+
+  it('fails closed in publish readBaseline when the newest manifest row is malformed', async () => {
+    const harness = createHarness();
+    harness.seedRow('dataset-versions', 'm'.repeat(36), {
+      datasetVersionId: 'not-a-valid-dataset-version-id',
+      dataset: DATASET,
+      version: 'bad',
+      sourceIds: [],
+      importedAt: '2026-10-05T00:00:00Z',
+      publishedAt: '2026-10-05T01:00:00Z',
+      checksum: `sha256:${'0'.repeat(64)}`,
+      schemaVersion: 'medication-catalogue-1',
+      minimumClientVersion: '0.0.0',
+      recordCounts: '{}',
+      coverage: 'Fictional',
+      rightsApprovalReference: 'FICT',
+      clinicalReviewReference: 'FICT',
+      previousVersionId: null,
+      status: 'published',
+    });
+    const bridge = publishBridge(harness);
+    await expect(bridge.ports.readBaseline()).rejects.toMatchObject({
+      name: 'BridgeError',
+      code: 'row-invalid',
+    });
     harness.dispose();
   });
 });

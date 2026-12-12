@@ -197,7 +197,6 @@ async function runPublish(intent, deps, operationRef) {
   const bridge = createPublishBridge({
     store,
     sha256,
-    deserializeCatalogue: deps.deserializeCatalogue,
     log,
     config: intent.config,
     dataset: intent.dataset,
