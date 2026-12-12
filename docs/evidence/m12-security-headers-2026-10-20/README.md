@@ -31,14 +31,16 @@ added. Work was done on branch `claude/m12-security-headers` from
 
 ## Policy table
 
-| Header                          | Value                                                                                                                                                                                                                                                    | Notes                                                                                                             |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `Content-Security-Policy`       | `default-src 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'` | Meta policy plus `frame-ancestors 'none'`; a meta element cannot carry `frame-ancestors`. Same value on `/sw.js`. |
-| `Referrer-Policy`               | `no-referrer`                                                                                                                                                                                                                                            | No referrer is sent on any navigation or subresource request.                                                     |
-| `Permissions-Policy`            | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()`                                                                                                                                                                       | Denies the sensitive features the shell never uses.                                                               |
-| `X-Content-Type-Options`        | `nosniff`                                                                                                                                                                                                                                                | Blocks MIME-type sniffing of served assets.                                                                       |
-| `Cross-Origin-Opener-Policy`    | `same-origin`                                                                                                                                                                                                                                            | Isolates the browsing context group from cross-origin openers.                                                    |
-| `Cache-Control` (`/sw.js` only) | `no-cache`                                                                                                                                                                                                                                               | The worker script is revalidated on every fetch; all other routes keep the host default.                          |
+| Header                          | Value                                                                                                                                                                                                                                                    | Notes                                                                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Strict-Transport-Security`     | `max-age=63072000; includeSubDomains; preload`                                                                                                                                                                                                           | Enforces HTTPS for 2 years including subdomains and preload eligibility.                                                                             |
+| `Content-Security-Policy`       | `default-src 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; form-action 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'` | Meta policy plus `frame-ancestors 'none'`; a meta element cannot carry `frame-ancestors`. Same value on `/sw.js`.                                    |
+| `X-Frame-Options`               | `DENY`                                                                                                                                                                                                                                                   | Legacy clickjacking defense paired with `frame-ancestors 'none'`.                                                                                    |
+| `Referrer-Policy`               | `no-referrer`                                                                                                                                                                                                                                            | No referrer is sent on any navigation or subresource request; mirrored by `<meta name="referrer" content="no-referrer" />` in `apps/web/index.html`. |
+| `Permissions-Policy`            | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()`                                                                                                                                                                       | Denies the sensitive features the shell never uses.                                                                                                  |
+| `X-Content-Type-Options`        | `nosniff`                                                                                                                                                                                                                                                | Blocks MIME-type sniffing of served assets.                                                                                                          |
+| `Cross-Origin-Opener-Policy`    | `same-origin`                                                                                                                                                                                                                                            | Isolates the browsing context group from cross-origin openers.                                                                                       |
+| `Cache-Control` (`/sw.js` only) | `no-cache`                                                                                                                                                                                                                                               | The worker script is revalidated on every fetch; all other routes keep the host default.                                                             |
 
 Design notes: no `unsafe-inline`, `unsafe-eval`, or wildcard source appears
 in either CSP (asserted by test). The production meta CSP is unchanged. A
@@ -50,6 +52,18 @@ here.
 
 `dist/_headers` (Netlify / Cloudflare Pages format): `/*` carries every
 header; `/sw.js` carries the same set plus `Cache-Control: no-cache`.
+
+`dist/_redirects` (Netlify / Cloudflare Pages format): `/* /index.html 200`
+provides non-forced SPA fallback so deep links (`/status`, `/search`,
+`/calculators`, `/favorites`, `/medication/*`) serve `/index.html` while
+`/sw.js`, `/manifest.webmanifest`, `/assets/*`, and `/icons/*` serve their
+exact files.
+
+Live-origin verification: run `npm run verify:headers -- https://<deployed-origin>`
+(`scripts/verify-live-security-headers.mjs`) after deployment to verify all
+response headers on `/`, `/status`, `/manifest.webmanifest`, and `/sw.js`, the
+meta tags, absence of `.map` source maps, and Playwright Chromium `<iframe>`
+framing refusal.
 
 `dist/security-headers.json` (neutral manifest for any edge or reverse
 proxy):

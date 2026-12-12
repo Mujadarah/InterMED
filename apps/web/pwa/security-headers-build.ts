@@ -4,16 +4,20 @@ import type { Plugin } from 'vite';
 import {
   buildSecurityHeadersManifest,
   renderHeadersFile,
+  renderRedirectsFile,
 } from '../security-headers.ts';
 
 /**
- * Emit host-agnostic security-header files into `dist` at build time.
+ * Emit host-agnostic security-header and SPA-fallback files into `dist` at build time.
  *
  * `dist/_headers` uses the Netlify / Cloudflare Pages format (`/*` gets
- * every header; `/sw.js` gets the same CSP plus `Cache-Control: no-cache`)
- * and `dist/security-headers.json` is a neutral manifest any edge or
- * reverse proxy can consume. Both are written after bundling and are
- * deliberately outside the precache list counted by `shell-build.ts`.
+ * every header; `/sw.js` gets the same CSP plus `Cache-Control: no-cache`),
+ * `dist/_redirects` provides non-forced SPA fallback (`/* /index.html 200`) so
+ * deep links resolve to the shell while `/sw.js` and `/manifest.webmanifest`
+ * serve their exact static files, and `dist/security-headers.json` is a
+ * neutral manifest any edge or reverse proxy can consume. All three are
+ * written after bundling and are deliberately outside the precache list
+ * counted by `shell-build.ts`.
  */
 export function securityHeadersBuild(): Plugin {
   let outputDirectory = '';
@@ -27,6 +31,10 @@ export function securityHeadersBuild(): Plugin {
       await writeFile(
         resolve(outputDirectory, '_headers'),
         renderHeadersFile(),
+      );
+      await writeFile(
+        resolve(outputDirectory, '_redirects'),
+        renderRedirectsFile(),
       );
       await writeFile(
         resolve(outputDirectory, 'security-headers.json'),

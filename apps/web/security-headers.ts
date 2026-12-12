@@ -8,7 +8,7 @@
  * carry, plus the non-CSP hardening headers below.
  *
  * No deployment or live host is configured here: this module only builds
- * the policy values. Host files (`dist/_headers`,
+ * the policy values. Host files (`dist/_headers`, `dist/_redirects`,
  * `dist/security-headers.json`) are emitted at build time by
  * `pwa/security-headers-build.ts`.
  */
@@ -78,7 +78,9 @@ export const permissionsPolicy: string = deniedFeatures
  */
 export function buildSecurityHeaders(): Record<string, string> {
   return {
+    'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'Content-Security-Policy': headerContentSecurityPolicy,
+    'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': permissionsPolicy,
     'X-Content-Type-Options': 'nosniff',
@@ -112,6 +114,17 @@ export function renderHeadersFile(): string {
     renderBlock('/*', buildSecurityHeaders()) +
     renderBlock('/sw.js', buildSwSecurityHeaders())
   );
+}
+
+/**
+ * Render `dist/_redirects` in Netlify / Cloudflare Pages format for SPA
+ * deep-link fallback. Because the rule is non-forced (`200`, no `!`), existing
+ * static files such as `/sw.js`, `/manifest.webmanifest`, `/assets/*`, and
+ * `/icons/*` serve their exact files while deep links (`/status`, `/search`,
+ * `/calculators`, `/favorites`, `/medication/*`) fall back to `/index.html`.
+ */
+export function renderRedirectsFile(): string {
+  return '/* /index.html 200\n';
 }
 
 /** Neutral manifest any edge or reverse proxy can consume. */

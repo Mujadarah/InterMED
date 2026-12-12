@@ -68,17 +68,39 @@ Git-connected build path, which is the intended flow
 
 - Production deployment happens only from reviewed `main` revisions; preview
   deployments stay synthetic/nonclinical and carry no production write access.
-- Response-header policy (CSP header with `frame-ancestors`, CSP for `/sw.js`,
-  `Referrer-Policy`, `Permissions-Policy`) is **not** expressible in this Sites
-  configuration. The host-agnostic policy as code is prepared in
-  [M12 security-headers evidence](../../docs/evidence/m12-security-headers-2026-10-20/README.md)
-  (`apps/web/security-headers.ts`, emitted `dist/_headers` and
-  `dist/security-headers.json`); applying it needs the owner's choice of
-  header-capable host/edge and remains the open Milestone 12 gate (see
-  [Milestone 2 evidence](../../docs/MILESTONE_2_EVIDENCE.md)). The production
-  meta CSP stays unchanged; a future reader against a cross-origin API would
-  also need a `connect-src` allowance — recorded in
-  [Milestone 3 evidence](../../docs/MILESTONE_3_EVIDENCE.md#open-risks-and-gaps).
-- Deep links, manifest scope, service-worker scope, TLS, cache headers and
-  source-map absence must be re-tested on every authorized deployment
+- Response-header policy (`Strict-Transport-Security`, CSP header with
+  `frame-ancestors 'none'`, `X-Frame-Options: DENY`, CSP plus
+  `Cache-Control: no-cache` for `/sw.js`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy`, `X-Content-Type-Options: nosniff`,
+  `Cross-Origin-Opener-Policy: same-origin`) is **not** expressible in Appwrite
+  Sites static configuration.
+- **Chosen production static host (Milestone 12 gate):** **Cloudflare Pages**
+  (zero-cost tier, no Web Analytics, tracking scripts, or runtime cookies) is
+  selected for serving the compiled static bundle from `apps/web/dist`
+  (`wrangler.toml`: `pages_build_output_dir = "apps/web/dist"`). Appwrite
+  backend databases, storage buckets, and functions in
+  `infra/appwrite/appwrite.config.production.json` remain unchanged — only
+  static frontend hosting moves off Appwrite Sites.
+  - At build time, `apps/web/pwa/security-headers-build.ts` emits
+    `dist/_headers`, `dist/_redirects`, and `dist/security-headers.json` from
+    `apps/web/security-headers.ts` (all excluded from the service worker
+    precache list). Cloudflare Pages natively applies `dist/_headers` (`/*` and
+    `/sw.js`) and `dist/_redirects` (`/* /index.html 200` non-forced SPA
+    fallback so deep links such as `/status`, `/search`, `/calculators`,
+    `/favorites`, and `/medication/*` serve `/index.html` while `/sw.js` and
+    `/manifest.webmanifest` serve their exact files).
+  - `apps/web/index.html` also carries `<meta name="referrer" content="no-referrer" />`
+    as a document-level fallback alongside the production meta CSP derived from
+    `cspDirectives`.
+  - See [M12 security-headers evidence](../../docs/evidence/m12-security-headers-2026-10-20/README.md)
+    and [Milestone 2 evidence](../../docs/MILESTONE_2_EVIDENCE.md).
+  - The production meta CSP stays unchanged; a future reader against a
+    cross-origin API must **not** add Appwrite origins to `connect-src` until a
+    separate security review approves them — recorded in
+    [Milestone 3 evidence](../../docs/MILESTONE_3_EVIDENCE.md#open-risks-and-gaps).
+- Deep links, manifest scope, service-worker scope, TLS, response headers,
+  framing refusal, cache headers, and source-map absence must be verified on
+  every authorized deployment using `curl -sI` on `/`, `/status`,
+  `/manifest.webmanifest`, and `/sw.js`, plus
+  `npm run verify:headers -- https://<deployed-origin>`
   ([runbook](../../docs/APPWRITE_RUNBOOK.md)).
