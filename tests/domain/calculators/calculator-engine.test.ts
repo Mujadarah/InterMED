@@ -1426,4 +1426,27 @@ describe('calculator engine categorical inputs', () => {
       }),
     );
   });
+
+  it('returns plain user-facing guidance for non-finite numeric values', () => {
+    const registry = createFormulaRegistry();
+    registry.register(linear);
+    const result = calculateWith(
+      registry,
+      request(linear.formulaId, linear.formulaVersion, {
+        'synthetic-axis': { value: Number.NaN, unit: 'synthetic-unit' },
+      }),
+    );
+
+    expect(result.status).toBe('invalid-input');
+    expect(result.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          inputId: 'synthetic-axis',
+          code: 'invalid-value',
+          message:
+            'Enter a valid number using a dot or comma for decimals (for example, 70.5 or 70,5).',
+        }),
+      ]),
+    );
+  });
 });

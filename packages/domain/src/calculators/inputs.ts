@@ -195,7 +195,7 @@ function readFiniteValue(
         error: inputError(
           definition.id,
           'invalid-value',
-          'Input value must be a finite number.',
+          'Enter a valid number using a dot or comma for decimals (for example, 70.5 or 70,5).',
         ),
       },
     };

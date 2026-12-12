@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it } from 'vitest';
@@ -562,4 +568,264 @@ it('keeps inputs ephemeral across re-mounts', async () => {
       screen.getByRole('region', { name: 'Calculation result' }),
     ).getByText(/No result yet/, { exact: false }),
   ).toBeInTheDocument();
+});
+
+const INVALID_NUMBER_GUIDANCE =
+  'Enter a valid number using a dot or comma for decimals (for example, 70.5 or 70,5).';
+
+it('accepts comma decimals across BMI, Mosteller BSA, CKD-EPI 2021, and Cockcroft-Gault', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  // 1. BMI with comma decimals (70,5 kg, 1,75 m, age 45 -> 23.0 kg/m²)
+  await calculate(user, { weight: '70,5', height: '1,75', age: '45' });
+  expect(screen.getByText('Result: 23.0 kg/m²')).toBeVisible();
+  expect(
+    screen.getByText(/Classification:.*Normal range/, { exact: false }),
+  ).toBeVisible();
+  expect(screen.getByLabelText('Weight')).not.toHaveAttribute('aria-invalid');
+  expect(screen.getByLabelText('Height')).not.toHaveAttribute('aria-invalid');
+
+  // 2. Mosteller BSA with comma decimals (70,5 kg, 175,5 cm, age 30 -> 1.85 m²)
+  await selectCalculator(user, 'Body surface area, Mosteller (adult estimate)');
+  await user.selectOptions(screen.getByLabelText('Height unit'), 'cm');
+  await calculate(user, { weight: '70,5', height: '175,5', age: '30' });
+  expect(screen.getByText('Result: 1.85 m²')).toBeVisible();
+
+  // 3. CKD-EPI 2021 with comma decimal creatinine (88,4 µmol/L -> 64 mL/min/1.73 m²)
+  await selectCalculator(
+    user,
+    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
+  );
+  await user.selectOptions(screen.getByLabelText('Creatinine unit'), 'µmol/L');
+  await fillRenalInputs(user, { creatinine: '88,4', age: '60' });
+  await user.click(screen.getByRole('radio', { name: 'Female' }));
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+  expect(screen.getByText('Result: 64 mL/min/1.73 m²')).toBeVisible();
+
+  // 4. Cockcroft-Gault with comma decimals (72,5 kg, 1,0 mg/dL, age 60, Male -> 81 mL/min)
+  await selectCalculator(
+    user,
+    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
+  );
+  await user.clear(screen.getByLabelText('Body weight entered (kg or lb)'));
+  await user.type(
+    screen.getByLabelText('Body weight entered (kg or lb)'),
+    '72,5',
+  );
+  await user.selectOptions(screen.getByLabelText('Creatinine unit'), 'mg/dL');
+  await fillRenalInputs(user, { creatinine: '1,0', age: '60' });
+  await user.click(screen.getByRole('radio', { name: 'Actual body weight' }));
+  await user.click(screen.getByRole('radio', { name: 'Male' }));
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+  expect(
+    screen.getByText('Result: 81 mL/min — weight entered: Actual body weight'),
+  ).toBeVisible();
+});
+
+it('accepts leading-separator decimals (,5 and .5) consistently', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await selectCalculator(
+    user,
+    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
+  );
+  await user.click(screen.getByRole('radio', { name: 'Male' }));
+
+  await fillRenalInputs(user, { creatinine: ',5', age: '60' });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+  const commaResult = screen.getByText(/Result:.*mL\/min\/1\.73 m²/);
+  const commaText = commaResult.textContent;
+
+  await fillRenalInputs(user, { creatinine: '.5', age: '60' });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+  expect(screen.getByText(commaText ?? '')).toBeVisible();
+});
+
+it('preserves negative-not-allowed validation for negative comma decimals (-70,5)', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await calculate(user, { weight: '-70,5', height: '1,75', age: '30' });
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText(
+      'Weight: Negative values are not allowed for this input.',
+    ),
+  ).toBeVisible();
+  expect(
+    screen.queryByText(INVALID_NUMBER_GUIDANCE, { exact: false }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Result:/, { exact: false }),
+  ).not.toBeInTheDocument();
+});
+
+it.each(['1,234.5', '1.234,5', '1,2,3', '70 5', '70,5 kg'])(
+  'strictly rejects ambiguous or malformed numeric input %s with plain guidance',
+  async (malformed) => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await calculate(user, { weight: malformed, height: '1,75', age: '30' });
+
+    const alertRegion = screen.getByRole('alert');
+    expect(
+      within(alertRegion).getByText(`Weight: ${INVALID_NUMBER_GUIDANCE}`),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/Result:/, { exact: false }),
+    ).not.toBeInTheDocument();
+  },
+);
+
+it('prefixes invalid-input error summary bullets with field labels and sets aria-invalid on invalid inputs', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const weightInput = screen.getByLabelText('Weight');
+  const heightInput = screen.getByLabelText('Height');
+  const ageInput = screen.getByLabelText('Age in years');
+
+  expect(weightInput).not.toHaveAttribute('aria-invalid');
+  expect(heightInput).not.toHaveAttribute('aria-invalid');
+  expect(ageInput).not.toHaveAttribute('aria-invalid');
+
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText('Weight: A required value was not supplied.'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText('Height: A required value was not supplied.'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText(
+      'Age in years: A required value was not supplied.',
+    ),
+  ).toBeVisible();
+
+  expect(weightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(heightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(ageInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-weight-help calculator-weight-error',
+  );
+  expect(ageInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-age-help calculator-age-error',
+  );
+
+  // Editing any field clears the result and removes aria-invalid.
+  await user.type(weightInput, '70');
+  expect(weightInput).not.toHaveAttribute('aria-invalid');
+  expect(heightInput).not.toHaveAttribute('aria-invalid');
+  expect(ageInput).not.toHaveAttribute('aria-invalid');
+  expect(alertRegion).toBeEmptyDOMElement();
+});
+
+it('sets aria-invalid on invalid category fieldset and radio inputs and clears it on selection', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await selectCalculator(
+    user,
+    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
+  );
+  await fillRenalInputs(user, { creatinine: '1', age: '60' });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const sexFieldset = screen.getByRole('group', {
+    name: 'Sex coefficient used by the equation (female/male)',
+  });
+  const femaleRadio = screen.getByRole('radio', { name: 'Female' });
+  const maleRadio = screen.getByRole('radio', { name: 'Male' });
+
+  expect(sexFieldset).toHaveAttribute('aria-invalid', 'true');
+  expect(femaleRadio).toHaveAttribute('aria-invalid', 'true');
+  expect(maleRadio).toHaveAttribute('aria-invalid', 'true');
+  expect(sexFieldset).toHaveAttribute(
+    'aria-describedby',
+    'calculator-sex-help calculator-sex-error',
+  );
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText(
+      'Sex coefficient used by the equation (female/male): A required value was not supplied.',
+    ),
+  ).toBeVisible();
+
+  await user.click(femaleRadio);
+  expect(sexFieldset).not.toHaveAttribute('aria-invalid');
+  expect(femaleRadio).not.toHaveAttribute('aria-invalid');
+  expect(maleRadio).not.toHaveAttribute('aria-invalid');
+});
+
+it('marks unit select aria-invalid with aria-describedby and labels unit-error summary bullets', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await fillInputs(user, { weight: '70', height: '1.75', age: '30' });
+  const weightUnitSelect = screen.getByLabelText('Weight unit');
+  // Simulate an invalid/empty unit selection to exercise the unit-error branch.
+  fireEvent.change(weightUnitSelect, { target: { value: '' } });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText('These units cannot be used:'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText('Weight: A unit is required for this input.'),
+  ).toBeVisible();
+
+  expect(weightUnitSelect).toHaveAttribute('aria-invalid', 'true');
+  expect(weightUnitSelect).toHaveAttribute(
+    'aria-describedby',
+    'calculator-weight-error',
+  );
+
+  await user.selectOptions(weightUnitSelect, 'kg');
+  expect(weightUnitSelect).not.toHaveAttribute('aria-invalid');
+  expect(weightUnitSelect).not.toHaveAttribute('aria-describedby');
+});
+
+it('uses persistent non-nested status and alert live regions with no role=alert on inline field errors', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const resultRegion = screen.getByRole('region', {
+    name: 'Calculation result',
+  });
+  expect(resultRegion).not.toHaveAttribute('aria-live');
+  expect(resultRegion).not.toHaveAttribute('aria-atomic');
+
+  // Both live regions are mounted persistently before any calculation.
+  const statusRegion = within(resultRegion).getByRole('status');
+  const alertRegion = within(resultRegion).getByRole('alert');
+  expect(statusRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(alertRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(alertRegion).toBeEmptyDOMElement();
+  expect(alertRegion.closest('[aria-live]')).toBeNull();
+  expect(statusRegion.contains(alertRegion)).toBe(false);
+
+  // Trigger multiple field errors and verify only one alert region exists.
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const allAlerts = screen.getAllByRole('alert');
+  expect(allAlerts).toHaveLength(1);
+  expect(allAlerts[0]).toBe(alertRegion);
+  expect(alertRegion.closest('[aria-live]')).toBeNull();
+
+  // Inline field error paragraphs do not carry role="alert".
+  const inlineErrors = document.querySelectorAll('.calculator-field-error');
+  expect(inlineErrors.length).toBeGreaterThan(0);
+  for (const errorEl of inlineErrors) {
+    expect(errorEl).not.toHaveAttribute('role', 'alert');
+  }
 });
