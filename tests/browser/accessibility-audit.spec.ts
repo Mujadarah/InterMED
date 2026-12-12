@@ -430,11 +430,11 @@ async function auditTouchTargets(
         const rect = node.getBoundingClientRect();
         return { width: rect.width, height: rect.height };
       };
-      // A wrapped radio is toggled through its label: the label is the
-      // effective touch target.
+      // A wrapped radio or checkbox is toggled through its label: the label is
+      // the effective touch target.
       const node =
         element instanceof HTMLInputElement &&
-        element.type === 'radio' &&
+        (element.type === 'radio' || element.type === 'checkbox') &&
         element.closest('label')
           ? (element.closest('label') as HTMLElement)
           : element;
