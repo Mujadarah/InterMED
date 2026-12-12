@@ -439,14 +439,14 @@ export function MedicationSearchPage({
       )}
 
       {generation && (
-        <label className="search-density">
-          <input
-            type="checkbox"
-            checked={compact}
-            onChange={(event) => setCompact(event.currentTarget.checked)}
-          />
+        <button
+          type="button"
+          className="search-density"
+          aria-pressed={compact}
+          onClick={() => setCompact(!compact)}
+        >
           Compact results
-        </label>
+        </button>
       )}
       <div className="search-control">
         <label htmlFor="local-medication-search">
