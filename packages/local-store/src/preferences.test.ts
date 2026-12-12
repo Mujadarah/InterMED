@@ -1,6 +1,10 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
-import type { PublishedBundleLoader } from '@intermed/domain';
+import {
+  deriveStableId,
+  type MedicationProductId,
+  type PublishedBundleLoader,
+} from '@intermed/domain';
 import {
   bundle,
   fakePublishedSource,
@@ -710,4 +714,380 @@ it('never lets a download resume into a completed clear', async () => {
       .count(),
   ).toBe(0);
   expect(cleared).toEqual({ status: 'cleared' });
+});
+
+it('restores favorites atomically, reconciles present and missing products, and skips free text', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha', {
+    products: [{ key: 'SP-FICTIVOL', name: 'Fictivol' }],
+  });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const missingId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-MISSING',
+  );
+  if (!missingId.ok) throw new Error('Could not derive synthetic id');
+
+  const result = await store.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    },
+    {
+      productId: missingId.id,
+      createdAt: '2026-05-02T11:30:00.000Z',
+    },
+  ]);
+
+  expect(result).toEqual({
+    status: 'restored',
+    addedCount: 2,
+    existingCount: 0,
+  });
+  const favorites = await store.preferences.listFavorites();
+  const byId = new Map(favorites.map((entry) => [entry.productId, entry]));
+  expect(byId.get(alpha.productIds['SP-FICTIVOL']!)).toEqual({
+    productId: alpha.productIds['SP-FICTIVOL']!,
+    createdAt: '2026-05-01T10:00:00.000Z',
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+    status: 'available',
+  });
+  expect(byId.get(missingId.id)).toEqual({
+    productId: missingId.id,
+    createdAt: '2026-05-02T11:30:00.000Z',
+    lastKnownDisplayName: 'Saved medication (SP-MISSING)',
+    lastKnownDatasetVersionId: null,
+    status: 'removed',
+  });
+  expect(await store.preferences.listProductTombstones()).toMatchObject([
+    {
+      productId: missingId.id,
+      lastKnownDisplayName: 'Saved medication (SP-MISSING)',
+    },
+  ]);
+  expect(await store.preferences.listRecentSearches()).toEqual([]);
+});
+
+it('merges duplicates idempotently while keeping existing records and timestamps', async () => {
+  const clock = testClock();
+  const store = testStore({ now: clock.now });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  const existing = await store.preferences.addFavorite({
+    productId: alpha.productIds['SP-FICTIVOL']!,
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+
+  const firstRestore = await store.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2025-01-01T00:00:00.000Z',
+    },
+    {
+      productId: alpha.productIds['SP-PLACEBEX']!,
+      createdAt: '2026-04-01T08:00:00.000Z',
+    },
+    {
+      productId: alpha.productIds['SP-PLACEBEX']!,
+      createdAt: '2026-04-02T09:00:00.000Z',
+    },
+  ]);
+
+  expect(firstRestore).toEqual({
+    status: 'restored',
+    addedCount: 1,
+    existingCount: 1,
+  });
+
+  const afterFirst = new Map(
+    (await store.preferences.listFavorites()).map((entry) => [
+      entry.productId,
+      entry,
+    ]),
+  );
+  expect(afterFirst.get(alpha.productIds['SP-FICTIVOL']!)).toEqual(existing);
+  expect(afterFirst.get(alpha.productIds['SP-PLACEBEX']!)).toMatchObject({
+    productId: alpha.productIds['SP-PLACEBEX']!,
+    createdAt: '2026-04-01T08:00:00.000Z',
+    lastKnownDisplayName: 'Placebex alpha',
+    status: 'available',
+  });
+
+  const secondRestore = await store.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2025-01-01T00:00:00.000Z',
+    },
+    {
+      productId: alpha.productIds['SP-PLACEBEX']!,
+      createdAt: '2025-01-02T00:00:00.000Z',
+    },
+  ]);
+  expect(secondRestore).toEqual({
+    status: 'restored',
+    addedCount: 0,
+    existingCount: 2,
+  });
+  expect(
+    (await store.preferences.listFavorites()).find(
+      (entry) => entry.productId === alpha.productIds['SP-FICTIVOL'],
+    )?.createdAt,
+  ).toBe(existing.createdAt);
+});
+
+it.each(['active generation lookup', 'reconciliation'] as const)(
+  'keeps committed favorites after a failed %s and verifies them on retry',
+  async (failure) => {
+    const clock = testClock();
+    const onMaintenance = vi.fn();
+    const store = testStore({ now: clock.now, onMaintenance });
+    const alpha = await bundle('alpha');
+    await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+    const missingId = deriveStableId(
+      'MedicationProduct',
+      'synthetic-source',
+      'SP-MISSING',
+    );
+    if (!missingId.ok) throw new Error('Could not derive synthetic id');
+    const existing = await store.preferences.addFavorite({
+      productId: missingId.id,
+      lastKnownDisplayName: 'Previously saved medication',
+      lastKnownDatasetVersionId: null,
+    });
+    const tombstones = await store.preferences.listProductTombstones();
+    expect(tombstones).toHaveLength(1);
+    clock.tick(1_000);
+
+    const restored = {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    };
+    const backup = [
+      restored,
+      { productId: existing.productId, createdAt: restored.createdAt },
+    ];
+    const originalGet = IDBObjectStore.prototype.get;
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get');
+    if (failure === 'active generation lookup') {
+      getSpy.mockImplementation(function (this: IDBObjectStore, key) {
+        if (this.name === 'generations')
+          throw new Error('Synthetic generation lookup failure');
+        return originalGet.call(this, key);
+      });
+    } else {
+      onMaintenance.mockRejectedValueOnce(
+        new Error('Synthetic reconciliation failure'),
+      );
+    }
+
+    try {
+      await expect(store.preferences.restoreFavorites(backup)).resolves.toEqual(
+        {
+          status: 'saved-unverified',
+          addedCount: 1,
+          existingCount: 1,
+        },
+      );
+      expect(await store.preferences.listFavorites()).toEqual([
+        {
+          ...restored,
+          lastKnownDisplayName: 'Saved medication (SP-FICTIVOL)',
+          lastKnownDatasetVersionId: null,
+          status: 'unresolved',
+        },
+        existing,
+      ]);
+    } finally {
+      getSpy.mockRestore();
+    }
+
+    await expect(store.preferences.restoreFavorites(backup)).resolves.toEqual({
+      status: 'restored',
+      addedCount: 0,
+      existingCount: 2,
+    });
+    expect(await store.preferences.listFavorites()).toEqual([
+      {
+        ...restored,
+        lastKnownDisplayName: 'Fictivol alpha',
+        lastKnownDatasetVersionId: alpha.generationId,
+        status: 'available',
+      },
+      existing,
+    ]);
+    expect(await store.preferences.listProductTombstones()).toEqual(tombstones);
+  },
+);
+
+it('refuses restoreFavorites while another tab holds the writer lock', async () => {
+  const name = uniqueName();
+  let reached: () => void = () => {};
+  let release: () => void = () => {};
+  const reachedStaging = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const writer = testStore({
+    name,
+    onStaged: async ({ store }) => {
+      if (store === 'ingredients') {
+        reached();
+        await blocked;
+      }
+    },
+  });
+  const other = testStore({ name });
+  const alpha = await bundle('alpha');
+
+  const running = writer.updates.stageAndActivate(alpha.manifest, alpha.text);
+  await reachedStaging;
+
+  const refused = await other.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    },
+  ]);
+
+  release();
+  await running;
+
+  expect(refused).toEqual({ status: 'refused', reason: 'writer-busy' });
+  expect(await other.preferences.listFavorites()).toEqual([]);
+
+  const restored = await other.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    },
+  ]);
+  expect(restored).toEqual({
+    status: 'restored',
+    addedCount: 1,
+    existingCount: 0,
+  });
+  expect(await other.preferences.listFavorites()).toMatchObject([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      status: 'available',
+      lastKnownDisplayName: 'Fictivol alpha',
+    },
+  ]);
+});
+
+it('rolls back the entire favorites restore transaction if a write fails mid-batch', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha');
+  const existingId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-EXISTING',
+  );
+  if (!existingId.ok) throw new Error('Could not derive synthetic id');
+
+  const preExisting = await store.preferences.addFavorite({
+    productId: existingId.id,
+    lastKnownDisplayName: 'Existing medication',
+    lastKnownDatasetVersionId: null,
+  });
+
+  const originalAdd = IDBObjectStore.prototype.add;
+  let favoriteAddCalls = 0;
+  const addSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'add')
+    .mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (this.name === 'favorites') {
+        favoriteAddCalls += 1;
+        if (favoriteAddCalls === 2) {
+          throw Object.assign(new Error('Synthetic quota exceeded'), {
+            name: 'QuotaExceededError',
+          });
+        }
+      }
+      return originalAdd.call(this, value, key);
+    });
+
+  try {
+    await expect(
+      store.preferences.restoreFavorites([
+        {
+          productId: alpha.productIds['SP-FICTIVOL']!,
+          createdAt: '2026-05-01T10:00:00.000Z',
+        },
+        {
+          productId: alpha.productIds['SP-PLACEBEX']!,
+          createdAt: '2026-05-02T10:00:00.000Z',
+        },
+      ]),
+    ).rejects.toThrow(/Synthetic quota exceeded/);
+
+    expect(favoriteAddCalls).toBe(2);
+    expect(await store.preferences.listFavorites()).toEqual([preExisting]);
+  } finally {
+    addSpy.mockRestore();
+  }
+});
+
+it('keeps restored favorites unresolved when no active dataset exists and reconciles them on activation', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha');
+
+  const result = await store.preferences.restoreFavorites([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    },
+  ]);
+  expect(result).toEqual({
+    status: 'restored',
+    addedCount: 1,
+    existingCount: 0,
+  });
+  expect(await store.preferences.listFavorites()).toEqual([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+      lastKnownDisplayName: 'Saved medication (SP-FICTIVOL)',
+      lastKnownDatasetVersionId: null,
+      status: 'unresolved',
+    },
+  ]);
+
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  expect(await store.preferences.listFavorites()).toEqual([
+    {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+      lastKnownDisplayName: 'Fictivol alpha',
+      lastKnownDatasetVersionId: alpha.generationId,
+      status: 'available',
+    },
+  ]);
+});
+
+it('rejects invalid medication identifiers in restoreFavorites without modifying stored favorites', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha');
+  await store.preferences.addFavorite({
+    productId: alpha.productIds['SP-FICTIVOL']!,
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: null,
+  });
+
+  await expect(
+    store.preferences.restoreFavorites([
+      {
+        productId: 'not-a-stable-id' as MedicationProductId,
+        createdAt: '2026-05-01T10:00:00.000Z',
+      },
+    ]),
+  ).rejects.toThrow(/invalid medication identifier/i);
+
+  expect(await store.preferences.listFavorites()).toHaveLength(1);
 });

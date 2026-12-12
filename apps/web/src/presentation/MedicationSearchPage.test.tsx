@@ -166,6 +166,23 @@ function emptyPreferences(
       favorites: [],
       recentSearches: [],
     }),
+    previewFavoritesRestore: async () => ({
+      ok: true,
+      preview: {
+        exportedAt: '2026-10-09T00:00:00.000Z',
+        totalInBackup: 0,
+        duplicateInBackup: 0,
+        newCount: 0,
+        existingCount: 0,
+        ignoredRecentSearchesCount: 0,
+        favorites: [],
+      },
+    }),
+    restoreFavorites: async () => ({
+      status: 'restored',
+      addedCount: 0,
+      existingCount: 0,
+    }),
     clearAllLocalData: async () => ({ status: 'cleared' }),
     ...overrides,
   };

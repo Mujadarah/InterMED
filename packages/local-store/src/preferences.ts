@@ -3,11 +3,15 @@
  * clear-all. They live outside dataset generations, use stable product ids and
  * migrate independently of catalogue replacement (requirements 90-92, 78).
  */
-import type {
-  ClearLocalDataResult,
-  FavoriteEntry,
-  LocalPreferencesStore,
-  RecentSearchEntry,
+import {
+  parseStableId,
+  type ClearLocalDataResult,
+  type FavoriteEntry,
+  type LocalPreferencesStore,
+  type MedicationProductId,
+  type RecentSearchEntry,
+  type RestoreFavoriteInput,
+  type RestoreFavoritesResult,
 } from '@intermed/domain';
 import type { DatasetEventBus } from './events';
 import { isQuotaError } from './introspect';
@@ -48,6 +52,44 @@ export interface Preferences {
   readonly store: LocalPreferencesStore;
 }
 
+const ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+interface NormalizedRestoreFavorite {
+  readonly productId: MedicationProductId;
+  readonly createdAt: string;
+  readonly fallbackDisplayName: string;
+}
+
+/** Validate and deduplicate restore inputs before acquiring any lock or write transaction. */
+function normalizeRestoreInputs(
+  favorites: readonly RestoreFavoriteInput[],
+): readonly NormalizedRestoreFavorite[] {
+  const seen = new Set<MedicationProductId>();
+  const normalized: NormalizedRestoreFavorite[] = [];
+  for (const item of favorites) {
+    const parsedId = parseStableId('MedicationProduct', item.productId);
+    if (!parsedId.ok) {
+      throw new Error('Cannot restore an invalid medication identifier.');
+    }
+    const timestampMs = Date.parse(item.createdAt);
+    if (
+      !ISO_TIMESTAMP_PATTERN.test(item.createdAt) ||
+      !Number.isFinite(timestampMs)
+    ) {
+      throw new Error('Cannot restore a favorite with an invalid timestamp.');
+    }
+    if (seen.has(parsedId.id)) continue;
+    seen.add(parsedId.id);
+    normalized.push({
+      productId: parsedId.id,
+      createdAt: new Date(timestampMs).toISOString(),
+      fallbackDisplayName: `Saved medication (${parsedId.sourceRecordKey})`,
+    });
+  }
+  return normalized;
+}
+
 /** Keep the local history bounded and sorted without changing the Dexie schema. */
 async function pruneRecentSearches(
   db: LocalDatasetDatabase,
@@ -79,7 +121,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
    * one read-modify-write transaction (Greptile review fix G5), per-item
    * failures isolated (Codacy review fix 3).
    */
-  async function reconcilePreferences(generationId: string): Promise<void> {
+  async function reconcilePreferences(
+    generationId: string,
+    restoredIds?: ReadonlySet<MedicationProductId>,
+  ): Promise<void> {
     await deps.onMaintenance?.({
       kind: 'preference-reconciliation',
       generationId,
@@ -100,6 +145,12 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         if (active !== generationId) return;
         const favorites = await transaction.favorites.toArray();
         for (const favorite of favorites) {
+          if (
+            restoredIds &&
+            (!restoredIds.has(favorite.productId) ||
+              favorite.status !== 'unresolved')
+          )
+            continue;
           // One product's failure must never stop the others (Codacy item 3).
           try {
             // Stable product id lookup: a favorite is never remapped.
@@ -133,9 +184,9 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
             if (isQuotaError(error)) quotaFailure = true;
           }
         }
-        // Only a complete run marks the generation reconciled; a partial one
-        // is left for the retry (Codacy item 3, Greptile review fix G6).
-        if (failures.length === 0)
+        // A backup checks only its own unresolved entries. Only a successful
+        // full run can mark reconciliation complete for the generation.
+        if (!restoredIds && failures.length === 0)
           await transaction.meta.update('dataset-state', {
             reconciledGenerationId: generationId,
           });
@@ -176,6 +227,64 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     removeFavorite: async (productId) => {
       await deps.open();
       await deps.requireDatabase().favorites.delete(productId);
+    },
+    restoreFavorites: async (favorites): Promise<RestoreFavoritesResult> => {
+      const normalized = normalizeRestoreInputs(favorites);
+      await deps.open();
+      const db = deps.requireDatabase();
+      const writerLock = deps.writerLock();
+      if (!writerLock) {
+        throw new Error('The local writer lock is unavailable.');
+      }
+      const outcome = await writerLock.withExclusiveUpdate(async (lease) =>
+        db.transaction(
+          'rw',
+          [db.writerLock, db.favorites],
+          async (transaction) => {
+            if (!(await lease.revalidate(transaction.writerLock))) return null;
+            const existing = await transaction.favorites.toArray();
+            const existingById = new Map(
+              existing.map((entry) => [entry.productId, entry]),
+            );
+            const unresolvedIds = new Set<MedicationProductId>();
+            let addedCount = 0;
+            let existingCount = 0;
+            for (const item of normalized) {
+              const saved = existingById.get(item.productId);
+              if (saved) {
+                existingCount += 1;
+                if (saved.status === 'unresolved')
+                  unresolvedIds.add(item.productId);
+                continue;
+              }
+              const entry: FavoriteEntry = {
+                productId: item.productId,
+                createdAt: item.createdAt,
+                lastKnownDisplayName: item.fallbackDisplayName,
+                lastKnownDatasetVersionId: null,
+                status: 'unresolved',
+              };
+              await transaction.favorites.add(entry);
+              unresolvedIds.add(item.productId);
+              addedCount += 1;
+            }
+            return { addedCount, existingCount, unresolvedIds };
+          },
+        ),
+      );
+      if (!outcome.ok || outcome.value === null)
+        return { status: 'refused', reason: 'writer-busy' };
+      const { addedCount, existingCount, unresolvedIds } = outcome.value;
+      if (unresolvedIds.size > 0) {
+        try {
+          const record = await deps.currentGenerationRecord();
+          if (record)
+            await reconcilePreferences(record.generationId, unresolvedIds);
+        } catch {
+          return { status: 'saved-unverified', addedCount, existingCount };
+        }
+      }
+      return { status: 'restored', addedCount, existingCount };
     },
     listRecentSearches: async () => {
       await deps.open();

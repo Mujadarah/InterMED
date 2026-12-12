@@ -287,4 +287,115 @@ test.describe.serial('local favorites and recent searches', () => {
       await server.close();
     }
   });
+
+  test('exports and restores medication favorites without importing recent searches', async ({
+    page,
+  }) => {
+    const server = await productionServer();
+    server.revision('harness');
+    try {
+      await startWithAlpha(page, server.url);
+      await addFavoriteFromSearch(
+        page,
+        server.url,
+        'fictivol',
+        'Fictivol alpha',
+      );
+      await addFavoriteFromSearch(
+        page,
+        server.url,
+        'placebex',
+        'Placebex alpha',
+      );
+
+      await page.goto(`${server.url}/status`);
+      const downloadPromise = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Download preferences' }).click();
+      const download = await downloadPromise;
+      const downloadPath = await download.path();
+      expect(downloadPath).toBeTruthy();
+
+      await page.getByRole('button', { name: 'Clear all local data' }).click();
+      const clearDialog = page.getByRole('alertdialog', {
+        name: 'Clear all local data?',
+      });
+      await clearDialog
+        .getByRole('button', { name: 'Clear all local data' })
+        .click();
+      await expect(
+        page.getByText('Local data cleared from this browser.'),
+      ).toBeVisible();
+
+      const fileInput = page.getByLabel(
+        'Choose InterMED preferences backup file',
+      );
+      await fileInput.setInputFiles(downloadPath!);
+
+      const restoreDialog = page.getByRole('alertdialog', {
+        name: 'Restore medication favorites?',
+      });
+      await expect(restoreDialog).toBeVisible();
+      await expect(restoreDialog).toContainText(
+        'This backup contains 2 medication favorites: 2 new will be added and 0 already saved will be kept unchanged. Recent searches are not imported.',
+      );
+      await restoreDialog
+        .getByRole('button', { name: 'Restore favorites' })
+        .click();
+      await expect(
+        page.getByText(
+          'Restored 2 medication favorites (0 already saved kept unchanged).',
+        ),
+      ).toBeVisible();
+
+      // Without an active dataset, restored favorites are marked not checkable.
+      await page.goto(`${server.url}/favorites`);
+      await expect(
+        page.getByText(
+          'No active dataset is available. Favorites are not checkable.',
+        ),
+      ).toBeVisible();
+      await expect(page.getByText('Status: Not checkable.')).toHaveCount(2);
+
+      // Activating a dataset reconciles present and removed favorites cleanly.
+      await page.goto(`${server.url}/status`);
+      await harnessReady(page);
+      await page.evaluate(async () => {
+        const harness = (window as unknown as HarnessWindow)
+          .__intermedLocalStoreHarness;
+        return harness.stageAndActivate('beta', {
+          omitProductKeys: ['SP-FICTIVOL'],
+        });
+      });
+
+      await page.goto(`${server.url}/favorites`);
+      await expect(
+        page.getByRole('link', { name: 'Placebex beta' }),
+      ).toBeVisible();
+      await expect(
+        page.getByText('No longer in the active dataset.'),
+      ).toBeVisible();
+      await expect(
+        page.getByText('Saved medication (SP-FICTIVOL)'),
+      ).toBeVisible();
+
+      // Recent searches from the backup were not imported.
+      await page.goto(`${server.url}/search`);
+      await expect(page.getByText('No recent searches yet.')).toBeVisible();
+
+      // Re-uploading the same backup is idempotent (0 new, 2 already saved).
+      await page.goto(`${server.url}/status`);
+      await page
+        .getByLabel('Choose InterMED preferences backup file')
+        .setInputFiles(downloadPath!);
+      const secondDialog = page.getByRole('alertdialog', {
+        name: 'Restore medication favorites?',
+      });
+      await expect(secondDialog).toContainText(
+        'This backup contains 2 medication favorites: 0 new will be added and 2 already saved will be kept unchanged. Recent searches are not imported.',
+      );
+      await secondDialog.getByRole('button', { name: 'Cancel' }).click();
+    } finally {
+      await server.close();
+    }
+  });
 });

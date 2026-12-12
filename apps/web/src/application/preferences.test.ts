@@ -11,6 +11,8 @@ import {
 import {
   buildPreferencesExport,
   createPreferencesService,
+  MAX_PREFERENCES_BACKUP_BYTES,
+  parsePreferencesBackup,
 } from './preferences';
 
 const productId = deriveStableId(
@@ -82,6 +84,11 @@ function preferences(
     listFavorites: async () => [],
     addFavorite: async () => favorite,
     removeFavorite: async () => undefined,
+    restoreFavorites: async (favorites) => ({
+      status: 'restored',
+      addedCount: favorites.length,
+      existingCount: 0,
+    }),
     listRecentSearches: async () => [],
     addRecentSearch: async ({ query, lastKnownDatasetVersionId }) => ({
       id: '2026-10-02T00:00:00.000Z#fictivol',
@@ -188,4 +195,180 @@ it('preserves storage errors instead of reporting a successful preferences read'
   );
 
   await expect(service.listRecentSearches()).rejects.toBe(failure);
+});
+
+it('round-trips a version-1 preferences export while dropping display names and recent searches', () => {
+  const exported = buildPreferencesExport({
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      {
+        ...favorite,
+        lastKnownDisplayName: 'Untrusted free text from backup',
+      },
+    ],
+    recentSearches: [recentSearch],
+  });
+
+  const parsed = parsePreferencesBackup(JSON.stringify(exported));
+  expect(parsed).toEqual({
+    ok: true,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      {
+        productId: favorite.productId,
+        createdAt: favorite.createdAt,
+      },
+    ],
+    totalEntriesInFile: 1,
+    duplicateEntriesInFile: 0,
+    ignoredRecentSearchesCount: 1,
+  });
+});
+
+it('deduplicates duplicate medication identifiers within a backup file', () => {
+  const raw = JSON.stringify({
+    format: 'intermed-preferences',
+    version: 1,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      favorite,
+      { ...favorite, createdAt: '2026-10-05T00:00:00.000Z' },
+    ],
+    recentSearches: [],
+  });
+
+  const parsed = parsePreferencesBackup(raw);
+  expect(parsed).toEqual({
+    ok: true,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      {
+        productId: favorite.productId,
+        createdAt: favorite.createdAt,
+      },
+    ],
+    totalEntriesInFile: 2,
+    duplicateEntriesInFile: 1,
+    ignoredRecentSearchesCount: 0,
+  });
+});
+
+it('rejects oversized, malformed, unsupported-version, and invalid-id backup files', () => {
+  const oversized = parsePreferencesBackup(
+    '{}',
+    MAX_PREFERENCES_BACKUP_BYTES + 1,
+  );
+  expect(oversized).toMatchObject({ ok: false, code: 'file-too-large' });
+
+  expect(parsePreferencesBackup('{not valid json')).toMatchObject({
+    ok: false,
+    code: 'invalid-json',
+  });
+
+  expect(parsePreferencesBackup('[]')).toMatchObject({
+    ok: false,
+    code: 'invalid-shape',
+  });
+
+  expect(
+    parsePreferencesBackup(
+      JSON.stringify({
+        format: 'other-app',
+        version: 1,
+        exportedAt: '2026-10-09T08:15:30.000Z',
+        favorites: [],
+        recentSearches: [],
+      }),
+    ),
+  ).toMatchObject({ ok: false, code: 'invalid-format' });
+
+  expect(
+    parsePreferencesBackup(
+      JSON.stringify({
+        format: 'intermed-preferences',
+        version: 2,
+        exportedAt: '2026-10-09T08:15:30.000Z',
+        favorites: [],
+        recentSearches: [],
+      }),
+    ),
+  ).toMatchObject({ ok: false, code: 'unsupported-version' });
+
+  expect(
+    parsePreferencesBackup(
+      JSON.stringify({
+        format: 'intermed-preferences',
+        version: 1,
+        exportedAt: '2026-10-09T08:15:30.000Z',
+        favorites: [
+          {
+            ...favorite,
+            productId: 'calc:bmi',
+          },
+        ],
+        recentSearches: [],
+      }),
+    ),
+  ).toMatchObject({ ok: false, code: 'invalid-favorite-id' });
+
+  expect(
+    parsePreferencesBackup(
+      JSON.stringify({
+        format: 'intermed-preferences',
+        version: 1,
+        exportedAt: '2026-10-09T08:15:30.000Z',
+        favorites: [
+          {
+            ...favorite,
+            createdAt: 'not-a-timestamp',
+          },
+        ],
+        recentSearches: [],
+      }),
+    ),
+  ).toMatchObject({ ok: false, code: 'invalid-shape' });
+});
+
+it('computes preview counts against existing favorites without mutating storage', async () => {
+  const restoreFavorites = vi.fn(preferences().restoreFavorites);
+  const service = createPreferencesService(
+    preferences({
+      listFavorites: async () => [favorite],
+      restoreFavorites,
+    }),
+    dataset({ status: 'never-downloaded' }),
+  );
+  const secondFavorite: FavoriteEntry = {
+    ...favorite,
+    productId: removedProductId.id,
+    lastKnownDisplayName: 'Placebex alpha',
+  };
+  const raw = JSON.stringify(
+    buildPreferencesExport({
+      exportedAt: '2026-10-09T08:15:30.000Z',
+      favorites: [favorite, secondFavorite],
+      recentSearches: [recentSearch],
+    }),
+  );
+
+  const preview = await service.previewFavoritesRestore(raw);
+  expect(preview).toEqual({
+    ok: true,
+    preview: {
+      exportedAt: '2026-10-09T08:15:30.000Z',
+      totalInBackup: 2,
+      duplicateInBackup: 0,
+      newCount: 1,
+      existingCount: 1,
+      ignoredRecentSearchesCount: 1,
+      favorites: [
+        { productId: favorite.productId, createdAt: favorite.createdAt },
+        {
+          productId: secondFavorite.productId,
+          createdAt: secondFavorite.createdAt,
+        },
+      ],
+    },
+  });
+  expect(restoreFavorites).not.toHaveBeenCalled();
 });

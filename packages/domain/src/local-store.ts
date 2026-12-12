@@ -310,6 +310,29 @@ export type ClearLocalDataResult =
   | { readonly status: 'refused'; readonly reason: 'writer-busy' };
 
 /**
+ * One validated medication favorite to restore from a local backup.
+ * Carries only the stable product identifier and ISO timestamp; no free text.
+ */
+export interface RestoreFavoriteInput {
+  readonly productId: MedicationProductId;
+  readonly createdAt: string;
+}
+
+/**
+ * Outcome of restoring medication favorites from a local backup.
+ * Restoring is a writer operation and is refused while another tab holds the
+ * dataset writer lock; nothing is written then. 'saved-unverified' means the
+ * merge committed, but checking availability against the local dataset failed.
+ */
+export type RestoreFavoritesResult =
+  | {
+      readonly status: 'restored' | 'saved-unverified';
+      readonly addedCount: number;
+      readonly existingCount: number;
+    }
+  | { readonly status: 'refused'; readonly reason: 'writer-busy' };
+
+/**
  * Local preferences. They live outside dataset generations, use stable product
  * identifiers and migrate independently of catalogue replacement.
  */
@@ -321,6 +344,16 @@ export interface LocalPreferencesStore {
     readonly lastKnownDatasetVersionId: DatasetVersionId | null;
   }): Promise<FavoriteEntry>;
   removeFavorite(productId: MedicationProductId): Promise<void>;
+  /**
+   * Atomically and idempotently merge medication favorites from a validated
+   * local backup under the dataset writer lock. Existing favorites and their
+   * timestamps are preserved by the merge. Unresolved entries from the backup
+   * are checked against the active generation, including on repeated restores.
+   * With no active generation, they remain unresolved (not checkable).
+   */
+  restoreFavorites(
+    favorites: readonly RestoreFavoriteInput[],
+  ): Promise<RestoreFavoritesResult>;
   listRecentSearches(): Promise<readonly RecentSearchEntry[]>;
   addRecentSearch(input: {
     readonly query: string;
