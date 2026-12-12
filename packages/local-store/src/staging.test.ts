@@ -806,7 +806,7 @@ it('stages large stores in chunks, revalidates and renews the lease on every chu
     withExclusiveUpdate: (work) =>
       marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
         const wrappedLease: WriterLease = {
-          token: innerLease.token,
+          ...innerLease,
           revalidate: async (table) => {
             revalidations += 1;
             // Advance the simulated clock on every chunk transaction so each
@@ -880,7 +880,7 @@ it('aborts mid-chunk when the writer lease is lost and keeps the active generati
     withExclusiveUpdate: (work) =>
       marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
         const wrappedLease: WriterLease = {
-          token: innerLease.token,
+          ...innerLease,
           revalidate: async (table) => {
             if (forceLose) {
               chunkCalls += 1;
@@ -947,7 +947,7 @@ it('aborts mid-chunk on concurrent clearAllLocalData and leaves no orphaned rows
     withExclusiveUpdate: (work) =>
       marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
         const wrappedLease: WriterLease = {
-          token: innerLease.token,
+          ...innerLease,
           revalidate: async (table) => {
             revalidationCount += 1;
             const ok = await innerLease.revalidate(table);
@@ -1001,7 +1001,7 @@ it('aborts mid-chunk on QuotaExceededError, cleans up partial rows, and preserve
     withExclusiveUpdate: (work) =>
       marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
         const wrappedLease: WriterLease = {
-          token: innerLease.token,
+          ...innerLease,
           revalidate: async (table) => {
             if (failOnQuota) {
               revalidationCount += 1;

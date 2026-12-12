@@ -193,56 +193,6 @@ export function storeRowCount(
   return snapshot[STORE_SNAPSHOT_COLLECTION[store]].length;
 }
 
-const STORE_SLICE_PROJECTORS: {
-  readonly [K in CatalogueStoreName]: (
-    generationId: string,
-    snapshot: MedicationCatalogueSnapshot,
-    start: number,
-    end: number,
-  ) => CatalogueRows[K];
-} = {
-  products: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.products, start, end, (entity) =>
-      projectProduct(generationId, entity),
-    ),
-  ingredients: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.activeIngredients, start, end, (entity) =>
-      projectIngredient(generationId, entity),
-    ),
-  productIngredients: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.medicationIngredients, start, end, (entity) =>
-      projectProductIngredient(generationId, entity),
-    ),
-  atcCodes: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.atcCodes, start, end, (entity) =>
-      projectAtc(generationId, entity),
-    ),
-  dosageForms: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.dosageForms, start, end, (entity) =>
-      projectDosageForm(generationId, entity),
-    ),
-  manufacturers: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.manufacturers, start, end, (entity) =>
-      projectManufacturer(generationId, entity),
-    ),
-  holders: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.marketingAuthorizationHolders, start, end, (entity) =>
-      projectHolder(generationId, entity),
-    ),
-  documents: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.regulatoryDocuments, start, end, (entity) =>
-      projectDocument(generationId, entity),
-    ),
-  sources: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.dataSources, start, end, (entity) =>
-      projectSource(generationId, entity),
-    ),
-  datasetVersions: (generationId, snapshot, start, end) =>
-    projectSlice(snapshot.datasetVersions, start, end, (entity) =>
-      projectDatasetVersion(generationId, entity),
-    ),
-};
-
 /**
  * Project a slice `[start, end)` of one store's domain entities into immutable
  * Dexie rows keyed by `[generationId+id]`.
@@ -253,8 +203,62 @@ export function projectStoreRowsSlice<K extends CatalogueStoreName>(
   store: K,
   start: number,
   end: number,
-): CatalogueRows[K] {
-  return STORE_SLICE_PROJECTORS[store](generationId, snapshot, start, end);
+): CatalogueRows[K];
+export function projectStoreRowsSlice(
+  generationId: string,
+  snapshot: MedicationCatalogueSnapshot,
+  store: CatalogueStoreName,
+  start: number,
+  end: number,
+): CatalogueRows[CatalogueStoreName] {
+  switch (store) {
+    case 'products':
+      return projectSlice(snapshot.products, start, end, (entity) =>
+        projectProduct(generationId, entity),
+      );
+    case 'ingredients':
+      return projectSlice(snapshot.activeIngredients, start, end, (entity) =>
+        projectIngredient(generationId, entity),
+      );
+    case 'productIngredients':
+      return projectSlice(
+        snapshot.medicationIngredients,
+        start,
+        end,
+        (entity) => projectProductIngredient(generationId, entity),
+      );
+    case 'atcCodes':
+      return projectSlice(snapshot.atcCodes, start, end, (entity) =>
+        projectAtc(generationId, entity),
+      );
+    case 'dosageForms':
+      return projectSlice(snapshot.dosageForms, start, end, (entity) =>
+        projectDosageForm(generationId, entity),
+      );
+    case 'manufacturers':
+      return projectSlice(snapshot.manufacturers, start, end, (entity) =>
+        projectManufacturer(generationId, entity),
+      );
+    case 'holders':
+      return projectSlice(
+        snapshot.marketingAuthorizationHolders,
+        start,
+        end,
+        (entity) => projectHolder(generationId, entity),
+      );
+    case 'documents':
+      return projectSlice(snapshot.regulatoryDocuments, start, end, (entity) =>
+        projectDocument(generationId, entity),
+      );
+    case 'sources':
+      return projectSlice(snapshot.dataSources, start, end, (entity) =>
+        projectSource(generationId, entity),
+      );
+    case 'datasetVersions':
+      return projectSlice(snapshot.datasetVersions, start, end, (entity) =>
+        projectDatasetVersion(generationId, entity),
+      );
+  }
 }
 
 /** Project all rows of one store from a validated snapshot. */
