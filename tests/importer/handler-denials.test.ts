@@ -8,6 +8,7 @@ import {
   buildSnapshotDocument,
   createHarness,
   DATASET,
+  derivations,
   describe,
   envelope,
   expect,
@@ -22,12 +23,12 @@ import {
   STAGE_OPERATION,
   stageIntentDocument,
 } from './handler-fixtures';
-import { derivations } from './handler-fixtures';
 import { bytesToText, utf8Bytes } from './fake-appwrite-rest.mjs';
 
-const { intentFileId, intentFileName, reviewFileId } = derivations;
+const { intentFileId, intentFileName } = derivations;
 
 type Harness = ReturnType<typeof createHarness>;
+type HandlerResult = Awaited<ReturnType<Harness['call']>>;
 
 interface ReviewDoc {
   purpose: string;
@@ -43,18 +44,25 @@ interface ReviewDoc {
   largeRemovalRequired: boolean;
 }
 
-function postCalls(harness: Harness): number {
-  return harness.rest.calls.filter(
-    (call: { method: string }) => call.method === 'POST',
-  ).length;
+function durableState({ rest }: Harness) {
+  return { rows: rest.rows, files: rest.files };
 }
 
-function leakedText(result: { body: unknown; logs: string[] }): string {
-  return `${JSON.stringify(result.body)}\n${result.logs.join('\n')}`;
+function writeCallsSince(harness: Harness, callsBefore: number) {
+  return harness.rest.calls
+    .slice(callsBefore)
+    .filter((call: { method: string }) => call.method !== 'GET');
 }
 
-function expectNoLeak(result: { body: unknown; logs: string[] }): void {
-  const rendered = leakedText(result);
+function expectDenial(
+  result: HandlerResult,
+  status: number,
+  code: string,
+): void {
+  expect(result.status).toBe(status);
+  expect(result.body.code).toBe(code);
+  expect(result.body.operationRef).toMatch(/^[0-9a-f]{12}$/);
+  const rendered = `${JSON.stringify(result.body)}\n${result.logs.join('\n')}`;
   expect(rendered).not.toContain(SENTINEL);
   expect(rendered).not.toContain(STAGE_OPERATION);
   expect(rendered).not.toContain('op-stage-0002');
@@ -114,19 +122,14 @@ describe('handler denial gaps', () => {
         intentFileName(STAGE_OPERATION),
         JSON.stringify(stageIntentDocument()),
       );
-      const postsBefore = postCalls(harness);
+      const stateBefore = structuredClone(durableState(harness));
+      const callsBefore = harness.rest.calls.length;
       const result = await harness.call({
         bodyJson: envelope(STAGE_OPERATION),
       });
-      expect(result.status).toBe(404);
-      expect(result.body.code).toBe('operation-unknown');
-      expect(result.body.operationRef).toMatch(/^[0-9a-f]{12}$/);
-      expect(postCalls(harness)).toBe(postsBefore);
-      expect(harness.rest.rowIds('import-runs')).toEqual([]);
-      expect(harness.rest.fileIds('published-datasets')).toEqual([]);
-      expect(harness.rest.rowIds('dataset-versions')).toEqual([]);
-      expect(harness.rest.rowIds('dataset-bundles')).toEqual([]);
-      expectNoLeak(result);
+      expectDenial(result, 404, 'operation-unknown');
+      expect(writeCallsSince(harness, callsBefore)).toEqual([]);
+      expect(durableState(harness)).toEqual(stateBefore);
     } finally {
       harness.dispose();
     }
@@ -142,19 +145,14 @@ describe('handler denial gaps', () => {
         intentFileName(STAGE_OPERATION),
         JSON.stringify(stageIntentDocument(storedOperation)),
       );
-      const postsBefore = postCalls(harness);
+      const stateBefore = structuredClone(durableState(harness));
+      const callsBefore = harness.rest.calls.length;
       const result = await harness.call({
         bodyJson: envelope(STAGE_OPERATION),
       });
-      expect(result.status).toBe(403);
-      expect(result.body.code).toBe('operation-rejected');
-      expect(result.body.operationRef).toMatch(/^[0-9a-f]{12}$/);
-      expect(postCalls(harness)).toBe(postsBefore);
-      expect(harness.rest.rowIds('import-runs')).toEqual([]);
-      expect(harness.rest.fileIds('published-datasets')).toEqual([]);
-      expect(harness.rest.rowIds('dataset-versions')).toEqual([]);
-      expect(harness.rest.rowIds('dataset-bundles')).toEqual([]);
-      expectNoLeak(result);
+      expectDenial(result, 403, 'operation-rejected');
+      expect(writeCallsSince(harness, callsBefore)).toEqual([]);
+      expect(durableState(harness)).toEqual(stateBefore);
     } finally {
       harness.dispose();
     }
@@ -210,52 +208,17 @@ describe('handler denial gaps', () => {
 
       const publishB = 'op-publish-0002';
       seedPublishFor(harness, publishB, reviewB);
-      const publishedFiles = harness.rest.fileIds('published-datasets');
-      const versionRows = harness.rest.rowIds('dataset-versions');
+      const stateBefore = structuredClone(durableState(harness));
       const callsBefore = harness.rest.calls.length;
-      const stateBefore = JSON.stringify({
-        rows: [...harness.rest.rows.entries()].map(([table, entries]) => [
-          table,
-          [...entries.entries()].sort(([a], [b]) => a.localeCompare(b)),
-        ]),
-        files: [...harness.rest.files.entries()].map(([bucket, entries]) => [
-          bucket,
-          [...entries.keys()].sort(),
-        ]),
-      });
       const result = await harness.call({ bodyJson: envelope(publishB) });
-      expect(result.status).toBe(409);
-      expect(result.body.code).toBe('stale-baseline');
-      expect(result.body.operationRef).toMatch(/^[0-9a-f]{12}$/);
-      const newCalls = harness.rest.calls.slice(callsBefore);
-      const newPosts = newCalls.filter(
-        (call: { method: string }) => call.method === 'POST',
-      );
-      for (const call of newPosts) {
-        const path = (call as { path: string }).path;
-        expect(path).toContain('import-runs');
-        expect(path).not.toContain('published-datasets');
-        expect(path).not.toContain('dataset-bundles');
-        expect(path).not.toContain('dataset-versions');
+      expectDenial(result, 409, 'stale-baseline');
+      for (const call of writeCallsSince(harness, callsBefore)) {
+        expect((call as { path: string }).path).toMatch(
+          /\/tables\/import-runs\/rows(?:\/lock)?$/,
+        );
       }
-      const stateAfter = JSON.stringify({
-        rows: [...harness.rest.rows.entries()].map(([table, entries]) => [
-          table,
-          [...entries.entries()].sort(([a], [b]) => a.localeCompare(b)),
-        ]),
-        files: [...harness.rest.files.entries()].map(([bucket, entries]) => [
-          bucket,
-          [...entries.keys()].sort(),
-        ]),
-      });
-      expect(stateAfter).toBe(stateBefore);
+      expect(durableState(harness)).toEqual(stateBefore);
       expect(harness.rest.rows.get('import-runs')?.has('lock')).toBe(false);
-      expect(harness.rest.fileIds('published-datasets')).toEqual(
-        publishedFiles,
-      );
-      expect(harness.rest.rowIds('dataset-versions')).toEqual(versionRows);
-      expect(reviewFileId).toBeDefined();
-      expectNoLeak(result);
     } finally {
       harness.dispose();
     }

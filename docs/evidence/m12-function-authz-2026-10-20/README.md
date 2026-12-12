@@ -31,16 +31,17 @@ tracked configuration as code and the fake-REST Vitest suites.
 | Expired, consumed or replayed intent                                                                                               | No expiry and no consumption exist: `issuedAt`/`approvedAt` are validated as instants only, intents stay readable, and retries return the identical `staged` / `already-published` outcome                                | Documented as designed, not denied. Replay idempotency proven by `tests/importer/handler-flow.test.ts` (identical publication on retry, intent read-only across retries) and `tests/importer/handler-artifact-flow.test.ts`                                                                                           |
 | Ambiguous write                                                                                                                    | No `ambiguous-write` response code: `storage-bridge.js` maps a lost write response to `AmbiguousWriteError`, the core read-verifies the commit point and still reports `published` (with warnings) or `already-published` | Proven as recovery, not refusal, by `tests/importer/handler-flow.test.ts` (lost descriptor write still commits) and `tests/importer/handler-bridge.test.ts` (409 → conflict, lost response → ambiguity with durable apply)                                                                                            |
 
-Summary: 14 denial/recovery paths were already covered before this change;
-3 handler-level gaps were added (raw-missing 404, binding-mismatch 403,
-stale-baseline 409). Expired/consumed intents and ambiguous writes are
-intentionally not refusals and are documented, not tested as denials.
+The matrix lists 16 refusal paths and two replay or recovery behaviors.
+Existing tests covered 13 refusals. This PR adds handler-level coverage for
+the remaining three (raw-missing 404, binding-mismatch 403, stale-baseline
+409). The replay and ambiguous-write rows link to existing recovery tests.
 
 Every new denial test asserts the HTTP status, the bounded response `code`,
-that no durable store write happened (no POST writes for early denials;
-durable rows/files unchanged plus lock released and no public writes for the
-stale case), and that `safeLog` output matches the content-free pattern with
+that durable rows and file contents, names, and permissions stay unchanged,
+and that `safeLog` output matches the content-free pattern with
 no request body, operation id, credential or dataset text.
+The early denials perform no writes. The stale-baseline case verifies that
+the only writes are lease operations and that the lease is released.
 
 ## Permission assertions
 
