@@ -821,3 +821,20 @@ it('updates document.title across loading, success, empty commercialName, not-fo
     ),
   );
 });
+
+it('does not infer authorization from a current catalogue entry', async () => {
+  const item = detail();
+  renderPage(ready, {
+    productDetail: async () => ({
+      ...item,
+      product: {
+        ...item.product,
+        status: 'active',
+        authorizationStatus: unknownField('source-marked-unknown'),
+      },
+    }),
+  });
+  const label = await screen.findByText('Authorization status');
+  expect(label.nextElementSibling).toHaveTextContent('Not provided by source');
+  expect(screen.getByText('Present in active dataset')).toBeVisible();
+});

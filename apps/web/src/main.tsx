@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { Bootstrap } from './Bootstrap';
 import './presentation/styles.css';
+import './presentation/calculator.css';
 import { createBrowserShell } from './infrastructure/browser-shell';
 
 const container = document.getElementById('root');

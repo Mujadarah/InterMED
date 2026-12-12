@@ -40,11 +40,14 @@ const MedicationDetailPage = lazy(() =>
 // Mosteller BSA on ephemeral inputs. It loads lazily like the other route
 // pages and takes the last precache slot: the shell is now at its
 // sixteen-asset cap, so no further lazy chunk fits without raising it.
-const CalculatorsPage = lazy(() =>
-  import('./CalculatorsPage').then((module) => ({
-    default: module.CalculatorsPage,
-  })),
-);
+const CalculatorsPage =
+  import.meta.env.MODE === 'reference'
+    ? null
+    : lazy(() =>
+        import('./CalculatorsPage').then((module) => ({
+          default: module.CalculatorsPage,
+        })),
+      );
 // The favorites page and the local preferences settings stay eager imports.
 // Both pages are small, so they ride along in the entry chunk instead.
 
@@ -226,9 +229,11 @@ export function App({
           <NavLink to="/favorites" tabIndex={0}>
             Favorites
           </NavLink>
-          <NavLink to="/calculators" tabIndex={0}>
-            Calculators
-          </NavLink>
+          {CalculatorsPage && (
+            <NavLink to="/calculators" tabIndex={0}>
+              Calculators
+            </NavLink>
+          )}
           <NavLink to="/status" tabIndex={0}>
             Development status
           </NavLink>
@@ -261,17 +266,22 @@ export function App({
                           Local medication search reads candidates only from a
                           dataset already stored in this browser. It does not
                           provide clinical guidance. Interaction checking is
-                          unavailable. The development calculators run the
-                          versioned domain engine on values you enter.
+                          unavailable.{' '}
+                          {CalculatorsPage &&
+                            'The development calculators run the versioned domain engine on values you enter.'}
                         </p>
                         <Link to="/search" tabIndex={0}>
                           Search local medication data
                         </Link>
                         <br />
-                        <Link to="/calculators" tabIndex={0}>
-                          Open development calculators
-                        </Link>
-                        <br />
+                        {CalculatorsPage && (
+                          <>
+                            <Link to="/calculators" tabIndex={0}>
+                              Open development calculators
+                            </Link>
+                            <br />
+                          </>
+                        )}
                         <Link to="/status" tabIndex={0}>
                           Read current limitations
                         </Link>
@@ -376,7 +386,9 @@ export function App({
                     />
                   }
                 />
-                <Route path="/calculators" element={<CalculatorsPage />} />
+                {CalculatorsPage && (
+                  <Route path="/calculators" element={<CalculatorsPage />} />
+                )}
                 <Route
                   path="/medication/:productId"
                   element={<MedicationDetailRoute services={services} />}
