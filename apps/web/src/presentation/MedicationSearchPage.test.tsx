@@ -401,7 +401,12 @@ it('shows local provenance and keeps duplicate names distinct with complete sour
   );
   expect(input).toHaveFocus();
   expect(search.search).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole('button', { name: 'Compact results' }));
+  const density = screen.getByRole('button', { name: 'Compact results' });
+  expect(density).toHaveAttribute('aria-pressed', 'false');
+  expect(density).toHaveTextContent('Off');
+  fireEvent.click(density);
+  expect(density).toHaveAttribute('aria-pressed', 'true');
+  expect(density).toHaveTextContent('On');
   expect(list).toHaveClass('search-result-list-compact');
   const links = screen.getAllByRole('link', { name: /Open Fictivol/ });
   expect(links[0]).toHaveAccessibleName(/250 mg/);

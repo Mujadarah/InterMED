@@ -443,9 +443,10 @@ export function MedicationSearchPage({
           type="button"
           className="search-density"
           aria-pressed={compact}
-          onClick={() => setCompact(!compact)}
+          onClick={() => setCompact((current) => !current)}
         >
           Compact results
+          <span aria-hidden="true">{compact ? 'On' : 'Off'}</span>
         </button>
       )}
       <div className="search-control">
