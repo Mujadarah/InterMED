@@ -396,7 +396,7 @@ describe('CKD-EPI 2021 creatinine candidate (M11d)', () => {
   it('carries every required limitation as visible text', () => {
     const text = ckdEpi.limitations.join(' ').toLowerCase();
     for (const fragment of [
-      'candidate equation for stable adult kidney function only',
+      'for stable adult kidney function only',
       'not for acute kidney injury, unstable creatinine, dialysis or pregnancy',
       'extreme muscle mass',
       'malnutrition',

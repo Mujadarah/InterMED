@@ -73,7 +73,7 @@ export const CKD_EPI_2021_CREATININE_FORMULA: FormulaDefinition =
     formulaId: 'egfr-ckd-epi-2021-cr',
     formulaVersion: getFormulaVersionId(CKD_EPI_COMPONENT_VERSIONS),
     componentVersions: CKD_EPI_COMPONENT_VERSIONS,
-    title: 'eGFR CKD-EPI 2021 creatinine (adult candidate)',
+    title: 'eGFR CKD-EPI 2021 creatinine (adult)',
     primaryReference: {
       citation:
         'Inker LA et al. New creatinine- and cystatin C-based equations to estimate GFR without race. N Engl J Med. 2021;385:1737-1749. Table 2 new creatinine age-sex equation; coefficients confirmed by NIDDK.',
@@ -119,7 +119,7 @@ export const CKD_EPI_2021_CREATININE_FORMULA: FormulaDefinition =
     },
     populationLimits: ADULT_POPULATION,
     limitations: [
-      'Candidate equation for stable adult kidney function only.',
+      'For stable adult kidney function only.',
       'Not for acute kidney injury, unstable creatinine, dialysis or pregnancy.',
       'Unreliable with extreme muscle mass, amputation, malnutrition, obesity, and other conditions impairing accuracy.',
       'Requires an IDMS-traceable creatinine assay.',

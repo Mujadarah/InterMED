@@ -83,7 +83,7 @@ export const COCKCROFT_GAULT_FORMULA: FormulaDefinition = freezeDefinition({
   formulaId: 'crcl-cockcroft-gault',
   formulaVersion: getFormulaVersionId(COCKCROFT_GAULT_COMPONENT_VERSIONS),
   componentVersions: COCKCROFT_GAULT_COMPONENT_VERSIONS,
-  title: 'Creatinine clearance Cockcroft-Gault (adult candidate)',
+  title: 'Creatinine clearance Cockcroft-Gault (adult)',
   primaryReference: {
     citation:
       'Cockcroft DW, Gault MH. Prediction of creatinine clearance from serum creatinine. Nephron. 1976;16:31-41.',

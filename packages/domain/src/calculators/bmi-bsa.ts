@@ -208,7 +208,7 @@ export const BMI_FORMULA: FormulaDefinition = freezeDefinition({
   formulaId: 'bmi',
   formulaVersion: getFormulaVersionId(BMI_COMPONENT_VERSIONS),
   componentVersions: BMI_COMPONENT_VERSIONS,
-  title: 'Body mass index (adult candidate)',
+  title: 'Body mass index (adult)',
   primaryReference: {
     citation:
       'BMI formula: Keys A, Fidanza F, Karvonen MJ, Kimura N, Taylor HL. Indices of relative weight and obesity. J Chronic Dis. 1972;25:329–343. Historical attribution: Quetelet A (1835). Adult classification: ' +
