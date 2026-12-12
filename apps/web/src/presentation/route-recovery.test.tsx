@@ -19,7 +19,10 @@ vi.mock('./MedicationDetailPage', () => ({
   },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.title = '';
+});
 const neverDownloaded: DatasetUpdateState = { status: 'never-downloaded' };
 const dataset: DatasetStateSource = {
   getState: () => neverDownloaded,
@@ -61,6 +64,9 @@ it('recovers accessibly and keeps the shell usable when a route chunk fails to l
   });
   expect(heading).toBeVisible();
   expect(heading).toHaveAttribute('tabindex', '-1');
+  expect(document.title).toBe(
+    'Page could not be loaded · InterMED · Development',
+  );
   expect(
     screen.getByText(
       /Part of this app is unavailable in this browser right now. Its files may have been removed while you were offline/,
@@ -90,6 +96,7 @@ it('recovers accessibly and keeps the shell usable when a route chunk fails to l
   expect(
     screen.queryByRole('heading', { name: 'This page could not be loaded' }),
   ).not.toBeInTheDocument();
+  expect(document.title).toBe('Medication search · InterMED · Development');
 });
 
 /** A route chunk whose render throws: the boundary's reason to appear. */

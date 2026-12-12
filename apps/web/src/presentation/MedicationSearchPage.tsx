@@ -421,8 +421,8 @@ export function MedicationSearchPage({
 
       <div className="search-control">
         <label htmlFor="local-medication-search">
-          Search local medications by name, active ingredient, ATC code, or
-          manufacturer
+          Search local medications by name, active ingredient, ATC code, CIM
+          code, or manufacturer
         </label>
         <input
           id="local-medication-search"

@@ -297,6 +297,69 @@ describe('stage flows', () => {
     harness.dispose();
   });
 
+  it('quarantines deeply nested snapshots and duplicate rows with HTTP 200', async () => {
+    const depth = 8000;
+    const nestedArrayJson = '['.repeat(depth) + ']'.repeat(depth);
+    const singleRowJson =
+      `{"sourceProductId":"P-FICTIVOL","sourceKey":"source.synthetic",` +
+      `"datasetVersionKey":"synthetic-2026-10-06","extra":${nestedArrayJson}}`;
+    const payloads = [
+      `{"format":"anmdmr-synthetic","schemaVersion":"medication-catalogue-1",` +
+        `"synthetic":true,"completeness":"full","sourceKey":"source.synthetic",` +
+        `"datasetVersionKey":"synthetic-2026-10-06",` +
+        `"recordCounts":{"products":1,"activeIngredients":0,"medicationIngredients":0,` +
+        `"atcCodes":0,"dosageForms":0,"manufacturers":0,` +
+        `"marketingAuthorizationHolders":0,"regulatoryDocuments":0},` +
+        `"dataSource":{"sourceKey":"source.synthetic","name":"Synthetic"},` +
+        `"datasetVersion":{"version":"synthetic-2026-10-06","minimumClientVersion":"1.0.0"},` +
+        `"products":[${singleRowJson}],` +
+        `"activeIngredients":[],"medicationIngredients":[],"atcCodes":[],` +
+        `"dosageForms":[],"manufacturers":[],"marketingAuthorizationHolders":[],` +
+        `"regulatoryDocuments":[]}`,
+      `{"format":"anmdmr-synthetic","schemaVersion":"medication-catalogue-1",` +
+        `"synthetic":true,"completeness":"full","sourceKey":"source.synthetic",` +
+        `"datasetVersionKey":"synthetic-2026-10-06",` +
+        `"recordCounts":{"products":1,"activeIngredients":0,"medicationIngredients":0,` +
+        `"atcCodes":0,"dosageForms":0,"manufacturers":0,` +
+        `"marketingAuthorizationHolders":0,"regulatoryDocuments":0},` +
+        `"dataSource":{"sourceKey":"source.synthetic","name":"Synthetic"},` +
+        `"datasetVersion":{"version":"synthetic-2026-10-06","minimumClientVersion":"1.0.0"},` +
+        `"products":[${singleRowJson},${singleRowJson}],` +
+        `"activeIngredients":[],"medicationIngredients":[],"atcCodes":[],` +
+        `"dosageForms":[],"manufacturers":[],"marketingAuthorizationHolders":[],` +
+        `"regulatoryDocuments":[]}`,
+    ];
+
+    for (const payload of payloads) {
+      const harness = createHarness();
+      try {
+        const rawBytes = new TextEncoder().encode(payload);
+        seedRaw(harness, rawBytes);
+        const result = await harness.call({
+          bodyJson: envelope(STAGE_OPERATION),
+        });
+        expect(result.status).toBe(200);
+        expect(result.body.code).toBe('quarantined');
+        expect(result.body.summary).toMatchObject({
+          status: 'quarantined',
+          completenessStatus: 'invalid-envelope',
+        });
+        expect(harness.rest.fileIds('published-datasets')).toEqual([]);
+        expect(harness.rest.rowIds('import-runs')).toHaveLength(1);
+        const quarantined = harness.rest.fileNamed(
+          'quarantine',
+          'quarantine-v1.invalid-envelope.raw',
+        );
+        expect(quarantined).toBeDefined();
+        expect(bytesToText(quarantined?.bytes ?? new Uint8Array())).toBe(
+          payload,
+        );
+      } finally {
+        harness.dispose();
+      }
+    }
+  });
+
   it('quarantines partial snapshots without touching public storage', async () => {
     const harness = createHarness();
     const rawBytes = new TextEncoder().encode(
