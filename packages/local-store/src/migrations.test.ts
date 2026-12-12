@@ -244,9 +244,10 @@ it('reports a failed startup write and lets a later open retry', async () => {
   expect(store.getState()).toMatchObject({ status: 'never-downloaded' });
 });
 
-it('upgrades a real v1 database to schema generation 2 while preserving favorites, recent searches and tombstones', async () => {
-  const name = uniqueName('intermed-v1-upgrade');
-  const alpha = await bundle('alpha');
+async function seedV1Database(
+  name: string,
+  alpha: Awaited<ReturnType<typeof bundle>>,
+) {
   const v1Db = new Dexie(name);
   v1Db.version(1).stores({ ...LOCAL_DATASET_SCHEMA_V1 });
   await v1Db.open();
@@ -282,6 +283,72 @@ it('upgrades a real v1 database to schema generation 2 while preserving favorite
     removedAt: '2026-10-02T00:00:00.000Z',
   });
   v1Db.close();
+  return { productId, removedProductId };
+}
+
+function buildSyntheticInteractionRows(
+  generationId: Awaited<ReturnType<typeof bundle>>['generationId'],
+) {
+  const sourceIdResult = deriveStableId(
+    'DataSource',
+    'intermed',
+    'source.synthetic',
+  );
+  const ingAResult = deriveStableId(
+    'ActiveIngredient',
+    'source.synthetic',
+    'AI-FICTIVOLINUM',
+  );
+  const ingBResult = deriveStableId(
+    'ActiveIngredient',
+    'source.synthetic',
+    'AI-PLACEBEXIUM',
+  );
+  expect(sourceIdResult.ok && ingAResult.ok && ingBResult.ok).toBe(true);
+  const sourceId = (sourceIdResult as { ok: true; id: DataSourceId }).id;
+  const ingA = (ingAResult as { ok: true; id: ActiveIngredientId }).id;
+  const ingB = (ingBResult as { ok: true; id: ActiveIngredientId }).id;
+
+  const record: DrugInteraction = {
+    id: 'ddi-syn-alpha-1',
+    ingredientAId: ingA,
+    ingredientBId: ingB,
+    severity: 'Major',
+    clinicalEffect: 'Synthetic increased effect.',
+    management: 'Synthetic monitoring note.',
+    contextLimitations: [],
+    evidenceIds: ['ev-syn-alpha-1'],
+    sourceId,
+    sourceVersion: 'synthetic-ddi-1.0',
+    datasetVersionId: generationId,
+    lastUpdated: '2026-10-09T00:00:00.000Z',
+    recordStatus: 'current',
+    updateHistory: [],
+  };
+  const evidence: InteractionEvidence = {
+    id: 'ev-syn-alpha-1',
+    interactionId: 'ddi-syn-alpha-1',
+    sourceId,
+    title: 'Synthetic DDI reference',
+    sourceVersion: 'synthetic-ddi-1.0',
+    retrievedAt: '2026-10-09T00:00:00.000Z',
+    reviewStatus: 'unreviewed',
+  };
+  const crosswalk: IngredientCrosswalkEntry = {
+    id: 'cw-syn-alpha-1',
+    canonicalIngredientId: ingA,
+    sourceId,
+    sourceIngredientId: 'SYN-ING-A',
+    mappingVersion: 'synthetic-cw-1',
+    reviewStatus: 'reviewed',
+  };
+  return { record, evidence, crosswalk };
+}
+
+it('upgrades a real v1 database to schema generation 2 while preserving favorites, recent searches and tombstones', async () => {
+  const name = uniqueName('intermed-v1-upgrade');
+  const alpha = await bundle('alpha');
+  const { productId, removedProductId } = await seedV1Database(name, alpha);
 
   expect(await readOnDiskSchema(indexedDB, name)).toBe(1);
 
@@ -306,59 +373,9 @@ it('upgrades a real v1 database to schema generation 2 while preserving favorite
 
     // Stage and activate alpha, then stage interaction rows and verify rollback.
     await upgraded.updates.stageAndActivate(alpha.manifest, alpha.text);
-    const sourceIdResult = deriveStableId(
-      'DataSource',
-      'intermed',
-      'source.synthetic',
+    const { record, evidence, crosswalk } = buildSyntheticInteractionRows(
+      alpha.generationId,
     );
-    const ingAResult = deriveStableId(
-      'ActiveIngredient',
-      'source.synthetic',
-      'AI-FICTIVOLINUM',
-    );
-    const ingBResult = deriveStableId(
-      'ActiveIngredient',
-      'source.synthetic',
-      'AI-PLACEBEXIUM',
-    );
-    expect(sourceIdResult.ok && ingAResult.ok && ingBResult.ok).toBe(true);
-    const sourceId = (sourceIdResult as { ok: true; id: DataSourceId }).id;
-    const ingA = (ingAResult as { ok: true; id: ActiveIngredientId }).id;
-    const ingB = (ingBResult as { ok: true; id: ActiveIngredientId }).id;
-
-    const record: DrugInteraction = {
-      id: 'ddi-syn-alpha-1',
-      ingredientAId: ingA,
-      ingredientBId: ingB,
-      severity: 'Major',
-      clinicalEffect: 'Synthetic increased effect.',
-      management: 'Synthetic monitoring note.',
-      contextLimitations: [],
-      evidenceIds: ['ev-syn-alpha-1'],
-      sourceId,
-      sourceVersion: 'synthetic-ddi-1.0',
-      datasetVersionId: alpha.generationId,
-      lastUpdated: '2026-10-09T00:00:00.000Z',
-      recordStatus: 'current',
-      updateHistory: [],
-    };
-    const evidence: InteractionEvidence = {
-      id: 'ev-syn-alpha-1',
-      interactionId: 'ddi-syn-alpha-1',
-      sourceId,
-      title: 'Synthetic DDI reference',
-      sourceVersion: 'synthetic-ddi-1.0',
-      retrievedAt: '2026-10-09T00:00:00.000Z',
-      reviewStatus: 'unreviewed',
-    };
-    const crosswalk: IngredientCrosswalkEntry = {
-      id: 'cw-syn-alpha-1',
-      canonicalIngredientId: ingA,
-      sourceId,
-      sourceIngredientId: 'SYN-ING-A',
-      mappingVersion: 'synthetic-cw-1',
-      reviewStatus: 'reviewed',
-    };
 
     const staged = await upgraded.stageInteractionData(alpha.generationId, {
       records: [record],

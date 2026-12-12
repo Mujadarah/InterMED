@@ -48,12 +48,12 @@ describe('createInteractionCheckerService', () => {
             ingredientKeys: ['AI-WARFARIN'],
           },
           {
-            key: 'SP-COAMOXICLAV',
+            key: 'SP-COAMOX',
             name: 'Co-Amoxiclav',
             ingredientKeys: ['AI-AMOXICILLIN', 'AI-CLAVULANIC'],
           },
           {
-            key: 'SP-AMOXICILLIN',
+            key: 'SP-AMOX',
             name: 'Amoxicillin',
             ingredientKeys: ['AI-AMOXICILLIN'],
           },
@@ -89,8 +89,8 @@ describe('createInteractionCheckerService', () => {
       const outcome = await checker.evaluate({
         productIds: [
           bundle.productIds['SP-WARFARIN']!,
-          bundle.productIds['SP-COAMOXICLAV']!,
-          bundle.productIds['SP-AMOXICILLIN']!,
+          bundle.productIds['SP-COAMOX']!,
+          bundle.productIds['SP-AMOX']!,
         ],
         online: false,
       });
@@ -112,7 +112,30 @@ describe('createInteractionCheckerService', () => {
     }
   });
 
-  it('reports pair-limit errors without silent truncation and surfaces provider disagreements and offline unavailability', async () => {
+  async function withEdgeTestStore(
+    run: (ctx: {
+      activeId: () => string | null;
+      openReader: () => ReturnType<
+        ReturnType<typeof createLocalDatasetStore>['openReader']
+      >;
+      productIds: readonly [
+        ReturnType<typeof buildSyntheticCatalogueBundle> extends Promise<
+          infer B
+        >
+          ? B extends { productIds: Record<string, infer P> }
+            ? P
+            : never
+          : never,
+        ReturnType<typeof buildSyntheticCatalogueBundle> extends Promise<
+          infer B
+        >
+          ? B extends { productIds: Record<string, infer P> }
+            ? P
+            : never
+          : never,
+      ];
+    }) => Promise<void>,
+  ) {
     const store = createLocalDatasetStore({
       name: `interaction-checker-edge-${crypto.randomUUID()}`,
       dataset: SYNTHETIC_DATASET,
@@ -124,12 +147,25 @@ describe('createInteractionCheckerService', () => {
         label: 'ddi-edge',
       });
       await store.updates.stageAndActivate(bundle.manifest, bundle.text);
-
       const activeId = () => {
         const s = store.getState();
         return 'generation' in s ? (s.generation?.generationId ?? null) : null;
       };
+      await run({
+        activeId,
+        openReader: () => store.openReader(),
+        productIds: [
+          bundle.productIds['SP-FICTIVOL']!,
+          bundle.productIds['SP-PLACEBEX']!,
+        ],
+      });
+    } finally {
+      store.close();
+    }
+  }
 
+  it('reports pair-limit errors without silent truncation and surfaces provider disagreements', async () => {
+    await withEdgeTestStore(async ({ activeId, openReader, productIds }) => {
       const primary = createSyntheticInteractionProvider({
         now: () => '2026-10-09T00:00:00.000Z',
       });
@@ -165,17 +201,14 @@ describe('createInteractionCheckerService', () => {
 
       const checker = createInteractionCheckerService({
         activeGenerationId: activeId,
-        openReader: () => store.openReader(),
+        openReader,
         provider: primary,
         secondaryProviders: [secondary],
       });
 
       // Pair limit exceeded (4 unique ingredients = 6 pairs, limit = 2)
       const limited = await checker.evaluate({
-        productIds: [
-          bundle.productIds['SP-FICTIVOL']!,
-          bundle.productIds['SP-PLACEBEX']!,
-        ],
+        productIds: [...productIds],
         online: false,
         maxPairs: 2,
       });
@@ -191,10 +224,7 @@ describe('createInteractionCheckerService', () => {
 
       // Disagreement surfaced across primary and secondary providers
       const disagreed = await checker.evaluate({
-        productIds: [
-          bundle.productIds['SP-FICTIVOL']!,
-          bundle.productIds['SP-PLACEBEX']!,
-        ],
+        productIds: [...productIds],
         online: false,
       });
       expect(disagreed.status).toBe('ready');
@@ -204,20 +234,20 @@ describe('createInteractionCheckerService', () => {
           'severity-terms-differ',
         ]);
       }
+    });
+  });
 
-      // Online-only provider unavailable while offline
+  it('reports online-only providers as unavailable while offline', async () => {
+    await withEdgeTestStore(async ({ activeId, openReader, productIds }) => {
       const onlineOnlyChecker = createInteractionCheckerService({
         activeGenerationId: activeId,
-        openReader: () => store.openReader(),
+        openReader,
         provider: createSyntheticInteractionProvider({
           availability: 'online-only',
         }),
       });
       const offline = await onlineOnlyChecker.evaluate({
-        productIds: [
-          bundle.productIds['SP-FICTIVOL']!,
-          bundle.productIds['SP-PLACEBEX']!,
-        ],
+        productIds: [...productIds],
         online: false,
       });
       expect(offline.status).toBe('ready');
@@ -225,8 +255,6 @@ describe('createInteractionCheckerService', () => {
         expect(offline.evaluation.status).toBe('unavailable');
         expect(offline.evaluation.unavailableReason).toBe('online-required');
       }
-    } finally {
-      store.close();
-    }
+    });
   });
 });

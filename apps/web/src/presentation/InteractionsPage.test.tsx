@@ -132,110 +132,99 @@ const sampleIngredients: readonly ActiveIngredient[] = [
   },
 ];
 
+function buildSampleInteraction(
+  pair: readonly [ActiveIngredientId, ActiveIngredientId],
+) {
+  return {
+    id: 'syn-ddi-1',
+    ingredientAId: pair[0],
+    ingredientBId: pair[1],
+    severity: 'Major',
+    clinicalEffect: 'Increased anticoagulant effect and bleeding risk.',
+    mechanism: 'Altered gut flora reducing vitamin K synthesis.',
+    management: 'Monitor INR closely during and after co-administration.',
+    monitoring: 'INR within 3–5 days of starting or stopping.',
+    alternatives: 'Consider alternative antibiotic if clinically appropriate.',
+    contextLimitations: [],
+    evidenceIds: [],
+    sourceId: SOURCE_ID,
+    sourceVersion: 'Synthetic DDI Fixture v1.0',
+    datasetVersionId: DATASET_VERSION_ID,
+    lastUpdated: '2026-10-08T00:00:00.000Z',
+    recordStatus: 'current' as const,
+    updateHistory: [],
+  };
+}
+
+function buildSampleEvaluation(): InteractionCheckOutcome & {
+  status: 'ready';
+} {
+  const pairWA = canonicalPair(WARFARIN_ID, AMOXICILLIN_ID);
+  const pairWC = canonicalPair(WARFARIN_ID, CLAVULANIC_ID);
+  const pairAC = canonicalPair(AMOXICILLIN_ID, CLAVULANIC_ID);
+  const coverageBase = {
+    providerId: 'synthetic-ddi-local',
+    sourceId: SOURCE_ID,
+    sourceVersion: 'Synthetic DDI Fixture v1.0',
+  };
+
+  return {
+    status: 'ready',
+    generationId: DATASET_VERSION_ID,
+    generation,
+    provider: syntheticProviderStatus,
+    productNames: {
+      [PRODUCT_WARFARIN]: 'Warfarin Sodium 5 mg',
+      [PRODUCT_COAMOXICLAV]: 'Co-Amoxiclav 875/125 mg',
+      [PRODUCT_AMOXICILLIN]: 'Amoxicillin 500 mg',
+    },
+    ingredientNames: {
+      [WARFARIN_ID]: 'Warfarin',
+      [AMOXICILLIN_ID]: 'Amoxicillin',
+      [CLAVULANIC_ID]: 'Clavulanic acid',
+    },
+    disagreements: [],
+    evaluation: {
+      datasetVersionId: DATASET_VERSION_ID,
+      selectedProductToIngredientMappings: [
+        { productId: PRODUCT_WARFARIN, ingredientIds: [WARFARIN_ID] },
+        {
+          productId: PRODUCT_COAMOXICLAV,
+          ingredientIds: [AMOXICILLIN_ID, CLAVULANIC_ID],
+        },
+        { productId: PRODUCT_AMOXICILLIN, ingredientIds: [AMOXICILLIN_ID] },
+      ],
+      directIngredientIds: [],
+      evaluatedIngredientIds: [WARFARIN_ID, AMOXICILLIN_ID, CLAVULANIC_ID],
+      unresolvedInputs: [],
+      duplicateExposure: [
+        {
+          ingredientId: AMOXICILLIN_ID,
+          productIds: [PRODUCT_COAMOXICLAV, PRODUCT_AMOXICILLIN],
+          directInput: false,
+        },
+      ],
+      evaluatedPairCoverage: [
+        { pair: pairWA, status: 'reported', ...coverageBase },
+        { pair: pairWC, status: 'covered-no-record', ...coverageBase },
+        { pair: pairAC, status: 'covered-no-record', ...coverageBase },
+      ],
+      sourceVersions: [coverageBase],
+      generatedAt: '2026-10-10T00:00:00.000Z',
+      status: 'reported',
+      interactionIds: ['syn-ddi-1'],
+      interactions: [buildSampleInteraction(pairWA)],
+      inactiveRecords: [],
+      evidence: [],
+      coverageComplete: true,
+      incompleteReasons: [],
+    },
+  };
+}
+
 describe('InteractionsPage', () => {
   it('displays synthetic banner, product expansion, duplicate exposure, reported interaction details, and covered-no-record disclaimer', async () => {
-    const pairWA = canonicalPair(WARFARIN_ID, AMOXICILLIN_ID);
-    const pairWC = canonicalPair(WARFARIN_ID, CLAVULANIC_ID);
-    const pairAC = canonicalPair(AMOXICILLIN_ID, CLAVULANIC_ID);
-
-    const readyOutcome: InteractionCheckOutcome = {
-      status: 'ready',
-      generationId: DATASET_VERSION_ID,
-      generation,
-      provider: syntheticProviderStatus,
-      productNames: {
-        [PRODUCT_WARFARIN]: 'Warfarin Sodium 5 mg',
-        [PRODUCT_COAMOXICLAV]: 'Co-Amoxiclav 875/125 mg',
-        [PRODUCT_AMOXICILLIN]: 'Amoxicillin 500 mg',
-      },
-      ingredientNames: {
-        [WARFARIN_ID]: 'Warfarin',
-        [AMOXICILLIN_ID]: 'Amoxicillin',
-        [CLAVULANIC_ID]: 'Clavulanic acid',
-      },
-      disagreements: [],
-      evaluation: {
-        datasetVersionId: DATASET_VERSION_ID,
-        selectedProductToIngredientMappings: [
-          { productId: PRODUCT_WARFARIN, ingredientIds: [WARFARIN_ID] },
-          {
-            productId: PRODUCT_COAMOXICLAV,
-            ingredientIds: [AMOXICILLIN_ID, CLAVULANIC_ID],
-          },
-          { productId: PRODUCT_AMOXICILLIN, ingredientIds: [AMOXICILLIN_ID] },
-        ],
-        directIngredientIds: [],
-        evaluatedIngredientIds: [WARFARIN_ID, AMOXICILLIN_ID, CLAVULANIC_ID],
-        unresolvedInputs: [],
-        duplicateExposure: [
-          {
-            ingredientId: AMOXICILLIN_ID,
-            productIds: [PRODUCT_COAMOXICLAV, PRODUCT_AMOXICILLIN],
-            directInput: false,
-          },
-        ],
-        evaluatedPairCoverage: [
-          {
-            pair: pairWA,
-            status: 'reported',
-            providerId: 'synthetic-ddi-local',
-            sourceId: SOURCE_ID,
-            sourceVersion: 'Synthetic DDI Fixture v1.0',
-          },
-          {
-            pair: pairWC,
-            status: 'covered-no-record',
-            providerId: 'synthetic-ddi-local',
-            sourceId: SOURCE_ID,
-            sourceVersion: 'Synthetic DDI Fixture v1.0',
-          },
-          {
-            pair: pairAC,
-            status: 'covered-no-record',
-            providerId: 'synthetic-ddi-local',
-            sourceId: SOURCE_ID,
-            sourceVersion: 'Synthetic DDI Fixture v1.0',
-          },
-        ],
-        sourceVersions: [
-          {
-            providerId: 'synthetic-ddi-local',
-            sourceId: SOURCE_ID,
-            sourceVersion: 'Synthetic DDI Fixture v1.0',
-          },
-        ],
-        generatedAt: '2026-10-10T00:00:00.000Z',
-        status: 'reported',
-        interactionIds: ['syn-ddi-1'],
-        interactions: [
-          {
-            id: 'syn-ddi-1',
-            ingredientAId: pairWA[0],
-            ingredientBId: pairWA[1],
-            severity: 'Major',
-            clinicalEffect: 'Increased anticoagulant effect and bleeding risk.',
-            mechanism: 'Altered gut flora reducing vitamin K synthesis.',
-            management:
-              'Monitor INR closely during and after co-administration.',
-            monitoring: 'INR within 3–5 days of starting or stopping.',
-            alternatives:
-              'Consider alternative antibiotic if clinically appropriate.',
-            contextLimitations: [],
-            evidenceIds: [],
-            sourceId: SOURCE_ID,
-            sourceVersion: 'Synthetic DDI Fixture v1.0',
-            datasetVersionId: DATASET_VERSION_ID,
-            lastUpdated: '2026-10-08T00:00:00.000Z',
-            recordStatus: 'current',
-            updateHistory: [],
-          },
-        ],
-        inactiveRecords: [],
-        evidence: [],
-        coverageComplete: true,
-        incompleteReasons: [],
-      },
-    };
+    const readyOutcome = buildSampleEvaluation();
 
     const checker: InteractionCheckerService = {
       getProviderStatus: () => syntheticProviderStatus,
