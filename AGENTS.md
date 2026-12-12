@@ -9,7 +9,10 @@ CI runs in [.github/workflows/web-checks.yml](.github/workflows/web-checks.yml) 
 ### Required runtimes
 
 - **Primary runtime (first on `PATH`)**: Node `24.21.0` with bundled npm `11.19.0` (pinned in `.node-version`, `.nvmrc`, and `package.json`).
-- **Secondary Node 22 runtime (mandatory for `npm run test` / `npm run check:fast` / `npm run check`)**: an independent official Node `22.23.2` binary exported via `INTERMED_NODE22_RUNTIME` (actual executable path — `<node22-install>\node.exe` on Windows or `<node22-install>/bin/node` on POSIX, never a directory or shim). `tests/importer/handler-artifact-flow.test.ts` never skips and throws immediately when `INTERMED_NODE22_RUNTIME` is unset or not runnable. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#secondary-node-22-runtime-for-the-compiled-artifact-test) for exact shell commands.
+- **Secondary Node 22 runtime (required for `npm run test` / `npm run check:fast` / `npm run check`)**: export an independent official Node `22.23.2` executable via `INTERMED_NODE22_RUNTIME`.
+  - Point to the actual binary (`<node22-install>\node.exe` on Windows or `<node22-install>/bin/node` on POSIX), not a directory or shim.
+  - `tests/importer/handler-artifact-flow.test.ts` fails immediately rather than skipping when `INTERMED_NODE22_RUNTIME` is unset or not runnable.
+  - See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#secondary-node-22-runtime-for-the-compiled-artifact-test) for exact shell commands.
 
 ### Command-to-CI mapping
 
@@ -28,9 +31,9 @@ Keep `npm run format:check`, `npm run lint` (`--max-warnings 0`), `npm run typec
 
 `Browser tests` runs `playwright.config.ts` with 3 projects (`chromium-desktop`, `webkit-phone`, `webkit-tablet`), `workers: 3`, `retries: 0`, and two Vite `webServer` entries (`127.0.0.1:5174` dev and `127.0.0.1:4173` preview). Keep distinct failure modes separate when triaging:
 
-- **Windows post-test cancellation at the 25-minute job limit** (for example, run `49000795929` attempt 1, where `Browser tests (windows-2025)` ran 24m 10s in `Run browser tests` and was cancelled at 25m0s, whereas attempt 2 on the same commit passed in 5m 09s and healthy Windows runs finish in ~3.5–5.5m):
+- **Windows post-test cancellation at the 25-minute job limit** (when `Browser tests (windows-2025)` reaches the 25m0s timeout in `Run browser tests`, whereas healthy Windows runs finish in ~3.5–5.5m):
   - Inspect the `Diagnose Windows browser cancellation` step in the cancelled job log (runs only when `cancelled() && runner.os == 'Windows'`). It lists surviving `node`, `esbuild`, `chrome`, `chromium`, `webkit`, `playwright`, `cmd`, and `pwsh` processes plus any listeners on ports `4173` and `5174`.
   - To inspect normal `webServer` startup and teardown locally, run `DEBUG=pw:webserver npx playwright test tests/browser/shell.spec.ts --project=chromium-desktop` and confirm nothing remains listening on `127.0.0.1:4173` or `127.0.0.1:5174` after exit.
   - Note: `Upload Playwright failure traces` runs on `failure()`, not `cancelled()`.
-- **Per-test browser timeouts (for example, Ubuntu WebKit timeouts such as run `49004233868` attempt 1)**:
+- **Per-test browser timeouts (for example, Ubuntu WebKit per-test timeouts)**:
   - These fail fast during test execution (not at the 25-minute job limit) and upload the `playwright-traces-<os>` artifact from `test-results/`. Inspect the failing spec and uploaded Playwright trace rather than grouping it with Windows shutdown cancellations.
