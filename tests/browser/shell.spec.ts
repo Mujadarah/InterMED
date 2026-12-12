@@ -44,10 +44,12 @@ test('recovers from an unknown route', async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: 'Page unavailable' }),
   ).toBeVisible();
+  await expect(page).toHaveTitle('Page unavailable · InterMED · Development');
   await page.getByRole('link', { name: 'Return to overview' }).click();
   await expect(
     page.getByRole('heading', { name: 'A foundation for InterMED' }),
   ).toBeVisible();
+  await expect(page).toHaveTitle('Overview · InterMED · Development');
 });
 
 test('supports keyboard skip navigation', async ({ page }) => {
@@ -95,18 +97,11 @@ test('shows local diagnostics on status without external requests', async ({
     exact: true,
   });
   await expect(diagnostics).toBeVisible();
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'Runtime mode: mock',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'synthetic-nonclinical-provider',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    '"synthetic":true',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'clinically-reviewed',
-  );
+  const report = diagnostics.locator('pre.diagnostics-report');
+  await expect(report).toContainText('Runtime mode: mock');
+  await expect(report).toContainText('synthetic-nonclinical-provider');
+  await expect(report).toContainText('"synthetic":true');
+  await expect(report).toContainText('clinically-reviewed');
   await expect(
     diagnostics.getByRole('button', { name: 'Copy diagnostics' }),
   ).toBeEnabled();

@@ -15,7 +15,10 @@ import { unavailableInteractionCheck } from '../application/interactions';
 import type { PreferencesService } from '../application/preferences';
 import { App } from './App';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  document.title = '';
+});
 const neverDownloaded: DatasetUpdateState = { status: 'never-downloaded' };
 const dataset: DatasetStateSource = {
   getState: () => neverDownloaded,
@@ -328,4 +331,109 @@ it('opens a local candidate, restores its search query, and focuses the detail h
     screen.getByRole('link', { name: 'Back to results for fictivol' }),
   ).toHaveAttribute('href', '/search?q=fictivol');
   expect(search).toHaveBeenCalledWith('fictivol', expect.any(AbortSignal));
+});
+
+it.each([
+  ['/', 'Overview · InterMED · Development'],
+  ['/status', 'Development status · InterMED · Development'],
+  ['/search?q=fictivol', 'Medication search · InterMED · Development'],
+  ['/favorites', 'Favorites · InterMED · Development'],
+  ['/calculators', 'Calculators · InterMED · Development'],
+  ['/unknown', 'Page unavailable · InterMED · Development'],
+])(
+  'sets a unique descriptive document.title on initial load of %s',
+  async (initialEntry, expectedTitle) => {
+    render(
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <App services={services} />
+      </MemoryRouter>,
+    );
+    expect(document.title).toBe(expectedTitle);
+    expect(document.title).not.toContain('fictivol');
+  },
+);
+
+it('updates document.title across client navigation and medication detail resolution', async () => {
+  const user = userEvent.setup();
+  let resolveDetail:
+    | ((
+        value: Awaited<
+          ReturnType<typeof services.medicationDetail.productDetail>
+        >,
+      ) => void)
+    | undefined;
+  const productDetail = vi.fn(
+    () =>
+      new Promise<
+        Awaited<ReturnType<typeof services.medicationDetail.productDetail>>
+      >((resolve) => {
+        resolveDetail = resolve;
+      }),
+  );
+  const search = vi.fn(async () => ({
+    generationId: appGeneration.generationId,
+    results: [
+      {
+        record: {
+          product: appProduct,
+          ingredientNames: ['Fictivolinum'],
+          atcCodes: ['SYN-APP'],
+          dosageFormName: 'fictional tablet',
+          manufacturerNames: ['Fictional Works'],
+        },
+        rank: 'exact' as const,
+      },
+    ],
+    total: 1,
+    truncated: false,
+    indexedProductCount: 1,
+    indexDurationMilliseconds: 0,
+    searchDurationMilliseconds: 0,
+  }));
+
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <App
+        services={{
+          ...services,
+          dataset: appDataset,
+          medicationSearch: { search },
+          medicationDetail: { productDetail },
+        }}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(document.title).toBe('Overview · InterMED · Development');
+
+  await user.click(screen.getByRole('link', { name: 'Development status' }));
+  expect(document.title).toBe('Development status · InterMED · Development');
+
+  await user.click(screen.getByRole('link', { name: 'Favorites' }));
+  expect(document.title).toBe('Favorites · InterMED · Development');
+
+  await user.click(screen.getByRole('link', { name: 'Calculators' }));
+  expect(document.title).toBe('Calculators · InterMED · Development');
+
+  await user.click(screen.getByRole('link', { name: 'Medication search' }));
+  expect(document.title).toBe('Medication search · InterMED · Development');
+
+  const input = await screen.findByRole('searchbox');
+  await user.type(input, 'fictivol');
+  const candidate = await screen.findByRole('link', {
+    name: /Open Fictivol app test/,
+  });
+  await user.click(candidate);
+
+  await waitFor(() =>
+    expect(document.title).toBe(
+      'Loading medication detail · InterMED · Development',
+    ),
+  );
+  expect(document.title).not.toContain(appProduct.id);
+
+  act(() => resolveDetail?.(null));
+  await waitFor(() =>
+    expect(document.title).toBe('Product not found · InterMED · Development'),
+  );
 });

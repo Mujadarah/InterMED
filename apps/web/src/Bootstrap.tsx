@@ -31,6 +31,10 @@ import {
 } from './application/preferences';
 import { createServices } from './application/services';
 import { App } from './presentation/App';
+import {
+  formatDocumentTitle,
+  useDocumentTitle,
+} from './presentation/route-title';
 import { parseConfig } from './config';
 import type { AppConfig } from './config';
 import type { ShellController } from './application/shell';
@@ -123,6 +127,24 @@ function interactionsFor(store: LocalDatasetStore): InteractionCheckService {
   return service;
 }
 
+function ConfigurationError() {
+  useDocumentTitle(formatDocumentTitle('Configuration unavailable'));
+  return (
+    <div className="shell">
+      <p className="development-notice">Development · Not for clinical use</p>
+      <main>
+        <div role="alert">
+          <h1>Configuration unavailable</h1>
+          <p>
+            Use the documented contributor mock configuration and restart the
+            app. No cloud services have been enabled.
+          </p>
+        </div>
+      </main>
+    </div>
+  );
+}
+
 /**
  * Validate the public environment and render the shell with mock services.
  * Render a configuration alert when validation fails.
@@ -149,20 +171,7 @@ export function Bootstrap({
   try {
     config = parseConfig(env);
   } catch {
-    return (
-      <div className="shell">
-        <p className="development-notice">Development · Not for clinical use</p>
-        <main>
-          <div role="alert">
-            <h1>Configuration unavailable</h1>
-            <p>
-              Use the documented contributor mock configuration and restart the
-              app. No cloud services have been enabled.
-            </p>
-          </div>
-        </main>
-      </div>
-    );
+    return <ConfigurationError />;
   }
   const localStore =
     injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());

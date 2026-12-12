@@ -61,6 +61,7 @@ const gzipBudgets = {
   'InteractionsPage-[hash].js': 5_300,
   'MedicationDetailPage-[hash].js': 5_300,
   'MedicationSearchPage-[hash].js': 4_000,
+  'dataset-age-[hash].js': 300,
   'dexie-vendor-[hash].js': 35_700,
   'framework-vendor-[hash].js': 93_500,
   'index-[hash].css': 3_800,
