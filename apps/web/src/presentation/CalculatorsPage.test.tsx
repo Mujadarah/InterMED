@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it } from 'vitest';
@@ -240,10 +246,7 @@ it('calculates CKD-EPI eGFR for female and male without pre-selecting sex', asyn
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
 
   expect(screen.getByRole('radio', { name: 'Female' })).not.toBeChecked();
   expect(screen.getByRole('radio', { name: 'Male' })).not.toBeChecked();
@@ -265,10 +268,7 @@ it('matches milligram and micromole creatinine results for CKD-EPI', async () =>
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
   await user.selectOptions(screen.getByLabelText('Creatinine unit'), 'µmol/L');
   await fillRenalInputs(user, { creatinine: '88.4', age: '60' });
   await user.click(screen.getByRole('radio', { name: 'Female' }));
@@ -281,10 +281,7 @@ it('calculates Cockcroft-Gault clearance for male and female', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   expect(
     screen.getByRole('radio', { name: 'Actual body weight' }),
   ).not.toBeChecked();
@@ -330,10 +327,7 @@ it('shows the not-validated note for ideal and adjusted conventions', async () =
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   await user.clear(screen.getByLabelText('Body weight entered (kg or lb)'));
   await user.type(
     screen.getByLabelText('Body weight entered (kg or lb)'),
@@ -371,10 +365,7 @@ it('requires the weight convention before calculating Cockcroft-Gault', async ()
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   await user.clear(screen.getByLabelText('Body weight entered (kg or lb)'));
   await user.type(
     screen.getByLabelText('Body weight entered (kg or lb)'),
@@ -396,10 +387,7 @@ it('clears the weight convention when switching calculators', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   await user.click(screen.getByRole('radio', { name: 'Ideal body weight' }));
   expect(
     screen.getByRole('radio', { name: 'Ideal body weight' }),
@@ -410,10 +398,7 @@ it('clears the weight convention when switching calculators', async () => {
     screen.queryByRole('radio', { name: 'Ideal body weight' }),
   ).not.toBeInTheDocument();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   expect(
     screen.getByRole('radio', { name: 'Ideal body weight' }),
   ).not.toBeChecked();
@@ -429,10 +414,7 @@ it('shows the missing-required message when sex is not selected', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
   await fillRenalInputs(user, { creatinine: '1', age: '60' });
   await user.click(screen.getByRole('button', { name: 'Calculate' }));
 
@@ -452,10 +434,7 @@ it('shows out-of-population for a renal calculator at age 17', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
   await fillRenalInputs(user, { creatinine: '1', age: '17' });
   await user.click(screen.getByRole('radio', { name: 'Male' }));
   await user.click(screen.getByRole('button', { name: 'Calculate' }));
@@ -477,10 +456,7 @@ it('keeps shared inputs and clears the rest when switching calculators', async (
   await user.selectOptions(screen.getByLabelText('Height unit'), 'cm');
   await user.type(screen.getByLabelText('Age in years'), '60');
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
 
   // Weight and age keep their entered values and units; height is gone.
   expect(screen.getByLabelText('Body weight entered (kg or lb)')).toHaveValue(
@@ -508,10 +484,7 @@ it('shows the badge and limitations for both renal calculators', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await selectCalculator(
-    user,
-    'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
   expect(screen.getByText('Review status: CLINICALLY REVIEWED')).toBeVisible();
   expect(
     screen.getByText(/cystatin C equations are separate/, { exact: false }),
@@ -522,10 +495,7 @@ it('shows the badge and limitations for both renal calculators', async () => {
     }),
   ).toBeVisible();
 
-  await selectCalculator(
-    user,
-    'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
-  );
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
   expect(screen.getByText('Review status: CLINICALLY REVIEWED')).toBeVisible();
   expect(
     screen.getByText(/no drug dosing is provided/i, { exact: false }),
@@ -538,6 +508,52 @@ it('shows the badge and limitations for both renal calculators', async () => {
   expect(
     screen.getByText(/not interchangeable with CKD-EPI/i, { exact: false }),
   ).toBeVisible();
+});
+
+it('keeps selector labels and formula headings consistent with CLINICALLY REVIEWED status', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const choiceGroup = screen.getByRole('group', {
+    name: 'Choose a calculator',
+  });
+  const radios = within(choiceGroup).getAllByRole('radio');
+  expect(radios).toHaveLength(4);
+
+  const expectedCalculators = [
+    {
+      choice: 'Body mass index (adult)',
+      heading: 'Body mass index (adult)',
+    },
+    {
+      choice: 'Body surface area, Mosteller (adult estimate)',
+      heading: 'Body surface area (Mosteller adult estimate)',
+    },
+    {
+      choice: 'eGFR, CKD-EPI 2021 creatinine (adult)',
+      heading: 'eGFR CKD-EPI 2021 creatinine (adult)',
+    },
+    {
+      choice: 'Creatinine clearance, Cockcroft–Gault (adult)',
+      heading: 'Creatinine clearance Cockcroft-Gault (adult)',
+    },
+  ];
+
+  for (const item of expectedCalculators) {
+    expect(item.choice).not.toMatch(/unreviewed/i);
+    await selectCalculator(user, item.choice);
+    expect(
+      screen.getByText('Review status: CLINICALLY REVIEWED'),
+    ).toBeVisible();
+    const metaSection = screen.getByRole('region', {
+      name: 'Formula information',
+    });
+    const heading = within(metaSection).getByRole('heading', { level: 2 });
+    expect(heading).toHaveTextContent(item.heading);
+    expect(heading.textContent).not.toMatch(/candidate/i);
+  }
+
+  expect(choiceGroup.textContent).not.toMatch(/unreviewed/i);
 });
 
 it('keeps inputs ephemeral across re-mounts', async () => {
@@ -562,4 +578,154 @@ it('keeps inputs ephemeral across re-mounts', async () => {
       screen.getByRole('region', { name: 'Calculation result' }),
     ).getByText(/No result yet/, { exact: false }),
   ).toBeInTheDocument();
+});
+it('prefixes invalid-input error summary bullets with field labels and sets aria-invalid on invalid inputs', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const weightInput = screen.getByLabelText('Weight');
+  const heightInput = screen.getByLabelText('Height');
+  const ageInput = screen.getByLabelText('Age in years');
+
+  expect(weightInput).not.toHaveAttribute('aria-invalid');
+  expect(heightInput).not.toHaveAttribute('aria-invalid');
+  expect(ageInput).not.toHaveAttribute('aria-invalid');
+
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText('Weight: A required value was not supplied.'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText('Height: A required value was not supplied.'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText(
+      'Age in years: A required value was not supplied.',
+    ),
+  ).toBeVisible();
+
+  expect(weightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveFocus();
+  expect(heightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(ageInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-weight-help calculator-weight-error',
+  );
+  expect(ageInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-age-help calculator-age-error',
+  );
+
+  // Editing any field clears the result and removes aria-invalid.
+  await user.type(weightInput, '70');
+  expect(weightInput).not.toHaveAttribute('aria-invalid');
+  expect(heightInput).not.toHaveAttribute('aria-invalid');
+  expect(ageInput).not.toHaveAttribute('aria-invalid');
+  expect(alertRegion).toBeEmptyDOMElement();
+});
+
+it('identifies invalid category groups and describes their radio inputs and clears it on selection', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
+  await fillRenalInputs(user, { creatinine: '1', age: '60' });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const sexFieldset = screen.getByRole('group', {
+    name: 'Sex coefficient used by the equation (female/male)',
+  });
+  const femaleRadio = screen.getByRole('radio', { name: 'Female' });
+  const maleRadio = screen.getByRole('radio', { name: 'Male' });
+
+  expect(sexFieldset).toHaveAttribute('aria-invalid', 'true');
+  expect(femaleRadio).toHaveFocus();
+  expect(maleRadio).toHaveAttribute(
+    'aria-describedby',
+    'calculator-sex-help calculator-sex-error',
+  );
+  expect(sexFieldset).toHaveAttribute(
+    'aria-describedby',
+    'calculator-sex-help calculator-sex-error',
+  );
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText(
+      'Sex coefficient used by the equation (female/male): A required value was not supplied.',
+    ),
+  ).toBeVisible();
+
+  await user.click(femaleRadio);
+  expect(sexFieldset).not.toHaveAttribute('aria-invalid');
+  expect(femaleRadio).not.toHaveAttribute('aria-invalid');
+  expect(maleRadio).not.toHaveAttribute('aria-invalid');
+});
+
+it('marks unit select aria-invalid with aria-describedby and labels unit-error summary bullets', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await fillInputs(user, { weight: '70', height: '1.75', age: '30' });
+  const weightUnitSelect = screen.getByLabelText('Weight unit');
+  // Simulate an invalid/empty unit selection to exercise the unit-error branch.
+  fireEvent.change(weightUnitSelect, { target: { value: '' } });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText('These units cannot be used:'),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText('Weight: A unit is required for this input.'),
+  ).toBeVisible();
+
+  expect(weightUnitSelect).toHaveAttribute('aria-invalid', 'true');
+  expect(weightUnitSelect).toHaveFocus();
+  expect(weightUnitSelect).toHaveAttribute(
+    'aria-describedby',
+    'calculator-weight-error',
+  );
+
+  await user.selectOptions(weightUnitSelect, 'kg');
+  expect(weightUnitSelect).not.toHaveAttribute('aria-invalid');
+  expect(weightUnitSelect).not.toHaveAttribute('aria-describedby');
+});
+
+it('uses persistent non-nested status and alert live regions with no role=alert on inline field errors', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  const resultRegion = screen.getByRole('region', {
+    name: 'Calculation result',
+  });
+  expect(resultRegion).not.toHaveAttribute('aria-live');
+  expect(resultRegion).not.toHaveAttribute('aria-atomic');
+
+  // Both live regions are mounted persistently before any calculation.
+  const statusRegion = within(resultRegion).getByRole('status');
+  const alertRegion = within(resultRegion).getByRole('alert');
+  expect(statusRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(alertRegion).toHaveAttribute('aria-atomic', 'true');
+  expect(alertRegion).toBeEmptyDOMElement();
+  expect(alertRegion.closest('[aria-live]')).toBeNull();
+  expect(statusRegion.contains(alertRegion)).toBe(false);
+
+  // Trigger multiple field errors and verify only one alert region exists.
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const allAlerts = screen.getAllByRole('alert');
+  expect(allAlerts).toHaveLength(1);
+  expect(allAlerts[0]).toBe(alertRegion);
+  expect(alertRegion.closest('[aria-live]')).toBeNull();
+
+  // Inline field error paragraphs do not carry role="alert".
+  const inlineErrors = document.querySelectorAll('.calculator-field-error');
+  expect(inlineErrors.length).toBeGreaterThan(0);
+  for (const errorEl of inlineErrors) {
+    expect(errorEl).not.toHaveAttribute('role', 'alert');
+  }
 });

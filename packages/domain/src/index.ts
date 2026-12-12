@@ -173,6 +173,7 @@ export {
 export {
   calculateFormula,
   FORMULA_APPROVALS,
+  hasFormulaApproval,
   getFormulaVersionId,
   FormulaRegistrationError,
   FormulaRegistry,
