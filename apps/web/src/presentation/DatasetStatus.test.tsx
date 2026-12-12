@@ -429,3 +429,169 @@ it('announces when a manual update check finds the active dataset is up to date'
     /already up to date/i,
   );
 });
+
+it.each([
+  [
+    'update-failed',
+    {
+      status: 'update-failed',
+      reason: 'bundle-unavailable',
+      generation: null,
+    } as DatasetUpdateState,
+    /dataset download failed/,
+  ],
+  [
+    'storage-quota',
+    {
+      status: 'storage-quota',
+      generation: null,
+    } as DatasetUpdateState,
+    /storage is full/,
+  ],
+] as const)(
+  'keeps an empty polite status region mounted during %s while announcing the urgent error separately',
+  (_label, state, alertPattern) => {
+    render(<DatasetStatus dataset={source(state)} updates={mockUpdates()} />);
+
+    const statusRegion = screen.getByRole('status');
+    expect(statusRegion).toHaveAttribute('aria-live', 'polite');
+    expect(statusRegion).toBeEmptyDOMElement();
+
+    const alertRegion = screen.getByRole('alert');
+    expect(alertRegion).toHaveTextContent(alertPattern);
+    expect(statusRegion).not.toBe(alertRegion);
+  },
+);
+
+it('reuses the same pre-mounted polite status region across async retry updates and announces each transition once', async () => {
+  const user = userEvent.setup();
+  let active: DatasetUpdateState = {
+    status: 'update-failed',
+    reason: 'bundle-unavailable',
+    generation,
+  };
+  let listener = () => {};
+  const dataset: DatasetStateSource = {
+    getState: () => active,
+    subscribe: (next) => {
+      listener = next;
+      return () => {};
+    },
+  };
+  const candidate = {
+    generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+    version: 'synthetic-gamma',
+    publishedAt: null,
+  };
+  let finish!: (value: DatasetUpdateState) => void;
+  const updates = mockUpdates({
+    downloadAndActivate: vi.fn(() => {
+      active = { status: 'downloading', generation, candidate };
+      listener();
+      return new Promise<DatasetUpdateState>((resolve) => {
+        finish = resolve;
+      });
+    }),
+  });
+
+  render(<DatasetStatus dataset={dataset} updates={updates} />);
+
+  const initialStatusNode = screen.getByRole('status');
+  expect(initialStatusNode).toHaveAttribute('aria-live', 'polite');
+  expect(initialStatusNode).toBeEmptyDOMElement();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    /dataset download failed/,
+  );
+
+  const announcements: string[] = [];
+  const observer = new MutationObserver(() => {
+    announcements.push(initialStatusNode.textContent ?? '');
+  });
+  observer.observe(initialStatusNode, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+
+  try {
+    await user.click(screen.getByRole('button', { name: 'Retry download' }));
+
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(initialStatusNode).toHaveTextContent(
+      'Downloading dataset synthetic-gamma. The active dataset stays usable.',
+    );
+
+    await act(async () => {
+      active = { status: 'staging', generation, candidate };
+      listener();
+    });
+    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(initialStatusNode).toHaveTextContent(
+      'Preparing dataset synthetic-gamma. It becomes active only after validation.',
+    );
+
+    await act(async () => {
+      active = { status: 'ready', generation };
+      listener();
+      finish(active);
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(initialStatusNode).toHaveTextContent(
+      'A downloaded medication dataset is active.',
+    );
+
+    // Flush any queued MutationObserver records.
+    await Promise.resolve();
+    expect(announcements).toEqual([
+      'Downloading dataset synthetic-gamma. The active dataset stays usable.',
+      'Preparing dataset synthetic-gamma. It becomes active only after validation.',
+      'A downloaded medication dataset is active.',
+    ]);
+  } finally {
+    observer.disconnect();
+  }
+});
+
+it('persists the same polite status region node across ready -> update-failed -> ready without stale status text', () => {
+  let active: DatasetUpdateState = { status: 'ready', generation };
+  let listener = () => {};
+  const dataset: DatasetStateSource = {
+    getState: () => active,
+    subscribe: (next) => {
+      listener = next;
+      return () => {};
+    },
+  };
+
+  render(<DatasetStatus dataset={dataset} updates={mockUpdates()} />);
+
+  const statusNode = screen.getByRole('status');
+  expect(statusNode).toHaveTextContent(
+    'A downloaded medication dataset is active.',
+  );
+
+  act(() => {
+    active = {
+      status: 'update-failed',
+      reason: 'checksum-mismatch',
+      generation,
+    };
+    listener();
+  });
+  expect(screen.getByRole('status')).toBe(statusNode);
+  expect(statusNode).toBeEmptyDOMElement();
+  expect(screen.getByRole('alert')).toHaveTextContent(/download was corrupted/);
+
+  act(() => {
+    active = { status: 'ready', generation };
+    listener();
+  });
+  expect(screen.getByRole('status')).toBe(statusNode);
+  expect(statusNode).toHaveTextContent(
+    'A downloaded medication dataset is active.',
+  );
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
