@@ -10,6 +10,8 @@ export default defineConfig(
   {
     ignores: [
       '**/dist/**',
+      'apps/web/dist-reference/**',
+      'apps/web/dist-clinical-preview/**',
       'artifacts/**',
       '.tools/**',
       'playwright-report/**',

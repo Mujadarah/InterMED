@@ -586,7 +586,7 @@ function createSharedPorts(options) {
    * manifest listing. Missing or invalid baseline components and store errors
    * propagate as errors; a successful read updates the journal's baseline.
    */
-  async function readBaseline() {
+  async function readBaseline(expected) {
     const newest = pickNewest(await listBaselineRows());
     if (!newest) {
       journal.baseline = {
@@ -597,6 +597,21 @@ function createSharedPorts(options) {
     }
     const manifest = projectManifestRow(newest);
     const canonicalVersionId = manifest.datasetVersionId;
+    // A validated manifest with a different identity can only cause a stale
+    // approval rejection. Never skip artifact verification for a match or for
+    // a staging read (which supplies no expected identity).
+    if (
+      expected &&
+      (expected.baselineVersionId !== canonicalVersionId ||
+        expected.baselineFingerprint !== manifest.checksum)
+    ) {
+      const current = {
+        baselineVersionId: canonicalVersionId,
+        baselineFingerprint: manifest.checksum,
+      };
+      journal.baseline = current;
+      return { ...current };
+    }
     const descriptorRows = rowsOf(
       await store.listRows(TABLES.publishedBundles, [
         queryEqual('datasetVersionId', canonicalVersionId),
