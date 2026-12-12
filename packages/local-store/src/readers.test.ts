@@ -557,7 +557,16 @@ it('reads slim pre-folded search entries and hydrates top-50 records from the pi
   );
   if (!absent.ok) throw new Error('Failed to derive absent id');
 
+  const expected = await pinned.searchRecords();
+  const linkReads = vi.spyOn(IDBIndex.prototype, 'getAll');
   const hydrated = await pinned.searchRecordsByIds([idA, absent.id, idB]);
+  const reads = linkReads.mock.calls.length;
+  linkReads.mockRestore();
+  // Only the absent ID falls back to a link lookup.
+  expect(reads).toBe(1);
+  expect(hydrated).toEqual(
+    [idA, idB].map((id) => expected.find((record) => record.product.id === id)),
+  );
   expect(hydrated.map((record) => record.product.id)).toEqual([idA, idB]);
   expect(hydrated[0]?.product.commercialName).toBe('Fictivol 02 alpha');
   expect(hydrated[1]?.product.commercialName).toBe('Fictăşî Alpha alpha');

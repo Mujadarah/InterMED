@@ -57,14 +57,11 @@ async function entityOf<T>(
   return stored.entity;
 }
 
-function assembleSearchRecord(
+function searchIngredientNames(
   product: MedicationProduct,
   links: readonly ProductIngredientRow[],
   ingredientById: ReadonlyMap<string, ActiveIngredient>,
-  atcById: ReadonlyMap<string, string>,
-  dosageFormById: ReadonlyMap<string, string>,
-  manufacturerById: ReadonlyMap<string, string>,
-): MedicationSearchRecord {
+): readonly string[] {
   const ingredientNames = new Set<string>();
   if (product.originalDciText.status === 'present')
     ingredientNames.add(product.originalDciText.value);
@@ -79,9 +76,21 @@ function assembleSearchRecord(
       ingredientNames.add(ingredient.dci.value);
   }
 
+  return [...ingredientNames];
+}
+
+function assembleSearchRecord(
+  product: MedicationProduct,
+  links: readonly ProductIngredientRow[],
+  ingredientById: ReadonlyMap<string, ActiveIngredient>,
+  atcById: ReadonlyMap<string, string>,
+  dosageFormById: ReadonlyMap<string, string>,
+  manufacturerById: ReadonlyMap<string, string>,
+  names = searchIngredientNames(product, links, ingredientById),
+): MedicationSearchRecord {
   return {
     product,
-    ingredientNames: [...ingredientNames],
+    ingredientNames: names,
     atcCodes: product.atcCodeIds.flatMap((id) => {
       const code = atcById.get(id);
       return code === undefined ? [] : [code];
@@ -151,6 +160,9 @@ export function createRetention(deps: RetentionDeps): Retention {
     const generation = toLocalGeneration(record);
     addPin(generationId);
     let released = false;
+    // The pinned generation is immutable. Reuse display strings from the cold
+    // scan without retaining product, ingredient or relationship entities.
+    let namesByProduct: Map<MedicationProductId, readonly string[]> | undefined;
     return {
       generationId,
       generation,
@@ -420,7 +432,8 @@ export function createRetention(deps: RetentionDeps): Retention {
         readonly MedicationSearchIndexEntry[]
       > => {
         const db = deps.requireDatabase();
-        return Dexie.ignoreTransaction(() =>
+        const names = new Map<MedicationProductId, readonly string[]>();
+        const entries = await Dexie.ignoreTransaction(() =>
           db.transaction(
             'r',
             [
@@ -455,6 +468,9 @@ export function createRetention(deps: RetentionDeps): Retention {
                     .toArray(),
                 ]);
 
+              const ingredientsForDisplay = new Map(
+                ingredients.map((row) => [row.id, row.entity]),
+              );
               const ingredientTermsById = new Map<string, readonly string[]>();
               for (const row of ingredients) {
                 const terms: string[] = [];
@@ -495,6 +511,14 @@ export function createRetention(deps: RetentionDeps): Retention {
 
               return products.map((row) => {
                 const product = row.entity;
+                names.set(
+                  product.id,
+                  searchIngredientNames(
+                    product,
+                    linksByProduct.get(row.id) ?? [],
+                    ingredientsForDisplay,
+                  ),
+                );
                 const foldedCommercialName = normalizeFoldedSearchTerm(
                   row.nameFolded,
                 );
@@ -555,6 +579,8 @@ export function createRetention(deps: RetentionDeps): Retention {
             },
           ),
         );
+        if (!released) namesByProduct = names;
+        return entries;
       },
       searchRecordsByIds: async (
         productIds: readonly MedicationProductId[],
@@ -562,6 +588,7 @@ export function createRetention(deps: RetentionDeps): Retention {
         const requestedIds = productIds.slice(0, MAX_MEDICATION_SEARCH_RESULTS);
         if (requestedIds.length === 0) return [];
         const db = deps.requireDatabase();
+        const indexedNames = namesByProduct;
         return Dexie.ignoreTransaction(() =>
           db.transaction(
             'r',
@@ -581,10 +608,12 @@ export function createRetention(deps: RetentionDeps): Retention {
                 ),
                 Promise.all(
                   uniqueRequestedIds.map((id) =>
-                    db.productIngredients
-                      .where('[generationId+productId]')
-                      .equals([generationId, id])
-                      .toArray(),
+                    indexedNames?.has(id)
+                      ? []
+                      : db.productIngredients
+                          .where('[generationId+productId]')
+                          .equals([generationId, id])
+                          .toArray(),
                   ),
                 ),
               ]);
@@ -685,6 +714,7 @@ export function createRetention(deps: RetentionDeps): Retention {
                     atcById,
                     dosageFormById,
                     manufacturerById,
+                    indexedNames?.get(id),
                   ),
                 );
               }
@@ -696,6 +726,7 @@ export function createRetention(deps: RetentionDeps): Retention {
       release: () => {
         if (released) return;
         released = true;
+        namesByProduct = undefined;
         removePin(generationId);
       },
     };
