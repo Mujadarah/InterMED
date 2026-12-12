@@ -78,11 +78,19 @@ describe('post-build scan wiring', () => {
     expect(manifest.scripts['scan:dist']).toBe(
       'node scripts/scan-dist-secrets.mjs',
     );
+    const checkFast = manifest.scripts['check:fast'] ?? '';
+    const build = checkFast.indexOf('npm run build');
+    const scan = checkFast.indexOf('npm run scan:dist');
+    expect(build, 'check:fast must run npm run build').toBeGreaterThan(-1);
+    expect(scan, 'check:fast must run npm run scan:dist').toBeGreaterThan(-1);
+    expect(build).toBeLessThan(scan);
+
     const check = manifest.scripts.check ?? '';
-    const scan = check.indexOf('npm run scan:dist');
-    expect(scan, 'check must run npm run scan:dist').toBeGreaterThan(-1);
-    expect(check.indexOf('npm run build')).toBeLessThan(scan);
-    expect(scan).toBeLessThan(check.indexOf('npm run test:browser'));
+    const fast = check.indexOf('npm run check:fast');
+    const browser = check.indexOf('npm run test:browser');
+    expect(fast, 'check must run npm run check:fast').toBeGreaterThan(-1);
+    expect(browser, 'check must run npm run test:browser').toBeGreaterThan(-1);
+    expect(fast).toBeLessThan(browser);
   });
 
   it('keeps CI on the full check script', async () => {

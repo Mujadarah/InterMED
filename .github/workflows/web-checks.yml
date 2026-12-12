@@ -8,15 +8,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    name: Verify (${{ matrix.os }})
+  fast-checks:
+    name: Fast checks (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -67,10 +71,108 @@ jobs:
         run: npm ci --no-fund
       - name: Dependency audit (fail on high or critical)
         run: npm audit --audit-level=high
+      - name: Run fast quality gates
+        run: npm run check:fast
+  browser-tests:
+    name: Browser tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then
+            local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+            cache_path="${local_app_data}\\ms-playwright"
+          else
+            cache_path="~/.cache/ms-playwright"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-${{ matrix.os }}-${{ steps.playwright-cache-meta.outputs.version }}
       - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium webkit
-      - name: Run documented quality gates
-        run: npm run check
+      - name: Install Linux browser OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true' && runner.os == 'Linux'
+        run: npx playwright install-deps chromium webkit
+      - name: Run browser tests
+        run: npm run test:browser
+      - name: Upload Playwright failure traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-traces-${{ matrix.os }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+  verify:
+    name: Verify (${{ matrix.os }})
+    needs: [fast-checks, browser-tests]
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check upstream verification results
+        shell: bash
+        env:
+          FAST_CHECKS_RESULT: ${{ needs.fast-checks.result }}
+          BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
+        run: |
+          set -euo pipefail
+          if [ "$FAST_CHECKS_RESULT" != "success" ] || [ "$BROWSER_TESTS_RESULT" != "success" ]; then
+            echo "::error::Verification failed (fast-checks=$FAST_CHECKS_RESULT, browser-tests=$BROWSER_TESTS_RESULT)"
+            exit 1
+          fi
+          echo "All verification jobs succeeded (fast-checks=$FAST_CHECKS_RESULT, browser-tests=$BROWSER_TESTS_RESULT)"
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
