@@ -51,7 +51,7 @@ function memoryCache() {
 
 /** Execute the emitted worker through its public events, using real response
  * bodies and SHA-256 with isolated in-memory storage and no network access. */
-function worker(shell = release, assetBodies = bodies) {
+function worker(shell = release, assetBodies = bodies, mode = 'production') {
   const stores = new Map<string, ReturnType<typeof memoryCache>>();
   const caches = {
     has: vi.fn(async (name: string) => stores.has(name)),
@@ -102,7 +102,7 @@ function worker(shell = release, assetBodies = bodies) {
       super(typeof input === 'string' ? new URL(input, origin) : input, init);
     }
   }
-  runInNewContext(renderWorker(shell), {
+  runInNewContext(renderWorker(shell, mode), {
     self,
     caches,
     fetch,
@@ -600,7 +600,19 @@ it.each([
     headers: new Headers({ authorization: 'synthetic-test-value' }),
   }),
   request('/unknown', { mode: 'navigate' }),
+  request('/unknown/', { mode: 'navigate' }),
+  request('/status/extra/', { mode: 'navigate' }),
+  request(`${origin}//`, { mode: 'navigate' }),
+  request('/api/private/', { mode: 'navigate' }),
+  request('/assets/app-a.js/'),
+  request('/index.html/'),
+  request('https://external.example/search/', { mode: 'navigate' }),
+  request('/search/?x=1', { mode: 'navigate' }),
+  request('/search/?q=fictivol&x=1', { mode: 'navigate' }),
+  request('/search/?q=a&q=b', { mode: 'navigate' }),
   request('/status'),
+  request('/status/'),
+  request('/search/'),
 ])('does not intercept excluded request $method $url', async (input) => {
   const env = worker();
   expect(await env.dispatch('fetch', { request: input })).toBeUndefined();
@@ -611,14 +623,23 @@ it.each([
 it.each([
   '/',
   '/status',
+  '/status/',
+  '/status//',
   '/search',
+  '/search/',
   '/favorites',
+  '/favorites/',
   '/calculators',
+  '/calculators/',
   '/medication/synthetic-product',
+  '/medication/synthetic-product/',
   '/search?q=fictivol',
+  '/search/?q=fictivol',
   '/status?q=',
+  '/status/?q=',
   '/?q=',
   '/medication/synthetic-product?q=fictivol',
+  '/medication/synthetic-product/?q=fictivol',
 ])('serves verified index HTML for offline navigation to %s', async (path) => {
   const env = worker();
   await env.seed();
@@ -628,6 +649,31 @@ it.each([
   expect(await response?.text()).toBe(bodies.get('/index.html'));
   expect(env.fetch).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['production', '/interactions/', false],
+  ['reference', '/calculators/', false],
+  ['reference', '/interactions/', false],
+  ['reference', '/search/', true],
+  ['clinical-preview', '/interactions/', true],
+  ['clinical-preview', '/calculators/', true],
+] as const)(
+  'enforces mode %s navigation allowlist for trailing-slash route %s',
+  async (mode, path, allowed) => {
+    const env = worker(release, bodies, mode);
+    await env.seed();
+    const response = await env.dispatch('fetch', {
+      request: request(path, { mode: 'navigate' }),
+    });
+    if (allowed) {
+      expect(await response?.text()).toBe(bodies.get('/index.html'));
+    } else {
+      expect(response).toBeUndefined();
+      expect(env.caches.keys).not.toHaveBeenCalled();
+    }
+    expect(env.fetch).not.toHaveBeenCalled();
+  },
+);
 
 it('validates the requested static asset and index without reading unrelated cached bodies', async () => {
   const env = worker();
