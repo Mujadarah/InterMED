@@ -357,6 +357,12 @@ export interface PublishRequest {
   config: CanonicalImporterConfig;
   candidateVersionId: string;
   approval: ReviewApproval;
+  /** Strictly monotonic positive integer publication sequence number. */
+  sequence: number;
+  /** Identifier of the offline publisher signing key used to sign the manifest. */
+  signingKeyId: string;
+  /** Pre-computed offline algorithm-prefixed base64url manifest signature. */
+  signature: string;
   ports: PublishPorts;
 }
 

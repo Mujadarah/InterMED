@@ -7,6 +7,11 @@ import {
   type MedicationCatalogueSnapshot,
   type PublishedDatasetManifest,
 } from '@intermed/domain';
+import {
+  DEFAULT_TRUSTED_PUBLISHER_KEYS,
+  verifyManifestSignature,
+  type TrustedPublisherKeys,
+} from './signature';
 
 /**
  * Manifest and bundle validation for the update pipeline.
@@ -158,17 +163,39 @@ const MANIFEST_REQUIRED_STRINGS = [
 
 /**
  * Validate a published manifest before anything is downloaded.
- * Returns the failure reason, or null when the manifest may be consumed.
+ * Verifies structure, pinned publisher cryptographic signature, and schema /
+ * client compatibility. Returns the failure reason, or null when the manifest
+ * may be consumed.
  */
-export function checkManifest(
+export async function checkManifest(
   candidate: PublishedDatasetManifest,
   dataset: string,
-): DatasetUpdateFailureReason | null {
+  trustedPublisherKeys: TrustedPublisherKeys = DEFAULT_TRUSTED_PUBLISHER_KEYS,
+): Promise<DatasetUpdateFailureReason | null> {
   const manifest: unknown = candidate;
   if (!isRecord(manifest)) return 'invalid-manifest';
   if (manifest['dataset'] !== dataset) return 'invalid-manifest';
   for (const field of MANIFEST_REQUIRED_STRINGS)
     if (!isFilledString(manifest[field])) return 'invalid-manifest';
+  const sequence = manifest['sequence'];
+  if (
+    typeof sequence !== 'number' ||
+    !Number.isSafeInteger(sequence) ||
+    sequence < 1
+  )
+    return 'invalid-manifest';
+  const publishedAt = manifest['publishedAt'];
+  if (publishedAt !== null && publishedAt !== undefined) {
+    if (!isFilledString(publishedAt) || Number.isNaN(Date.parse(publishedAt)))
+      return 'invalid-manifest';
+  }
+  const previousVersionId = manifest['previousVersionId'];
+  if (
+    previousVersionId !== null &&
+    previousVersionId !== undefined &&
+    !isFilledString(previousVersionId)
+  )
+    return 'invalid-manifest';
   const sourceIds = manifest['sourceIds'];
   if (
     !Array.isArray(sourceIds) ||
@@ -186,6 +213,11 @@ export function checkManifest(
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0)
       return 'invalid-manifest';
   }
+  const signatureValid = await verifyManifestSignature(
+    candidate,
+    trustedPublisherKeys,
+  );
+  if (!signatureValid) return 'invalid-signature';
   if (
     !SUPPORTED_MANIFEST_SCHEMA_VERSIONS.some(
       (supported) => supported === manifest['schemaVersion'],

@@ -7,7 +7,7 @@ import {
 import { publish } from '../../packages/importer/src/publisher';
 import { stage } from '../../packages/importer/src/stage';
 import { FakeStore } from './support/fake-ports';
-import { stageGeneration } from './support/harness';
+import { TEST_PUBLISH_SIGNATURE, stageGeneration } from './support/harness';
 import {
   buildRawDocument,
   fictivolProduct,
@@ -45,6 +45,7 @@ describe('canonical public generation id', () => {
       config: gen.config,
       candidateVersionId: gen.candidateVersionId,
       approval: gen.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(published.status).toBe('published');
@@ -62,6 +63,7 @@ describe('canonical public generation id', () => {
       config: gen.config,
       candidateVersionId: gen.candidateVersionId,
       approval: gen.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(published.status).toBe('published');
@@ -139,6 +141,7 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: gen.config,
       candidateVersionId: gen.candidateVersionId,
       approval: gen.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(published.status).toBe('published');
@@ -170,6 +173,7 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: first.config,
       candidateVersionId: first.candidateVersionId,
       approval: first.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(pub1.status).toBe('published');
@@ -193,6 +197,8 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: second.config,
       candidateVersionId: second.candidateVersionId,
       approval: second.approval,
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(pub2.status).toBe('published');
@@ -213,6 +219,7 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: first.config,
       candidateVersionId: first.candidateVersionId,
       approval: first.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
 
@@ -257,6 +264,7 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: gen.config,
       candidateVersionId: gen.candidateVersionId,
       approval: gen.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(pub1.status).toBe('published');
@@ -277,6 +285,7 @@ describe('lineage derived from explicit raw previousVersionKey', () => {
       config: restaged.config,
       candidateVersionId: restaged.candidateVersionId,
       approval: restaged.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(pubRetry.status).toBe('already-published');
@@ -298,6 +307,7 @@ describe('published descriptor URL resolver and validation', () => {
       config: gen.config,
       candidateVersionId: gen.candidateVersionId,
       approval: gen.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports,
     });
     expect(published.status).toBe('published');
@@ -325,6 +335,7 @@ describe('published descriptor URL resolver and validation', () => {
         config: gen.config,
         candidateVersionId: gen.candidateVersionId,
         approval: gen.approval,
+        ...TEST_PUBLISH_SIGNATURE,
         ports,
       });
       expect(result.status).toBe('rejected');

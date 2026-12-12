@@ -327,6 +327,9 @@ export function publishIntentDocument(
     approvedAt: APPROVED_AT,
     operationalApproval: true,
     largeRemovalApproval: true,
+    sequence: 1,
+    signingKeyId: 'synthetic-test-ed25519-k1',
+    signature: `ed25519:${'A'.repeat(86)}`,
     ...overrides,
   };
 }

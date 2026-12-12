@@ -22,7 +22,11 @@ import {
   sha256,
   transportFault,
 } from './support/fake-ports';
-import { approve, stageGeneration } from './support/harness';
+import {
+  approve,
+  stageGeneration,
+  TEST_PUBLISH_SIGNATURE,
+} from './support/harness';
 import {
   buildRawDocument,
   fictivolProduct,
@@ -43,6 +47,7 @@ function publishRequest(
     config: generation.config,
     candidateVersionId: generation.candidateVersionId,
     approval: generation.approval,
+    ...TEST_PUBLISH_SIGNATURE,
     ports,
   });
 }
@@ -254,6 +259,7 @@ describe('publish approval and review binding', () => {
       config: testConfig(),
       candidateVersionId,
       approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(result.status).toBe('rejected');
@@ -808,4 +814,47 @@ describe('publish fault injection and commit point', () => {
     expect(resumed.warnings).toContain('resumed-interrupted-publication');
     expect(store.manifests.size).toBe(1);
   });
+});
+
+describe('publish offline signature metadata validation', () => {
+  it.each([
+    ['zero sequence', { sequence: 0 }, 'invalid-sequence'],
+    ['negative sequence', { sequence: -1 }, 'invalid-sequence'],
+    ['non-integer sequence', { sequence: 2.5 }, 'invalid-sequence'],
+    ['empty signingKeyId', { signingKeyId: '' }, 'invalid-signing-key-id'],
+    [
+      'oversized signingKeyId',
+      { signingKeyId: 'k'.repeat(65) },
+      'invalid-signing-key-id',
+    ],
+    ['empty signature', { signature: '' }, 'invalid-signature'],
+    [
+      'unsupported signature algorithm',
+      { signature: 'rsa:abc123' },
+      'invalid-signature',
+    ],
+  ] as const)(
+    'rejects %s before any public writes',
+    async (_label, overrides, expectedReason) => {
+      const store = new FakeStore();
+      const generation = await stageGeneration(store, {
+        products: [fictivolProduct()],
+      });
+      const result = await publish({
+        config: generation.config,
+        candidateVersionId: generation.candidateVersionId,
+        approval: generation.approval,
+        ...TEST_PUBLISH_SIGNATURE,
+        ...overrides,
+        ports: store.publishPorts(),
+      });
+      expect(result.status).toBe('rejected');
+      if (result.status === 'rejected') {
+        expect(result.reason).toBe(expectedReason);
+      }
+      expect(store.files.size).toBe(0);
+      expect(store.descriptors.size).toBe(0);
+      expect(store.manifests.size).toBe(0);
+    },
+  );
 });

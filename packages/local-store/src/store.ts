@@ -26,6 +26,10 @@ import {
   type CatalogueStoreName,
   type GenerationRecord,
 } from './schema';
+import {
+  DEFAULT_TRUSTED_PUBLISHER_KEYS,
+  type TrustedPublisherKeys,
+} from './signature';
 import { createUpdatePipeline } from './update-pipeline';
 import type {
   PublishedBundleLoader,
@@ -83,6 +87,12 @@ export interface LocalDatasetStoreOptions {
   readonly reader?: PublishedDatasetReader;
   /** Published bundle loader. Absent in default mock mode. */
   readonly loader?: PublishedBundleLoader;
+  /**
+   * Client-pinned map of trusted publisher public keys (`signingKeyId` to raw
+   * Ed25519 or ECDSA P-256 public key bytes). Defaults to
+   * {@link DEFAULT_TRUSTED_PUBLISHER_KEYS}.
+   */
+  readonly trustedPublisherKeys?: TrustedPublisherKeys;
   /** Diagnostics/test seam invoked after each staged store write. */
   readonly onStaged?: (progress: StagingProgress) => void | Promise<void>;
   /**
@@ -278,6 +288,8 @@ export function createLocalDatasetStore(
     now,
     reader: options.reader,
     loader: options.loader,
+    trustedPublisherKeys:
+      options.trustedPublisherKeys ?? DEFAULT_TRUSTED_PUBLISHER_KEYS,
     onStaged: options.onStaged,
     onMaintenance: options.onMaintenance,
     database: () => database,

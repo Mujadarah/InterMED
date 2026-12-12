@@ -7,6 +7,8 @@
  * `@intermed/data-access`; contributor tests use the synthetic mock reader.
  */
 
+import { canonicalJson } from './checksum';
+
 /** Immutable descriptor of one published dataset bundle. */
 export interface PublishedBundleDescriptor {
   /** Stable opaque identifier of the bundle record. */
@@ -62,6 +64,56 @@ export interface PublishedDatasetManifest {
   readonly clinicalReviewReference: string;
   /** Previous generation, used for rollback and lineage. */
   readonly previousVersionId: string | null;
+  /** Strictly monotonic positive integer publication sequence number. */
+  readonly sequence: number;
+  /** Identifier of the offline publisher signing key used to sign this manifest. */
+  readonly signingKeyId: string;
+  /** Algorithm-prefixed base64url signature over the canonical manifest payload. */
+  readonly signature: string;
+}
+
+/**
+ * Manifest fields covered by the offline cryptographic signature.
+ * Keep this exact projection in sync with `canonicalManifestPayload`.
+ */
+export type CanonicalManifestPayloadInput = Pick<
+  PublishedDatasetManifest,
+  | 'dataset'
+  | 'datasetVersionId'
+  | 'version'
+  | 'sequence'
+  | 'publishedAt'
+  | 'importedAt'
+  | 'checksum'
+  | 'schemaVersion'
+  | 'minimumClientVersion'
+  | 'sourceIds'
+  | 'recordCounts'
+  | 'previousVersionId'
+>;
+
+/**
+ * Deterministic canonical JSON payload signed offline by the publisher and
+ * verified locally by every client. Covers the exact set of manifest fields
+ * required for dataset authenticity, integrity, compatibility and anti-rollback.
+ */
+export function canonicalManifestPayload(
+  manifest: CanonicalManifestPayloadInput,
+): string {
+  return canonicalJson({
+    dataset: manifest.dataset,
+    datasetVersionId: manifest.datasetVersionId,
+    version: manifest.version,
+    sequence: manifest.sequence,
+    publishedAt: manifest.publishedAt ?? null,
+    importedAt: manifest.importedAt,
+    checksum: manifest.checksum,
+    schemaVersion: manifest.schemaVersion,
+    minimumClientVersion: manifest.minimumClientVersion,
+    sourceIds: [...manifest.sourceIds],
+    recordCounts: { ...manifest.recordCounts },
+    previousVersionId: manifest.previousVersionId ?? null,
+  });
 }
 
 /** Nothing is published here (yet). */

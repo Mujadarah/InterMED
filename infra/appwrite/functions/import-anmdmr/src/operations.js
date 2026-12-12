@@ -222,6 +222,9 @@ async function runPublish(intent, deps, operationRef) {
       config: intent.config,
       candidateVersionId: intent.candidateVersionId,
       approval,
+      sequence: intent.sequence,
+      signingKeyId: intent.signingKeyId,
+      signature: intent.signature,
       ports: bridge.ports,
     });
   } catch (error) {

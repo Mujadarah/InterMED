@@ -73,6 +73,9 @@ const versionRowSchema = z.object({
   rightsApprovalReference: z.string().min(1),
   clinicalReviewReference: z.string().min(1),
   previousVersionId: z.string().max(512).nullish(),
+  sequence: z.number().int().positive(),
+  signingKeyId: z.string().min(1).max(64),
+  signature: z.string().min(1).max(256),
   status: z.string().min(1),
 });
 
@@ -243,6 +246,9 @@ export function createAppwritePublishedDatasetReader(
         rightsApprovalReference: row.data.rightsApprovalReference,
         clinicalReviewReference: row.data.clinicalReviewReference,
         previousVersionId: row.data.previousVersionId ?? null,
+        sequence: row.data.sequence,
+        signingKeyId: row.data.signingKeyId,
+        signature: row.data.signature,
       };
       return { status: 'available', value: manifest };
     },

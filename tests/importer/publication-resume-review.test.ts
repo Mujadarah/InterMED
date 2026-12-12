@@ -16,7 +16,7 @@ import {
   FakeStore,
   transportFault,
 } from './support/fake-ports';
-import { stageGeneration } from './support/harness';
+import { stageGeneration, TEST_PUBLISH_SIGNATURE } from './support/harness';
 import { fictivolProduct, placebexProduct } from './support/synthetic-raws';
 
 function publishRequest(
@@ -32,6 +32,7 @@ function publishRequest(
     config: generation.config,
     candidateVersionId: generation.candidateVersionId,
     approval: generation.approval,
+    ...TEST_PUBLISH_SIGNATURE,
     ports,
   });
 }

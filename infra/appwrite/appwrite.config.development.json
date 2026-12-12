@@ -125,6 +125,26 @@
           "array": false
         },
         {
+          "key": "sequence",
+          "type": "integer",
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "signingKeyId",
+          "type": "varchar",
+          "size": 64,
+          "required": true,
+          "array": false
+        },
+        {
+          "key": "signature",
+          "type": "varchar",
+          "size": 256,
+          "required": true,
+          "array": false
+        },
+        {
           "key": "status",
           "type": "string",
           "format": "enum",

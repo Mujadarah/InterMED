@@ -26,6 +26,9 @@ export const syntheticPublishedDatasetManifest: PublishedDatasetManifest = {
   rightsApprovalReference: 'SYNTHETIC-RIGHTS-REFERENCE-NOT-A-PERMISSION',
   clinicalReviewReference: 'SYNTHETIC-REVIEW-REFERENCE-NOT-A-REVIEW',
   previousVersionId: null,
+  sequence: 1,
+  signingKeyId: 'synthetic-fixture-key-1',
+  signature: 'ed25519:SYNTHETIC-SIGNATURE-NOT-A-REAL-SIGNATURE',
 };
 
 /** Synthetic contributor fixture matching the synthetic manifest above. */

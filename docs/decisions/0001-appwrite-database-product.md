@@ -53,14 +53,20 @@ one physical schema in one vocabulary.
    and `dataset_version_unique` (`unique` over `dataset`, `version`) on
    `dataset-versions`; `datasetVersionId_unique` on `dataset-bundles`;
    `sourceId_startedAt` on `import-runs`.
-5. **Publication and rollback model.** Published generations are immutable: a
-   bundle file in `published-datasets` and its `dataset-bundles` row are written
-   once and never edited in place. Promotion is a status change to `published`
-   with `publishedAt` set (inside a TablesDB transaction where the operation
-   spans rows). Rollback re-points readers at `previousVersionId` (or marks the
-   bad generation `withdrawn`) and removes the bad bundle file; distributed
-   copies cannot be recalled, which [DATA_SOURCES.md](../../plan/DATA_SOURCES.md)
-   already requires us to plan for.
+5. **Publication and forward-only recall model.** Published generations are
+   immutable: a bundle file in `published-datasets` and its `dataset-bundles`
+   row are written once and never edited in place. Each published manifest
+   carries a strictly monotonic positive integer `sequence`, a `signingKeyId`,
+   and an offline cryptographic `signature` over its canonical payload. Clients
+   pin trusted publisher public keys and enforce monotonic anti-rollback checks
+   on `sequence` and `publishedAt`, so server-driven rollback by re-pointing
+   readers to `previousVersionId` is rejected. To recall or replace a flawed
+   generation, the publisher signs and publishes a new forward generation with
+   a strictly higher `sequence` and non-regressing `publishedAt` containing the
+   corrected catalogue (and may mark the flawed row `withdrawn`); distributed
+   offline copies cannot be forcibly erased, which
+   [DATA_SOURCES.md](../../plan/DATA_SOURCES.md) already requires us to plan
+   for.
 
 ## Alternatives considered
 

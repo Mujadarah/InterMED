@@ -239,6 +239,9 @@ const ROW_DATA = {
   coverage: 'Fictional coverage only. Not for clinical use.',
   rightsApprovalReference: 'FICT-APPROVAL-0000',
   clinicalReviewReference: 'FICT-REVIEW-0000',
+  sequence: 1,
+  signingKeyId: 'test-publisher-v1',
+  signature: 'ed25519:dGVzdC1zaWduYXR1cmUtZml4dHVyZQ',
   status: 'staging',
 };
 

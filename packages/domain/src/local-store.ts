@@ -100,6 +100,8 @@ export interface MedicationProductDetail {
 export type DatasetUpdateFailureReason =
   | 'manifest-unavailable'
   | 'invalid-manifest'
+  | 'invalid-signature'
+  | 'rollback-rejected'
   | 'incompatible-schema'
   | 'bundle-unavailable'
   | 'invalid-bundle'

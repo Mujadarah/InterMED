@@ -51,10 +51,13 @@ export type { ProbeFavorite, SchemaUpgradeProbe } from './probe';
 export {
   bundleByteLength,
   buildSyntheticCatalogueBundle,
+  signSyntheticManifest,
   SYNTHETIC_DATASET,
   SYNTHETIC_DEFAULT_INGREDIENTS,
   SYNTHETIC_DEFAULT_PRODUCTS,
+  SYNTHETIC_SIGNING_KEY_ID,
   SYNTHETIC_SOURCE_KEY,
+  SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
 } from './synthetic-bundle';
 export type {
   SyntheticBundle,
@@ -62,6 +65,17 @@ export type {
   SyntheticIngredientSpec,
   SyntheticProductSpec,
 } from './synthetic-bundle';
+export {
+  DEFAULT_TRUSTED_PUBLISHER_KEYS,
+  decodeBase64Url,
+  encodeBase64Url,
+  verifyManifestSignature,
+} from './signature';
+export type {
+  ManifestSignatureAlgorithm,
+  TrustedPublisherKey,
+  TrustedPublisherKeys,
+} from './signature';
 export {
   checkBundle,
   checkManifest,

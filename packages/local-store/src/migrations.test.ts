@@ -26,7 +26,7 @@ it('migrates a v1 database with favorites and keeps the active generation', asyn
   const upgraded = await openSchemaUpgradeProbe(name);
   try {
     expect(upgraded.status).toBe('upgraded');
-    expect(upgraded.schemaGeneration).toBe(2);
+    expect(upgraded.schemaGeneration).toBe(3);
     expect(upgraded.favorites).toMatchObject([
       {
         productId: alpha.productIds['SP-FICTIVOL'],
@@ -64,7 +64,7 @@ it('refuses a newer on-disk schema and leaves its data untouched', async () => {
 
   const inspected = await openSchemaUpgradeProbe(name);
   try {
-    expect(inspected.schemaGeneration).toBe(2);
+    expect(inspected.schemaGeneration).toBe(3);
     expect(inspected.favorites).toHaveLength(1);
     expect(inspected.activeGenerationId).toBe(alpha.generationId);
   } finally {

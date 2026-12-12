@@ -21,6 +21,11 @@ import {
   checkManifest,
   decodeBundleBytes,
 } from '../packages/local-store/src/validate';
+import {
+  signSyntheticManifest,
+  SYNTHETIC_SIGNING_KEY_ID,
+  SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
+} from '../packages/local-store/src/synthetic-bundle';
 import { publish } from '../packages/importer/src/publisher';
 import { FakeStore } from './importer/support/fake-ports';
 import { stageGeneration } from './importer/support/harness';
@@ -40,13 +45,41 @@ function sha256Hex(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-async function publishGeneration(store: FakeStore, options: RawOptions) {
+async function publishGeneration(
+  store: FakeStore,
+  options: RawOptions,
+  sequence = 1,
+) {
   const staged = await stageGeneration(store, options);
+  const version = staged.snapshot.datasetVersions[0];
+  if (!version) throw new Error('staged snapshot missing dataset version');
+  const checksum = `sha256:${staged.review.candidateSha256.toLowerCase()}`;
+  const ports = store.publishPorts();
+  const signature = await signSyntheticManifest({
+    dataset: version.dataset,
+    datasetVersionId: staged.candidateVersionId,
+    version: version.version,
+    sequence,
+    publishedAt: ports.publicationTimestamp ?? null,
+    importedAt: version.importedAt,
+    checksum,
+    schemaVersion: version.schemaVersion,
+    minimumClientVersion: version.minimumClientVersion,
+    sourceIds: [...version.sourceIds],
+    recordCounts: { ...staged.review.recordCounts },
+    previousVersionId:
+      version.previousVersionId.status === 'present'
+        ? version.previousVersionId.value
+        : null,
+  });
   const outcome = await publish({
     config: staged.config,
     candidateVersionId: staged.candidateVersionId,
     approval: staged.approval,
-    ports: store.publishPorts(),
+    sequence,
+    signingKeyId: SYNTHETIC_SIGNING_KEY_ID,
+    signature,
+    ports,
   });
   expect(outcome.status).toBe('published');
   const manifest = store.manifests.get(staged.candidateVersionId);
@@ -82,7 +115,11 @@ describe('M6 validator against the published M5 transport contract', () => {
       catalogueFingerprint(decoded.snapshot),
     );
     expect(
-      checkManifest(published.manifest, published.manifest.dataset),
+      await checkManifest(
+        published.manifest,
+        published.manifest.dataset,
+        SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
+      ),
     ).toBeNull();
 
     await expect(

@@ -10,6 +10,7 @@ import {
   openSchemaUpgradeProbe,
   SYNTHETIC_DATASET,
   SYNTHETIC_DEFAULT_PRODUCTS,
+  SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
 } from '@intermed/local-store';
 
 /**
@@ -81,7 +82,13 @@ function installLocalStoreHarness(): LocalStoreHarness {
   const store = createLocalDatasetStore({
     name: LOCAL_DATASET_DB_NAME,
     dataset: SYNTHETIC_DATASET,
+    trustedPublisherKeys: SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
   });
+  let lastSequence = 0;
+  const nextSequence = (): number => {
+    lastSequence = Math.max(Date.now(), lastSequence + 1);
+    return lastSequence;
+  };
   let evaluation: Evaluation | null = null;
   const harness: LocalStoreHarness = {
     // `open()` memoizes the state of the initial open by design (live updates
@@ -100,6 +107,7 @@ function installLocalStoreHarness(): LocalStoreHarness {
       const synthetic = await buildSyntheticCatalogueBundle({
         label,
         products,
+        sequence: nextSequence(),
       });
       await store.updates.stageAndActivate(synthetic.manifest, synthetic.text);
       return {
@@ -148,6 +156,7 @@ function installLocalStoreHarness(): LocalStoreHarness {
         label: `large-${productCount}`,
         products,
         ingredients,
+        sequence: nextSequence(),
       });
       const bundleBuiltAt = performance.now();
       await store.updates.stageAndActivate(synthetic.manifest, synthetic.text);

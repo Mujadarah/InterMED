@@ -258,6 +258,9 @@ function manifestFixture(
     rightsApprovalReference: 'FICT-APPROVAL-0001',
     clinicalReviewReference: 'FICT-REVIEW-0001',
     previousVersionId: null,
+    sequence: 1,
+    signingKeyId: 'synthetic-test-ed25519-k1',
+    signature: `ed25519:${'A'.repeat(86)}`,
     ...overrides,
   };
 }
@@ -705,6 +708,9 @@ describe('publication retry reads', () => {
       coverage: 'Fictional coverage only. Not for clinical use.',
       rightsApprovalReference: 'FICT-APPROVAL-0001',
       clinicalReviewReference: 'FICT-REVIEW-0001',
+      sequence: 1,
+      signingKeyId: 'test-publisher-v1',
+      signature: 'ed25519:dGVzdC1zaWduYXR1cmU',
       status: 'published',
       publishedAt: APPROVED_AT,
       datasetVersionId: CANDIDATE_ID,
@@ -879,6 +885,9 @@ describe('baseline reads', () => {
       rightsApprovalReference: 'FICT-APPROVAL-0000',
       clinicalReviewReference: 'FICT-REVIEW-0000',
       previousVersionId: null,
+      sequence: 1,
+      signingKeyId: 'test-publisher-v1',
+      signature: 'ed25519:dGVzdC1zaWduYXR1cmU',
       status: 'published',
     });
     return { bytes, catalogue };

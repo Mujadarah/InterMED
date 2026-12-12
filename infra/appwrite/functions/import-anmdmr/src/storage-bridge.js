@@ -273,6 +273,9 @@ function buildManifestRow(manifest) {
     coverage: manifest.coverage,
     rightsApprovalReference: manifest.rightsApprovalReference,
     clinicalReviewReference: manifest.clinicalReviewReference,
+    sequence: manifest.sequence,
+    signingKeyId: manifest.signingKeyId,
+    signature: manifest.signature,
     status: 'published',
   };
   if (
@@ -313,6 +316,11 @@ function buildManifestRow(manifest) {
   assertText(row.minimumClientVersion, 50, 'minimumClientVersion');
   assertText(row.rightsApprovalReference, 500, 'rightsApprovalReference');
   assertText(row.clinicalReviewReference, 500, 'clinicalReviewReference');
+  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1) {
+    throw new BridgeError('row-invalid', 'manifest sequence invalid');
+  }
+  assertText(row.signingKeyId, 64, 'signingKeyId');
+  assertText(row.signature, 256, 'signature');
   if (row.datasetVersionId !== undefined) {
     assertText(row.datasetVersionId, 512, 'datasetVersionId');
   }
@@ -370,6 +378,11 @@ function projectManifestRow(row) {
     throw new BridgeError('row-invalid', 'manifest counts invalid');
   }
   const datasetVersionId = manifestDatasetVersionId(row);
+  if (!Number.isSafeInteger(row.sequence) || row.sequence < 1) {
+    throw new BridgeError('row-invalid', 'manifest sequence invalid');
+  }
+  assertText(row.signingKeyId, 64, 'signingKeyId');
+  assertText(row.signature, 256, 'signature');
   return {
     dataset: row.dataset,
     datasetVersionId,
@@ -387,6 +400,9 @@ function projectManifestRow(row) {
     rightsApprovalReference: row.rightsApprovalReference,
     clinicalReviewReference: row.clinicalReviewReference,
     previousVersionId: row.previousVersionId ?? null,
+    sequence: row.sequence,
+    signingKeyId: row.signingKeyId,
+    signature: row.signature,
   };
 }
 

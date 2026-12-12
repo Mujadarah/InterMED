@@ -18,6 +18,9 @@ import { datasetAgeText } from './dataset-age';
 const FAILURE_TEXT: Record<DatasetUpdateFailureReason, string> = {
   'manifest-unavailable': 'the published version information could not be read',
   'invalid-manifest': 'the published version information was not valid',
+  'invalid-signature': 'the published version signature could not be verified',
+  'rollback-rejected':
+    'the published dataset is older than the currently installed version',
   'incompatible-schema': 'this app version cannot use the published dataset',
   'bundle-unavailable': 'the dataset download failed',
   'invalid-bundle': 'the downloaded dataset was not in the expected shape',

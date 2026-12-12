@@ -104,6 +104,21 @@ export const FAKE_TABLES = {
       required: false,
       array: false,
     },
+    { key: 'sequence', type: 'integer', required: true, array: false },
+    {
+      key: 'signingKeyId',
+      type: 'varchar',
+      size: 64,
+      required: true,
+      array: false,
+    },
+    {
+      key: 'signature',
+      type: 'varchar',
+      size: 256,
+      required: true,
+      array: false,
+    },
     {
       key: 'status',
       type: 'string',
@@ -305,6 +320,12 @@ function checkColumnValue(column, value, violations) {
         Number.isNaN(Date.parse(item))
       ) {
         violations.push(`column ${column.key} must be a valid datetime`);
+      }
+      return;
+    }
+    if (column.type === 'integer') {
+      if (typeof item !== 'number' || !Number.isSafeInteger(item)) {
+        violations.push(`column ${column.key} must be an integer`);
       }
       return;
     }

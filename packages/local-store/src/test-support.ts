@@ -15,7 +15,9 @@ import { createMarkerWriterLock, type DatasetWriterLock } from './locks';
 import { LocalDatasetDatabase } from './schema';
 import {
   buildSyntheticCatalogueBundle,
+  signSyntheticManifest,
   SYNTHETIC_DATASET,
+  SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
   type SyntheticBundle,
   type SyntheticBundleOptions,
 } from './synthetic-bundle';
@@ -80,6 +82,7 @@ export function testStore(
     // Node exposes a process-wide Web Locks manager; force the per-database
     // marker lock so concurrent test files cannot see each other's writers.
     lockStrategy: 'marker',
+    trustedPublisherKeys: SYNTHETIC_TRUSTED_PUBLISHER_KEYS,
     ...options,
   });
 }
@@ -162,11 +165,15 @@ export async function integrityBrokenBundle(
   const text = serializeCatalogue(sealed);
   const version = sealed.datasetVersions[0];
   if (!version) throw new Error('The synthetic bundle has no dataset version');
+  const unsigned = {
+    ...bundleToBreak.manifest,
+    checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
+    recordCounts: Object.fromEntries(Object.entries(version.recordCounts)),
+  };
   return {
     manifest: {
-      ...bundleToBreak.manifest,
-      checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
-      recordCounts: Object.fromEntries(Object.entries(version.recordCounts)),
+      ...unsigned,
+      signature: await signSyntheticManifest(unsigned),
     },
     text,
   };
@@ -196,10 +203,14 @@ export async function versionMismatchBundle(
     datasetVersions: [{ ...first, ...fields }, ...rest],
   });
   const text = serializeCatalogue(sealed);
+  const unsigned = {
+    ...source.manifest,
+    checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
+  };
   return {
     manifest: {
-      ...source.manifest,
-      checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
+      ...unsigned,
+      signature: await signSyntheticManifest(unsigned),
     },
     text,
   };

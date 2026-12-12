@@ -5,7 +5,7 @@ import type { DatasetStoreEvent } from './events';
 import type { DatasetWriterLock } from './locks';
 import type { GenerationRecord } from './schema';
 import { STALE_STAGING_MS } from './store';
-import { SYNTHETIC_DATASET } from './synthetic-bundle';
+import { signSyntheticManifest, SYNTHETIC_DATASET } from './synthetic-bundle';
 import {
   bundle,
   fakePublishedSource,
@@ -29,6 +29,7 @@ function plantedRecord(
     generationId,
     dataset: SYNTHETIC_DATASET,
     version: 'synthetic-planted',
+    sequence: 1,
     schemaVersion: MEDICATION_CATALOGUE_SCHEMA_VERSION,
     sourceIds: ['source.synthetic'],
     publishedAt: null,
@@ -182,11 +183,12 @@ it('rejects a bundle that fails referential integrity', async () => {
 it('rejects published count mismatches against the bundle', async () => {
   const store = testStore();
   const beta = await bundle('beta');
+  const mismatched = {
+    ...beta.manifest,
+    recordCounts: { ...beta.manifest.recordCounts, products: 99 },
+  };
   await store.updates.stageBundle(
-    {
-      ...beta.manifest,
-      recordCounts: { ...beta.manifest.recordCounts, products: 99 },
-    },
+    { ...mismatched, signature: await signSyntheticManifest(mismatched) },
     beta.text,
   );
   expect(store.getState()).toMatchObject({
@@ -199,16 +201,21 @@ it('rejects published count mismatches against the bundle', async () => {
 it('rejects an unsupported manifest schema or client requirement', async () => {
   const store = testStore();
   const beta = await bundle('beta');
+  const badSchema = {
+    ...beta.manifest,
+    schemaVersion: 'medication-catalogue-9',
+  };
   await store.updates.stageBundle(
-    { ...beta.manifest, schemaVersion: 'medication-catalogue-9' },
+    { ...badSchema, signature: await signSyntheticManifest(badSchema) },
     beta.text,
   );
   expect(store.getState()).toMatchObject({
     status: 'update-failed',
     reason: 'incompatible-schema',
   });
+  const badClient = { ...beta.manifest, minimumClientVersion: '9.0.0' };
   await store.updates.stageBundle(
-    { ...beta.manifest, minimumClientVersion: '9.0.0' },
+    { ...badClient, signature: await signSyntheticManifest(badClient) },
     beta.text,
   );
   expect(store.getState()).toMatchObject({
@@ -243,8 +250,15 @@ it('rejects a bundle that does not identify the manifest generation', async () =
   const alpha = await bundle('alpha');
   const beta = await bundle('beta');
   // A correctly checksummed bundle published under another generation's id.
+  const wrongBundleManifest = {
+    ...beta.manifest,
+    checksum: alpha.manifest.checksum,
+  };
   await store.updates.stageBundle(
-    { ...beta.manifest, checksum: alpha.manifest.checksum },
+    {
+      ...wrongBundleManifest,
+      signature: await signSyntheticManifest(wrongBundleManifest),
+    },
     alpha.text,
   );
   expect(store.getState()).toMatchObject({
@@ -538,8 +552,9 @@ it('installs a manifest that declares only some counts', async () => {
   // A published manifest may declare only some counts: the missing ones are
   // never asserted, and the stored completeness marker covers every store.
   const beta = await bundle('beta');
+  const partialCounts = { ...beta.manifest, recordCounts: { products: 2 } };
   await store.updates.stageAndActivate(
-    { ...beta.manifest, recordCounts: { products: 2 } },
+    { ...partialCounts, signature: await signSyntheticManifest(partialCounts) },
     beta.text,
   );
   expect(store.getState()).toMatchObject({
@@ -552,8 +567,9 @@ it('installs a manifest that declares only some counts', async () => {
 
   // A declared count that does not match is still rejected.
   const delta = await bundle('delta');
+  const badCounts = { ...delta.manifest, recordCounts: { products: 99 } };
   await store.updates.stageBundle(
-    { ...delta.manifest, recordCounts: { products: 99 } },
+    { ...badCounts, signature: await signSyntheticManifest(badCounts) },
     delta.text,
   );
   expect(store.getState()).toMatchObject({
@@ -666,8 +682,8 @@ it('removes an incomplete staging generation on the next open', async () => {
 
 it('recovers an evicted generation by re-downloading and replacing its rows', async () => {
   const name = uniqueName();
-  const alpha = await bundle('alpha');
   const beta = await bundle('beta');
+  const alpha = await bundle('alpha');
   const source = fakePublishedSource(alpha);
   const store = testStore({
     name,

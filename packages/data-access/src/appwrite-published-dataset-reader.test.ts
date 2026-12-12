@@ -37,6 +37,9 @@ const publishedRow = {
   rightsApprovalReference: 'SYNTHETIC-RIGHTS-REFERENCE-NOT-A-PERMISSION',
   clinicalReviewReference: 'SYNTHETIC-REVIEW-REFERENCE-NOT-A-REVIEW',
   previousVersionId: null,
+  sequence: 1,
+  signingKeyId: 'synthetic-fixture-key-1',
+  signature: 'ed25519:SYNTHETIC-SIGNATURE-NOT-A-REAL-SIGNATURE',
   status: 'published',
 };
 
@@ -140,6 +143,9 @@ describe('Appwrite published dataset reader', () => {
         rightsApprovalReference: 'SYNTHETIC-RIGHTS-REFERENCE-NOT-A-PERMISSION',
         clinicalReviewReference: 'SYNTHETIC-REVIEW-REFERENCE-NOT-A-REVIEW',
         previousVersionId: null,
+        sequence: 1,
+        signingKeyId: 'synthetic-fixture-key-1',
+        signature: 'ed25519:SYNTHETIC-SIGNATURE-NOT-A-REAL-SIGNATURE',
       },
     });
     expect(calls).toHaveLength(1);
@@ -635,5 +641,33 @@ describe('Appwrite published dataset reader', () => {
 
     await expect(reader.getBundleDescriptor('a'.repeat(513))).rejects.toThrow();
     expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ['missing sequence', { sequence: undefined }],
+    ['zero sequence', { sequence: 0 }],
+    ['negative sequence', { sequence: -3 }],
+    ['fractional sequence', { sequence: 1.5 }],
+    ['string sequence', { sequence: '1' }],
+    ['empty signingKeyId', { signingKeyId: '' }],
+    ['oversized signingKeyId', { signingKeyId: 'k'.repeat(65) }],
+    ['empty signature', { signature: '' }],
+    ['oversized signature', { signature: 's'.repeat(257) }],
+  ])('rejects manifest rows with %s', async (_label, overrides) => {
+    const { fetchLike } = fakeFetch(() =>
+      jsonResponse(200, {
+        total: 1,
+        rows: [{ ...publishedRow, ...overrides }],
+      }),
+    );
+    const reader = createAppwritePublishedDatasetReader({
+      ...readerOptions,
+      fetchLike,
+    });
+
+    expect(await reader.getManifest('synthetic-fixture-demo')).toEqual({
+      status: 'unavailable',
+      reason: 'invalid-response',
+    });
   });
 });

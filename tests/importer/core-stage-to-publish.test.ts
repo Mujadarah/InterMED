@@ -10,7 +10,12 @@ import { validateSyntheticSource } from '@intermed/data-access';
 import { publish } from '../../packages/importer/src/publisher';
 import { stage } from '../../packages/importer/src/stage';
 import { FakeStore, sha256, transportFault } from './support/fake-ports';
-import { approve, deserialized, stageGeneration } from './support/harness';
+import {
+  TEST_PUBLISH_SIGNATURE,
+  approve,
+  deserialized,
+  stageGeneration,
+} from './support/harness';
 import {
   buildRawDocument,
   fictivolProduct,
@@ -77,6 +82,7 @@ describe('real stage to publish acceptance', () => {
       config,
       candidateVersionId,
       approval: approve(review),
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(result.status).toBe('published');
@@ -133,6 +139,7 @@ describe('real stage to publish acceptance', () => {
           config: first.config,
           candidateVersionId: first.candidateVersionId,
           approval: first.approval,
+          ...TEST_PUBLISH_SIGNATURE,
           ports: store.publishPorts(),
         })
       ).status,
@@ -159,6 +166,8 @@ describe('real stage to publish acceptance', () => {
       config: second.config,
       candidateVersionId: second.candidateVersionId,
       approval: second.approval,
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(result.status).toBe('published');
@@ -180,6 +189,7 @@ describe('real stage to publish acceptance', () => {
           config: generation.config,
           candidateVersionId: generation.candidateVersionId,
           approval: generation.approval,
+          ...TEST_PUBLISH_SIGNATURE,
           ports: store.publishPorts(),
         })
       ).status,
@@ -191,6 +201,7 @@ describe('real stage to publish acceptance', () => {
         config: generation.config,
         candidateVersionId: generation.candidateVersionId,
         approval: generation.approval,
+        ...TEST_PUBLISH_SIGNATURE,
         ports: store.publishPorts(),
       });
       expect(retry.status).toBe('already-published');
@@ -287,6 +298,7 @@ describe('real stage to publish acceptance', () => {
           config,
           candidateVersionId: first.candidateVersionId,
           approval: first.approval,
+          ...TEST_PUBLISH_SIGNATURE,
           ports: store.publishPorts(),
         })
       ).status,
@@ -308,6 +320,8 @@ describe('real stage to publish acceptance', () => {
       config,
       candidateVersionId: second.candidateVersionId,
       approval: second.approval,
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(refused.status).toBe('rejected');
@@ -320,6 +334,8 @@ describe('real stage to publish acceptance', () => {
         largeRemovalApproved: true,
         largeRemovalRequired: true,
       }),
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(accepted.status).toBe('published');
@@ -336,6 +352,7 @@ describe('real stage to publish acceptance', () => {
           config: first.config,
           candidateVersionId: first.candidateVersionId,
           approval: first.approval,
+          ...TEST_PUBLISH_SIGNATURE,
           ports: store.publishPorts(),
         })
       ).status,
@@ -355,6 +372,8 @@ describe('real stage to publish acceptance', () => {
         config: second.config,
         candidateVersionId: second.candidateVersionId,
         approval: second.approval,
+        ...TEST_PUBLISH_SIGNATURE,
+        sequence: 2,
         ports: store.publishPorts(),
       }),
     ).rejects.toThrow('injected manifest failure');
@@ -364,6 +383,8 @@ describe('real stage to publish acceptance', () => {
       config: second.config,
       candidateVersionId: second.candidateVersionId,
       approval: second.approval,
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(resumed.status).toBe('published');

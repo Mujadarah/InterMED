@@ -141,7 +141,10 @@ function manifestMatches(
     actual.coverage === expected.coverage &&
     actual.rightsApprovalReference === expected.rightsApprovalReference &&
     actual.clinicalReviewReference === expected.clinicalReviewReference &&
-    actual.previousVersionId === expected.previousVersionId
+    actual.previousVersionId === expected.previousVersionId &&
+    actual.sequence === expected.sequence &&
+    actual.signingKeyId === expected.signingKeyId &&
+    actual.signature === expected.signature
   );
 }
 
@@ -251,7 +254,15 @@ function provenanceIssues(
  * completed writes are not rolled back.
  */
 export async function publish(req: PublishRequest): Promise<PublishResult> {
-  const { config, candidateVersionId, approval, ports } = req;
+  const {
+    config,
+    candidateVersionId,
+    approval,
+    sequence,
+    signingKeyId,
+    signature,
+    ports,
+  } = req;
   assertValidConfig(config);
 
   const reject = (reason: string): PublishResult => ({
@@ -259,6 +270,31 @@ export async function publish(req: PublishRequest): Promise<PublishResult> {
     status: 'rejected',
     reason,
   });
+
+  if (
+    typeof sequence !== 'number' ||
+    !Number.isSafeInteger(sequence) ||
+    sequence < 1
+  ) {
+    return reject('invalid-sequence');
+  }
+  if (
+    typeof signingKeyId !== 'string' ||
+    signingKeyId.trim().length === 0 ||
+    signingKeyId.length > 64 ||
+    signingKeyId !== signingKeyId.trim() ||
+    hasControlCharacter(signingKeyId)
+  ) {
+    return reject('invalid-signing-key-id');
+  }
+  if (
+    typeof signature !== 'string' ||
+    signature.length === 0 ||
+    signature.length > 256 ||
+    !/^(ed25519|ecdsa-p256):[A-Za-z0-9_-]+$/.test(signature)
+  ) {
+    return reject('invalid-signature');
+  }
 
   if (
     !approval.approvedBy.trim() ||
@@ -416,6 +452,9 @@ export async function publish(req: PublishRequest): Promise<PublishResult> {
       rightsApprovalReference: version.rightsApprovalReference,
       clinicalReviewReference: version.clinicalReviewReference,
       previousVersionId: embeddedPreviousId,
+      sequence,
+      signingKeyId,
+      signature,
     },
   };
 

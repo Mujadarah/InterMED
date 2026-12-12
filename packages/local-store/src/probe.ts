@@ -6,18 +6,19 @@ import type {
 import type { Table } from 'dexie';
 import Dexie from 'dexie';
 import {
-  LOCAL_DATASET_SCHEMA_GENERATION_2,
+  LOCAL_DATASET_SCHEMA_GENERATION_3,
   LOCAL_DATASET_SCHEMA_V1,
   LOCAL_DATASET_SCHEMA_V2_DELTA,
+  LOCAL_DATASET_SCHEMA_V3_DELTA,
   type DatasetStateRecord,
 } from './schema';
 
 /**
  * Migration test tooling.
  *
- * Schema generation 2 is a *test* schema: it adds one index to `favorites` and
+ * Schema generation 3 is a *test* schema: it adds one index to `favorites` and
  * bumps the meta schema generation. Production code never opens it. It exists
- * so a real v1 database (favorites plus an active generation) can be upgraded
+ * so a real v2 database (favorites plus an active generation) can be upgraded
  * in front of the migration tests, and so browser tests can drive a real
  * `versionchange` at an old tab.
  */
@@ -48,23 +49,24 @@ class TestSchemaDatabase extends Dexie {
   constructor(name: string) {
     super(name);
     this.version(1).stores({ ...LOCAL_DATASET_SCHEMA_V1 });
-    this.version(2)
-      .stores({ ...LOCAL_DATASET_SCHEMA_V2_DELTA })
+    this.version(2).stores({ ...LOCAL_DATASET_SCHEMA_V2_DELTA });
+    this.version(3)
+      .stores({ ...LOCAL_DATASET_SCHEMA_V3_DELTA })
       .upgrade(async (transaction) => {
         const meta = transaction.table<DatasetStateRecord, string>('meta');
         const record = await meta.get('dataset-state');
         if (record)
           await meta.put({
             ...record,
-            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION_2,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION_3,
           });
       });
   }
 }
 
 /**
- * Open the same database with the test schema generation 2, migrating it when
- * it is still on generation 1. Returns the preference and pointer state after
+ * Open the same database with the test schema generation 3, migrating it when
+ * it is still on generation 2. Returns the preference and pointer state after
  * the upgrade so callers can prove that migrations preserve them.
  */
 export async function openSchemaUpgradeProbe(
@@ -86,7 +88,7 @@ export async function openSchemaUpgradeProbe(
   return {
     status: 'upgraded',
     schemaGeneration:
-      record?.schemaGeneration ?? LOCAL_DATASET_SCHEMA_GENERATION_2,
+      record?.schemaGeneration ?? LOCAL_DATASET_SCHEMA_GENERATION_3,
     favorites,
     tombstones,
     activeGenerationId: record?.activeGenerationId ?? null,

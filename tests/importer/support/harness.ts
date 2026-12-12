@@ -39,6 +39,13 @@ export function deserialized(
   return result.snapshot;
 }
 
+/** Default offline-signed publication metadata for synthetic importer tests. */
+export const TEST_PUBLISH_SIGNATURE = {
+  sequence: 1,
+  signingKeyId: 'synthetic-test-ed25519-k1',
+  signature: `ed25519:${'A'.repeat(86)}`,
+} as const;
+
 /** Build a fictional approval from actual review bindings with scenario-specific overrides. */
 export function approve(
   review: ReviewData,

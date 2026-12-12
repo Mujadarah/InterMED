@@ -544,4 +544,33 @@ describe('handler intent loading', () => {
     expect(harness.rest.calls.length).toBe(0);
     harness.dispose();
   });
+
+  it.each([
+    ['missing sequence', { sequence: undefined }],
+    ['zero sequence', { sequence: 0 }],
+    ['negative sequence', { sequence: -1 }],
+    ['non-integer sequence', { sequence: 1.5 }],
+    ['empty signingKeyId', { signingKeyId: '' }],
+    ['oversized signingKeyId', { signingKeyId: 'k'.repeat(65) }],
+    ['empty signature', { signature: '' }],
+    ['signature without algorithm prefix', { signature: 'unsigned-payload' }],
+    ['signature with unsupported algorithm', { signature: 'rsa:abc123' }],
+    ['oversized signature', { signature: `ed25519:${'a'.repeat(250)}` }],
+  ])(
+    'rejects a publish intent with %s',
+    (_label, overrides: Record<string, unknown>) => {
+      const doc: Record<string, unknown> = {
+        ...publishIntentDocument('op-publish-0001', {
+          candidateVersionId: 'abc123def456',
+          candidateSha256: 'c'.repeat(64),
+          rawSnapshotSha256: 'b'.repeat(64),
+        }),
+        ...overrides,
+      };
+      for (const key of Object.keys(doc)) {
+        if (doc[key] === undefined) delete doc[key];
+      }
+      expect(parseIntentDocument(JSON.stringify(doc)).ok).toBe(false);
+    },
+  );
 });

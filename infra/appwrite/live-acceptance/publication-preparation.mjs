@@ -83,6 +83,9 @@ function guardRows(now) {
         rightsApprovalReference: 'guard',
         clinicalReviewReference: 'guard',
         previousVersionId: null,
+        sequence: 1,
+        signingKeyId: 'guard-key-v1',
+        signature: 'ed25519:guard',
         status: 'staging',
       },
       ...common,
@@ -178,6 +181,9 @@ export async function prepareSyntheticPublication(options) {
     rightsApprovalReference: version.rightsApprovalReference,
     clinicalReviewReference: version.clinicalReviewReference,
     previousVersionId: fieldValue(version.previousVersionId),
+    sequence: 1,
+    signingKeyId: 'synthetic-live-acceptance-v1',
+    signature: 'ed25519:synthetic-live-acceptance-placeholder',
     status: 'published',
   };
   const descriptor = {

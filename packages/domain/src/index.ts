@@ -231,6 +231,7 @@ export interface BootstrapInfoProvider {
 }
 
 export type {
+  CanonicalManifestPayloadInput,
   PublishedBundleDescriptor,
   PublishedDatasetAbsent,
   PublishedDatasetAbsentReason,
@@ -240,6 +241,7 @@ export type {
   PublishedDatasetUnavailable,
   PublishedDatasetUnavailableReason,
 } from './published-dataset';
+export { canonicalManifestPayload } from './published-dataset';
 export type {
   ClearLocalDataResult,
   DatasetGenerationRepository,

@@ -23,6 +23,7 @@ const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9.\-_]*$/;
 const OPERATION_PATTERN = /^op-(stage|publish)-[a-z0-9][a-z0-9-]{0,43}$/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const FINGERPRINT_PATTERN = /^sha256:[0-9a-f]{64}$/;
+const SIGNATURE_PATTERN = /^(ed25519|ecdsa-p256):[A-Za-z0-9_-]+$/;
 const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const PARSER_ENCODINGS = ['utf-8', 'utf8', 'windows-1250'];
 /**
@@ -284,6 +285,9 @@ function validatePublishIntent(intent) {
       'operationId',
       'purpose',
       'rawSnapshotSha256',
+      'sequence',
+      'signature',
+      'signingKeyId',
       'stageOperationId',
       'version',
     ])
@@ -329,6 +333,20 @@ function validatePublishIntent(intent) {
   if (!isInstant(intent.approvedAt)) return false;
   if (intent.operationalApproval !== true) return false;
   if (typeof intent.largeRemovalApproval !== 'boolean') return false;
+  if (
+    typeof intent.sequence !== 'number' ||
+    !Number.isSafeInteger(intent.sequence) ||
+    intent.sequence < 1
+  ) {
+    return false;
+  }
+  if (!isRecordKey(intent.signingKeyId, 64)) return false;
+  if (
+    !isBoundedString(intent.signature, 1, 256) ||
+    !SIGNATURE_PATTERN.test(intent.signature)
+  ) {
+    return false;
+  }
   return validateConfig(intent.config);
 }
 

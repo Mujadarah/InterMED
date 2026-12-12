@@ -17,7 +17,12 @@ import {
 import { publish } from '../../packages/importer/src/publisher';
 import { stage } from '../../packages/importer/src/stage';
 import { FakeStore, sha256 } from './support/fake-ports';
-import { approve, deserialized, stageGeneration } from './support/harness';
+import {
+  TEST_PUBLISH_SIGNATURE,
+  approve,
+  deserialized,
+  stageGeneration,
+} from './support/harness';
 import {
   buildRawDocument,
   fictivolProduct,
@@ -102,6 +107,9 @@ function projectVersionRow(
     rightsApprovalReference: manifest.rightsApprovalReference,
     clinicalReviewReference: manifest.clinicalReviewReference,
     previousVersionId: manifest.previousVersionId,
+    sequence: manifest.sequence,
+    signingKeyId: manifest.signingKeyId,
+    signature: manifest.signature,
     status: 'published',
     ...overrides,
   };
@@ -165,6 +173,7 @@ async function runRealStageToPublish(): Promise<HarnessExecution> {
     config,
     candidateVersionId,
     approval: approve(review),
+    ...TEST_PUBLISH_SIGNATURE,
     ports: store.publishPorts(),
   });
   if (pubResult.status !== 'published') {
@@ -577,6 +586,7 @@ describe('published reader compatibility with core producer', () => {
       config: first.config,
       candidateVersionId: first.candidateVersionId,
       approval: first.approval,
+      ...TEST_PUBLISH_SIGNATURE,
       ports: store.publishPorts(),
     });
     expect(pub1.status).toBe('published');
@@ -597,6 +607,8 @@ describe('published reader compatibility with core producer', () => {
       config: second.config,
       candidateVersionId: second.candidateVersionId,
       approval: second.approval,
+      ...TEST_PUBLISH_SIGNATURE,
+      sequence: 2,
       ports: store.publishPorts(),
     });
     expect(pub2.status).toBe('published');

@@ -29,9 +29,11 @@ import {
   toLocalGeneration,
   type CatalogueRows,
   type CatalogueStoreName,
+  type DatasetStateRecord,
   type GenerationRecord,
   type LocalDatasetDatabase,
 } from './schema';
+import type { TrustedPublisherKeys } from './signature';
 import { bundleByteLength } from './synthetic-bundle';
 import { toCatalogueRows } from './rows';
 import { checkBundle, checkManifest } from './validate';
@@ -50,6 +52,7 @@ export interface PipelineDeps {
   readonly now: () => number;
   readonly reader?: PublishedDatasetReader | undefined;
   readonly loader?: PublishedBundleLoader | undefined;
+  readonly trustedPublisherKeys: TrustedPublisherKeys;
   readonly onStaged?:
     | ((progress: {
         readonly generationId: string;
@@ -139,6 +142,48 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     return deps.fail('local-data-cleared');
   }
 
+  /**
+   * Anti-rollback gate: reject any remote manifest whose `sequence` is less
+   * than `highestAcceptedSequence`, whose `sequence` equals
+   * `highestAcceptedSequence` for a different `datasetVersionId`, or whose
+   * `publishedAt` is earlier than `highestAcceptedPublishedAt`.
+   */
+  function isRollback(
+    manifest: PublishedDatasetManifest,
+    meta: DatasetStateRecord | undefined,
+  ): boolean {
+    if (!meta) return false;
+    const highSeq = meta.highestAcceptedSequence ?? null;
+    const highPub = meta.highestAcceptedPublishedAt ?? null;
+    const isSameActiveGeneration =
+      meta.activeGenerationId !== null &&
+      manifest.datasetVersionId === meta.activeGenerationId;
+
+    if (highSeq !== null) {
+      if (manifest.sequence < highSeq) return true;
+      if (manifest.sequence === highSeq && !isSameActiveGeneration) return true;
+    }
+
+    if (highPub !== null) {
+      const highTime = Date.parse(highPub);
+      if (!Number.isNaN(highTime)) {
+        if (manifest.publishedAt === null) {
+          if (!(
+            highSeq !== null &&
+            manifest.sequence === highSeq &&
+            isSameActiveGeneration
+          ))
+            return true;
+        } else {
+          const candTime = Date.parse(manifest.publishedAt);
+          if (Number.isNaN(candTime) || candTime < highTime) return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
   async function stageUnlocked(
     manifest: PublishedDatasetManifest,
     bundleText: string,
@@ -146,6 +191,16 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     clearEpoch: number,
   ): Promise<StageOutcome> {
     const db = deps.requireDatabase();
+    const manifestProblem = await checkManifest(
+      manifest,
+      deps.dataset,
+      deps.trustedPublisherKeys,
+    );
+    if (manifestProblem)
+      return { ok: false, state: await deps.fail(manifestProblem) };
+    const meta = await db.meta.get('dataset-state');
+    if (isRollback(manifest, meta))
+      return { ok: false, state: await deps.fail('rollback-rejected') };
     const generationId = manifest.datasetVersionId;
     const existing = await db.generations.get(generationId);
     // A ready generation is only skipped when its rows are all there; an
@@ -158,9 +213,6 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     )
       return { ok: true, generationId };
     if (existing) await deps.retention.deleteGenerationRows(generationId);
-    const manifestProblem = checkManifest(manifest, deps.dataset);
-    if (manifestProblem)
-      return { ok: false, state: await deps.fail(manifestProblem) };
     const current = await deps.currentGenerationRecord();
     const currentGeneration = current ? toLocalGeneration(current) : null;
     const candidate = candidateOf(manifest);
@@ -176,6 +228,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       generationId,
       dataset: manifest.dataset,
       version: manifest.version,
+      sequence: manifest.sequence,
       schemaVersion: manifest.schemaVersion,
       sourceIds: manifest.sourceIds,
       publishedAt: manifest.publishedAt ?? null,
@@ -333,6 +386,26 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
             readyAt: staged.readyAt ?? activatedAt,
             lastUsedAt: activatedAt,
           });
+          const nextHighestSequence =
+            meta.highestAcceptedSequence === null ||
+            meta.highestAcceptedSequence === undefined
+              ? staged.sequence
+              : Math.max(meta.highestAcceptedSequence, staged.sequence);
+          let nextHighestPublishedAt = meta.highestAcceptedPublishedAt ?? null;
+          if (staged.publishedAt !== null) {
+            if (nextHighestPublishedAt === null) {
+              nextHighestPublishedAt = staged.publishedAt;
+            } else {
+              const stagedTime = Date.parse(staged.publishedAt);
+              const highTime = Date.parse(nextHighestPublishedAt);
+              if (
+                !Number.isNaN(stagedTime) &&
+                (Number.isNaN(highTime) || stagedTime > highTime)
+              ) {
+                nextHighestPublishedAt = staged.publishedAt;
+              }
+            }
+          }
           await transaction.meta.put({
             ...meta,
             activeGenerationId: generationId,
@@ -343,6 +416,8 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
                 : meta.previousGenerationId,
             updateStatus: 'ready',
             failureReason: null,
+            highestAcceptedSequence: nextHighestSequence,
+            highestAcceptedPublishedAt: nextHighestPublishedAt,
           });
         },
       );
@@ -405,8 +480,16 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     }
     if (result.status !== 'available')
       return { ok: false, state: await deps.fail('manifest-unavailable') };
-    const problem = checkManifest(result.value, deps.dataset);
+    const problem = await checkManifest(
+      result.value,
+      deps.dataset,
+      deps.trustedPublisherKeys,
+    );
     if (problem) return { ok: false, state: await deps.fail(problem) };
+    const db = deps.database();
+    const meta = db ? await db.meta.get('dataset-state') : undefined;
+    if (isRollback(result.value, meta))
+      return { ok: false, state: await deps.fail('rollback-rejected') };
     await recordCheck();
     return { ok: true, manifest: result.value };
   }

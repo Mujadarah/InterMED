@@ -25,7 +25,10 @@ import {
   testStore,
   uniqueName,
 } from './test-support';
-import { SYNTHETIC_SOURCE_KEY } from './synthetic-bundle';
+import {
+  signSyntheticManifest,
+  SYNTHETIC_SOURCE_KEY,
+} from './synthetic-bundle';
 import { sha256TransportChecksum } from './validate';
 
 function presentValue(field: FieldState<string>): string {
@@ -134,13 +137,17 @@ async function repackage(
   const text = serializeCatalogue(sealed);
   const version = sealed.datasetVersions[0];
   if (!version) throw new Error('The fixture has no dataset version');
+  const unsigned = {
+    ...source.manifest,
+    checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
+    recordCounts: Object.fromEntries(Object.entries(version.recordCounts)),
+  };
   return {
     ...source,
     text,
     manifest: {
-      ...source.manifest,
-      checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
-      recordCounts: Object.fromEntries(Object.entries(version.recordCounts)),
+      ...unsigned,
+      signature: await signSyntheticManifest(unsigned),
     },
   };
 }

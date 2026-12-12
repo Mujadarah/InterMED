@@ -32,7 +32,7 @@ import Dexie, { type Table, type Transaction } from 'dexie';
 export const LOCAL_DATASET_DB_NAME = 'intermed-local';
 
 /** Logical schema generation written to the meta record at first open. */
-export const LOCAL_DATASET_SCHEMA_GENERATION = 1;
+export const LOCAL_DATASET_SCHEMA_GENERATION = 2;
 
 /** Web Locks name enforcing a single dataset writer across tabs. */
 export const WRITER_LOCK_NAME = 'intermed-dataset-update';
@@ -93,6 +93,8 @@ export interface GenerationRecord {
   readonly generationId: string;
   readonly dataset: string;
   readonly version: string;
+  /** Monotonic positive integer sequence from the signed manifest (0 for legacy v1 rows). */
+  readonly sequence: number;
   readonly schemaVersion: string;
   readonly sourceIds: readonly string[];
   readonly publishedAt: string | null;
@@ -145,6 +147,16 @@ export interface DatasetStateRecord {
    * by work that was already in flight (Greptile review fix G4).
    */
   readonly clearEpoch: number;
+  /**
+   * Monotonic anti-rollback high-water mark: highest signed manifest sequence
+   * ever activated on this device. Never lowered by local `rollback()`.
+   */
+  readonly highestAcceptedSequence: number | null;
+  /**
+   * Monotonic anti-rollback high-water mark: latest `publishedAt` timestamp
+   * ever activated on this device. Never lowered by local `rollback()`.
+   */
+  readonly highestAcceptedPublishedAt: string | null;
 }
 
 /** Cross-tab writer marker used when the Web Locks API is unavailable. */
@@ -186,15 +198,23 @@ export const LOCAL_DATASET_SCHEMA_V1: Readonly<Record<string, string>> = {
 };
 
 /**
- * Test-only schema generation 2 used to prove migrations: it adds one index to
- * `favorites` and bumps the meta schema generation. Production code never opens
- * it; it exists so a v1 database can be upgraded in front of the tests.
+ * Dexie schema version 2 delta: persists monotonic anti-rollback high-water
+ * marks on `meta` and `sequence` on `generations` (indexed for diagnostics).
  */
 export const LOCAL_DATASET_SCHEMA_V2_DELTA: Readonly<Record<string, string>> = {
+  generations: 'generationId, status, readyAt, sequence',
+};
+
+/**
+ * Test-only schema generation 3 used to prove migrations: it adds one index to
+ * `favorites` and bumps the meta schema generation. Production code never opens
+ * it; it exists so a v2 database can be upgraded in front of the tests.
+ */
+export const LOCAL_DATASET_SCHEMA_V3_DELTA: Readonly<Record<string, string>> = {
   favorites: 'productId, status, createdAt',
 };
 
-export const LOCAL_DATASET_SCHEMA_GENERATION_2 = 2;
+export const LOCAL_DATASET_SCHEMA_GENERATION_3 = 3;
 
 /** Composite key parts of every `[generationId+id]` catalogue store. */
 export type RowKey = [string, string];
@@ -262,6 +282,8 @@ export function emptyMeta(): DatasetStateRecord {
     failureReason: null,
     reconciledGenerationId: null,
     clearEpoch: 0,
+    highestAcceptedSequence: null,
+    highestAcceptedPublishedAt: null,
   };
 }
 
@@ -287,6 +309,32 @@ export class LocalDatasetDatabase extends Dexie {
   constructor(name: string) {
     super(name);
     this.version(1).stores({ ...LOCAL_DATASET_SCHEMA_V1 });
+    this.version(2)
+      .stores({ ...LOCAL_DATASET_SCHEMA_V2_DELTA })
+      .upgrade(async (transaction) => {
+        const generations = transaction.table<GenerationRecord, string>(
+          'generations',
+        );
+        await generations.toCollection().modify((record) => {
+          if (typeof record.sequence !== 'number') {
+            (record as { sequence: number }).sequence = 0;
+          }
+        });
+        const meta = transaction.table<DatasetStateRecord, string>('meta');
+        const record = await meta.get('dataset-state');
+        if (record) {
+          const active = record.activeGenerationId
+            ? await generations.get(record.activeGenerationId)
+            : undefined;
+          await meta.put({
+            ...record,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION,
+            highestAcceptedSequence: record.highestAcceptedSequence ?? null,
+            highestAcceptedPublishedAt:
+              record.highestAcceptedPublishedAt ?? active?.publishedAt ?? null,
+          });
+        }
+      });
   }
 }
 
