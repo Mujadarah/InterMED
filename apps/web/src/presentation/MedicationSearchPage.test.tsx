@@ -563,6 +563,12 @@ it('visibly and accessibly distinguishes same-name tablets by active ingredient'
   expect(detailsLists[0]?.textContent).toContain('Fictivolinum');
   expect(detailsLists[1]?.textContent).toContain('Active ingredient(s)');
   expect(detailsLists[1]?.textContent).toContain('Placebexium');
+  expect(rows[0]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*Fictivolinum/,
+  );
+  expect(rows[1]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*Placebexium/,
+  );
 });
 
 it('visibly and accessibly distinguishes same-name tablets by pack and CIM', async () => {
@@ -593,6 +599,12 @@ it('visibly and accessibly distinguishes same-name tablets by pack and CIM', asy
   expect(detailsLists[1]?.textContent).toContain('100 tablets');
   expect(detailsLists[1]?.textContent).toContain('CIM');
   expect(detailsLists[1]?.textContent).toContain('CIM-100');
+  expect(rows[0]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*CIM-10/,
+  );
+  expect(rows[1]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*CIM-100/,
+  );
 });
 
 it('adds source product ids to sibling details lists for fully colliding rows', async () => {
@@ -611,6 +623,12 @@ it('adds source product ids to sibling details lists for fully colliding rows', 
   expect(detailsLists[0]?.textContent).toContain('SP-FICTIVOL-COLLISION-A');
   expect(detailsLists[1]?.textContent).toContain('Source product ID');
   expect(detailsLists[1]?.textContent).toContain('SP-FICTIVOL-COLLISION-B');
+  expect(rows[0]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*SP-FICTIVOL-COLLISION-A/,
+  );
+  expect(rows[1]?.querySelector('a')).toHaveAccessibleName(
+    /Open Fictivol.*SP-FICTIVOL-COLLISION-B/,
+  );
 });
 
 it('renders the result link inside a heading with the details list as a sibling', async () => {

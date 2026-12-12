@@ -126,6 +126,28 @@ function SearchResult({
         search: `?${new URLSearchParams({ q: query }).toString()}`,
       }
     : path;
+  const action = `Open ${product.commercialName}`;
+  // The sibling details remain navigable as a list, but a link announced on
+  // its own must still identify the right candidate when names collide.
+  const accessibleName = row.hasNameCollision
+    ? [
+        action,
+        `Active ingredient(s): ${row.ingredients}`,
+        `Strength: ${row.strength}`,
+        `Dosage form: ${row.dosageForm}`,
+        `Route: ${row.route}`,
+        `Authorization status: ${row.authorization}`,
+        `Manufacturer: ${row.manufacturer}`,
+        `Pack/presentation: ${row.pack}`,
+        `CIM: ${row.cim}`,
+        `Catalogue record status: ${row.catalogueStatus}`,
+        row.sourceProductIdSuffix &&
+          `Source product ID: ${row.sourceProductIdSuffix}`,
+        row.productIdSuffix && `Product ID: ${row.productIdSuffix}`,
+      ]
+        .filter(Boolean)
+        .join('. ')
+    : action;
   return (
     <li className="search-result">
       <h2 className="search-result-name">
@@ -133,7 +155,7 @@ function SearchResult({
           className="search-result-link"
           to={href}
           tabIndex={0}
-          aria-label={`Open ${product.commercialName}`}
+          aria-label={accessibleName}
           onClick={onActivate}
           onKeyDown={(event) => {
             // Enter on a focused link also fires a click, which records the
