@@ -1,5 +1,9 @@
 import type { MedicationProduct } from './entities';
 import { foldLegacyCedilla } from './identity';
+import {
+  classifyMedicationAvailability,
+  type MedicationAvailabilityClassification,
+} from './medication-status';
 
 /**
  * Search-only projection of one product in one pinned local generation.
@@ -24,10 +28,17 @@ export interface MedicationSearchPage {
   readonly matches: readonly MedicationSearchMatch[];
   readonly total: number;
   readonly truncated: boolean;
+  readonly excludedInactiveCount: number;
+}
+
+export interface MedicationSearchOptions {
+  readonly limit?: number;
+  readonly includeInactive?: boolean;
 }
 
 interface IndexedRecord {
   readonly record: MedicationSearchRecord;
+  readonly availability: MedicationAvailabilityClassification;
   readonly foldedCommercialName: string;
   readonly foldedId: string;
   readonly textTerms: readonly string[];
@@ -78,6 +89,7 @@ export function createMedicationSearchIndex(
 ): MedicationSearchIndex {
   const entries = records.map((record) => ({
     record,
+    availability: classifyMedicationAvailability(record.product),
     foldedCommercialName: normalizeMedicationSearchQuery(
       record.product.commercialName,
     ),
@@ -140,10 +152,26 @@ function bestRank(
 export function searchMedicationIndex(
   index: MedicationSearchIndex,
   query: string,
-  limit = MAX_MEDICATION_SEARCH_RESULTS,
+  limitOrOptions:
+    number | MedicationSearchOptions = MAX_MEDICATION_SEARCH_RESULTS,
 ): MedicationSearchPage {
   const foldedQuery = normalizeMedicationSearchQuery(query);
-  if (!foldedQuery) return { matches: [], total: 0, truncated: false };
+  if (!foldedQuery)
+    return {
+      matches: [],
+      total: 0,
+      truncated: false,
+      excludedInactiveCount: 0,
+    };
+
+  const limit =
+    typeof limitOrOptions === 'number'
+      ? limitOrOptions
+      : (limitOrOptions.limit ?? MAX_MEDICATION_SEARCH_RESULTS);
+  const includeInactive =
+    typeof limitOrOptions === 'number'
+      ? false
+      : (limitOrOptions.includeInactive ?? false);
 
   const requestedLimit = Number.isFinite(limit)
     ? Math.max(0, Math.floor(limit))
@@ -153,17 +181,25 @@ export function searchMedicationIndex(
     readonly entry: IndexedRecord;
     readonly rank: MedicationSearchMatchRank;
   }[] = [];
+  let excludedInactiveCount = 0;
 
   for (const entry of index.entries) {
     const textRank = textMatchRank(entry.textTerms, foldedQuery, true);
     const atcRank = textMatchRank(entry.atcTerms, foldedQuery, false);
     const cimRank = textMatchRank(entry.cimTerms, foldedQuery, false);
     const rank = bestRank(bestRank(textRank, atcRank), cimRank);
-    if (rank !== null) matches.push({ entry, rank });
+    if (rank === null) continue;
+    if (!entry.availability.isActive && !includeInactive) {
+      excludedInactiveCount += 1;
+      continue;
+    }
+    matches.push({ entry, rank });
   }
 
   matches.sort(
     (left, right) =>
+      (left.entry.availability.isActive ? 0 : 1) -
+        (right.entry.availability.isActive ? 0 : 1) ||
       rankOrder(left.rank) - rankOrder(right.rank) ||
       compareStable(
         left.entry.foldedCommercialName,
@@ -179,5 +215,6 @@ export function searchMedicationIndex(
       .map(({ entry, rank }) => ({ record: entry.record, rank })),
     total,
     truncated: total > resultLimit,
+    excludedInactiveCount,
   };
 }

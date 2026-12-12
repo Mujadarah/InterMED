@@ -3,11 +3,14 @@
  * clear-all. They live outside dataset generations, use stable product ids and
  * migrate independently of catalogue replacement (requirements 90-92, 78).
  */
-import type {
-  ClearLocalDataResult,
-  FavoriteEntry,
-  LocalPreferencesStore,
-  RecentSearchEntry,
+import {
+  classifyMedicationAvailability,
+  type ClearLocalDataResult,
+  type FavoriteEntry,
+  type FavoriteStatus,
+  type LocalPreferencesStore,
+  type MedicationAvailabilityStatus,
+  type RecentSearchEntry,
 } from '@intermed/domain';
 import type { DatasetEventBus } from './events';
 import { isQuotaError } from './introspect';
@@ -73,6 +76,17 @@ async function pruneRecentSearches(
   return retained;
 }
 
+function favoriteStatusFromAvailability(
+  status: MedicationAvailabilityStatus,
+): FavoriteStatus {
+  return status === 'active' ? 'available' : status;
+}
+
+function trimmedOrNull(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  return value.trim().length > 0 ? value : null;
+}
+
 export function createPreferences(deps: PreferencesDeps): Preferences {
   /**
    * Make the local favorites match one generation: stable id lookups only, in
@@ -89,7 +103,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     let quotaFailure = false;
     await db.transaction(
       'rw',
-      [db.favorites, db.tombstones, db.products, db.meta],
+      [db.favorites, db.tombstones, db.products, db.dosageForms, db.meta],
       async (transaction) => {
         // The target is re-read inside the transaction: a queued retry for a
         // superseded generation must never write its older view over the
@@ -108,14 +122,58 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
               favorite.productId,
             ]);
             if (row) {
+              const product = row.entity;
+              const availability = classifyMedicationAvailability(product);
+              const mappedStatus = favoriteStatusFromAvailability(
+                availability.status,
+              );
+              const dosageFormRow =
+                product.dosageFormId.status === 'present'
+                  ? await transaction.dosageForms.get([
+                      generationId,
+                      product.dosageFormId.value,
+                    ])
+                  : undefined;
+              const dosageFormText = dosageFormRow
+                ? (trimmedOrNull(dosageFormRow.entity.originalSourceText) ??
+                  trimmedOrNull(dosageFormRow.entity.displayName))
+                : null;
+              const strengthText =
+                product.strengthText.status === 'present'
+                  ? trimmedOrNull(product.strengthText.value)
+                  : null;
+              const previousDisplayName =
+                product.commercialName !== favorite.lastKnownDisplayName
+                  ? favorite.lastKnownDisplayName
+                  : (favorite.previousDisplayName ?? null);
+
               await transaction.favorites.update(favorite.productId, {
-                status: 'available',
-                lastKnownDisplayName: row.entity.commercialName,
-                lastKnownDatasetVersionId: row.entity.datasetVersionId,
+                status: mappedStatus,
+                lastKnownDisplayName: product.commercialName,
+                lastKnownDatasetVersionId: product.datasetVersionId,
+                lastKnownStrengthText: strengthText,
+                lastKnownDosageForm: dosageFormText,
+                previousDisplayName,
+                lastKnownProductStatus: product.status,
+                lastKnownAuthorizationStatus:
+                  availability.authorizationStatusText,
               });
-              // The same stable product id is back: its tombstone is stale
-              // (Codacy review fix 2).
-              await transaction.tombstones.delete(favorite.productId);
+              if (mappedStatus === 'removed') {
+                const existingTombstone = await transaction.tombstones.get(
+                  favorite.productId,
+                );
+                if (!existingTombstone) {
+                  await transaction.tombstones.put({
+                    productId: favorite.productId,
+                    lastKnownDisplayName: product.commercialName,
+                    removedAt: new Date(deps.now()).toISOString(),
+                  });
+                }
+              } else {
+                // The same stable product id is back and not removed: its
+                // tombstone is stale (Codacy review fix 2).
+                await transaction.tombstones.delete(favorite.productId);
+              }
             } else {
               await transaction.tombstones.put({
                 productId: favorite.productId,
@@ -123,9 +181,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
                 removedAt: new Date(deps.now()).toISOString(),
               });
               // Only rows that still exist are updated: a favorite removed
-              // while this ran stays removed.
+              // while this ran stays removed. Retain last-known snapshots.
               await transaction.favorites.update(favorite.productId, {
                 status: 'removed',
+                lastKnownProductStatus: 'removed',
               });
             }
           } catch (error) {
@@ -167,6 +226,18 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         lastKnownDisplayName: input.lastKnownDisplayName,
         lastKnownDatasetVersionId: input.lastKnownDatasetVersionId,
         status: 'unresolved',
+        ...(input.lastKnownStrengthText !== undefined
+          ? { lastKnownStrengthText: input.lastKnownStrengthText }
+          : {}),
+        ...(input.lastKnownDosageForm !== undefined
+          ? { lastKnownDosageForm: input.lastKnownDosageForm }
+          : {}),
+        ...(input.lastKnownProductStatus !== undefined
+          ? { lastKnownProductStatus: input.lastKnownProductStatus }
+          : {}),
+        ...(input.lastKnownAuthorizationStatus !== undefined
+          ? { lastKnownAuthorizationStatus: input.lastKnownAuthorizationStatus }
+          : {}),
       };
       await db.favorites.put(entry);
       const record = await deps.currentGenerationRecord();

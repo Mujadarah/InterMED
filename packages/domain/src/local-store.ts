@@ -17,6 +17,7 @@ import type {
   MarketingAuthorizationHolder,
   MedicationIngredient,
   MedicationProduct,
+  ProductStatus,
   RegulatoryDocument,
 } from './entities';
 import type { MedicationSearchRecord } from './medication-search';
@@ -254,11 +255,13 @@ export interface DatasetGenerationRepository {
 }
 
 /** Reason a favorite is or is not resolvable in the active generation. */
-export type FavoriteStatus = 'available' | 'removed' | 'unresolved';
+export type FavoriteStatus =
+  'available' | 'withdrawn-or-suspended' | 'removed' | 'unresolved';
 
 /**
  * A local favorite. The stable product identifier is the identity: a catalogue
  * replacement may mark it removed, but never remaps it to a similar product.
+ * Optional snapshot fields remain backward compatible with Dexie v1 records.
  */
 export interface FavoriteEntry {
   readonly productId: MedicationProductId;
@@ -266,6 +269,11 @@ export interface FavoriteEntry {
   readonly lastKnownDisplayName: string;
   readonly lastKnownDatasetVersionId: DatasetVersionId | null;
   readonly status: FavoriteStatus;
+  readonly lastKnownStrengthText?: string | null | undefined;
+  readonly lastKnownDosageForm?: string | null | undefined;
+  readonly previousDisplayName?: string | null | undefined;
+  readonly lastKnownProductStatus?: ProductStatus | null | undefined;
+  readonly lastKnownAuthorizationStatus?: string | null | undefined;
 }
 
 /** One locally retained search query. Query text is never logged or sent. */
@@ -302,6 +310,10 @@ export interface LocalPreferencesStore {
     readonly productId: MedicationProductId;
     readonly lastKnownDisplayName: string;
     readonly lastKnownDatasetVersionId: DatasetVersionId | null;
+    readonly lastKnownStrengthText?: string | null | undefined;
+    readonly lastKnownDosageForm?: string | null | undefined;
+    readonly lastKnownProductStatus?: ProductStatus | null | undefined;
+    readonly lastKnownAuthorizationStatus?: string | null | undefined;
   }): Promise<FavoriteEntry>;
   removeFavorite(productId: MedicationProductId): Promise<void>;
   listRecentSearches(): Promise<readonly RecentSearchEntry[]>;

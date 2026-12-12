@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type {
-  DatasetStateSource,
-  DatasetUpdateState,
-  LocalDatasetGeneration,
-  RecentSearchEntry,
+import {
+  classifyMedicationAvailability,
+  type DatasetStateSource,
+  type DatasetUpdateState,
+  type LocalDatasetGeneration,
+  type MedicationAvailabilityStatus,
+  type RecentSearchEntry,
 } from '@intermed/domain';
 import type {
   MedicationSearchResponse,
@@ -26,6 +28,7 @@ type SearchState =
   | {
       status: 'success';
       query: string;
+      includeInactive: boolean;
       generationId: string;
       retryRevision: number;
       revision: number;
@@ -34,6 +37,7 @@ type SearchState =
   | {
       status: 'error';
       query: string;
+      includeInactive: boolean;
       generationId: string;
       retryRevision: number;
       revision: number;
@@ -107,6 +111,19 @@ function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
   );
 }
 
+function inactiveBadgeLabel(
+  status: Exclude<MedicationAvailabilityStatus, 'active'>,
+): string {
+  switch (status) {
+    case 'withdrawn-or-suspended':
+      return 'Inactive: withdrawn or suspended';
+    case 'removed':
+      return 'Inactive: removed';
+    case 'unresolved':
+      return 'Inactive: unresolved';
+  }
+}
+
 function SearchResult({
   row,
   query,
@@ -119,6 +136,12 @@ function SearchResult({
   onCancelPendingWrite: () => void;
 }) {
   const product = row.match.record.product;
+  const availability = classifyMedicationAvailability(product);
+  const badgeLabel = availability.isActive
+    ? null
+    : inactiveBadgeLabel(
+        availability.status as Exclude<MedicationAvailabilityStatus, 'active'>,
+      );
   const path = `/medication/${encodeURIComponent(product.id)}`;
   const href = query.trim()
     ? {
@@ -132,13 +155,20 @@ function SearchResult({
   const productId = row.productIdSuffix
     ? `. Product ID: ${row.productIdSuffix}`
     : '';
+  const warningPrefix = badgeLabel ? `Warning: ${badgeLabel}. ` : '';
 
   return (
-    <li className="search-result">
+    <li
+      className={
+        availability.isActive
+          ? 'search-result'
+          : `search-result search-result-inactive search-result-${availability.status}`
+      }
+    >
       <Link
         to={href}
         tabIndex={0}
-        aria-label={`Open ${product.commercialName}. Active ingredient(s): ${row.ingredients}. Strength: ${row.strength}. Dosage form: ${row.dosageForm}. Route: ${row.route}. Authorization status: ${row.authorization}. Manufacturer: ${row.manufacturer}. Pack/presentation: ${row.pack}. CIM: ${row.cim}. Catalogue record status: ${row.catalogueStatus}${sourceProductId}${productId}.`}
+        aria-label={`${warningPrefix}Open ${product.commercialName}. Active ingredient(s): ${row.ingredients}. Strength: ${row.strength}. Dosage form: ${row.dosageForm}. Route: ${row.route}. Authorization status: ${row.authorization}. Manufacturer: ${row.manufacturer}. Pack/presentation: ${row.pack}. CIM: ${row.cim}. Catalogue record status: ${row.catalogueStatus}${sourceProductId}${productId}.`}
         onClick={onActivate}
         onKeyDown={(event) => {
           // Enter on a focused link also fires a click, which records the
@@ -147,7 +177,14 @@ function SearchResult({
           if (event.key === 'Enter') onCancelPendingWrite();
         }}
       >
-        <span className="search-result-name">{product.commercialName}</span>
+        <span className="search-result-header">
+          <span className="search-result-name">{product.commercialName}</span>
+          {badgeLabel && (
+            <span className="status-badge status-badge-warning">
+              {badgeLabel}
+            </span>
+          )}
+        </span>
         <SearchResultDetails row={row} />
       </Link>
     </li>
@@ -169,6 +206,7 @@ export function MedicationSearchPage({
   const generationId = generation?.generationId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
+  const [includeInactive, setIncludeInactive] = useState(false);
   const setSearchParamsRef = useRef(setSearchParams);
   const queryUrlSyncTimeout = useRef<number | null>(null);
   const [searchState, setSearchState] = useState<SearchState | null>(null);
@@ -283,7 +321,10 @@ export function MedicationSearchPage({
 
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
-      void search.search(query, controller.signal).then(
+      const request = includeInactive
+        ? search.search(query, controller.signal, { includeInactive: true })
+        : search.search(query, controller.signal);
+      void request.then(
         (response) => {
           if (
             controller.signal.aborted ||
@@ -294,6 +335,7 @@ export function MedicationSearchPage({
           setSearchState({
             status: 'success',
             query,
+            includeInactive,
             generationId,
             retryRevision,
             revision,
@@ -306,6 +348,7 @@ export function MedicationSearchPage({
           setSearchState({
             status: 'error',
             query,
+            includeInactive,
             generationId,
             retryRevision,
             revision,
@@ -318,10 +361,11 @@ export function MedicationSearchPage({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [generationId, query, retryRevision, search]);
+  }, [generationId, includeInactive, query, retryRevision, search]);
 
   const currentSearchState =
     searchState?.query === query &&
+    searchState.includeInactive === includeInactive &&
     searchState.generationId === generationId &&
     searchState.retryRevision === retryRevision
       ? searchState
@@ -444,6 +488,22 @@ export function MedicationSearchPage({
           sent to a server. Choose a result to continue; no product is selected
           automatically.
         </p>
+        <label
+          className="search-filter-toggle"
+          htmlFor="include-inactive-medications"
+        >
+          <input
+            id="include-inactive-medications"
+            type="checkbox"
+            checked={includeInactive}
+            disabled={!generation}
+            onChange={(event) => {
+              setSearchState(null);
+              setIncludeInactive(event.currentTarget.checked);
+            }}
+          />
+          <span>Include inactive, withdrawn, or removed medications</span>
+        </label>
       </div>
 
       <p

@@ -20,6 +20,7 @@ import {
   type MedicationIngredient,
   type MedicationProductId,
   type MedicationProduct,
+  type ProductStatus,
   type PublishedBundleDescriptor,
   type PublishedDatasetManifest,
   type RegulatoryDocument,
@@ -79,6 +80,12 @@ export interface SyntheticProductSpec {
   readonly ingredientKeys?: readonly string[];
   /** Optional synthetic CIM code. Defaults to missing. */
   readonly cim?: string;
+  /** Optional product catalogue status. Defaults to 'active'. */
+  readonly status?: ProductStatus;
+  /** Optional synthetic authorizationStatus text. Defaults to missing. */
+  readonly authorizationStatus?: string;
+  /** Optional synthetic strength text. Defaults to '500 mg'. */
+  readonly strengthText?: string;
 }
 
 export interface SyntheticBundleOptions {
@@ -330,7 +337,7 @@ export async function buildSyntheticCatalogueBundle(
       cim: spec.cim !== undefined ? presentField(spec.cim) : MISSING,
       commercialName: `${spec.name} ${label}`,
       originalDciText: MISSING,
-      strengthText: presentField('500 mg'),
+      strengthText: presentField(spec.strengthText ?? '500 mg'),
       dosageFormId: presentField(dosageForm.id),
       route: presentField('oral-fictional'),
       atcCodeIds: [atcId],
@@ -338,14 +345,17 @@ export async function buildSyntheticCatalogueBundle(
       marketingAuthorizationHolderId: presentField(holder.id),
       authorizationNumber: presentField(`AUTH-SYN-${spec.key}`),
       authorizationDate: MISSING,
-      authorizationStatus: MISSING,
+      authorizationStatus:
+        spec.authorizationStatus !== undefined
+          ? presentField(spec.authorizationStatus)
+          : MISSING,
       presentationOrPackDescription: MISSING,
       regulatoryDocumentIds: [documentId],
       sourceVersion: 'synthetic-1',
       datasetVersionId: datasetVersion.id,
       firstSeenAt: INSTANT,
       lastSeenAt: INSTANT,
-      status: 'active',
+      status: spec.status ?? 'active',
     });
     const ingredientKeys = spec.ingredientKeys ?? [];
     for (const ingredientKey of ingredientKeys) {

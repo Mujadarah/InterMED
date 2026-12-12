@@ -35,6 +35,10 @@ export interface PreferencesService {
     readonly productId: FavoriteEntry['productId'];
     readonly lastKnownDisplayName: string;
     readonly lastKnownDatasetVersionId: FavoriteEntry['lastKnownDatasetVersionId'];
+    readonly lastKnownStrengthText?: FavoriteEntry['lastKnownStrengthText'];
+    readonly lastKnownDosageForm?: FavoriteEntry['lastKnownDosageForm'];
+    readonly lastKnownProductStatus?: FavoriteEntry['lastKnownProductStatus'];
+    readonly lastKnownAuthorizationStatus?: FavoriteEntry['lastKnownAuthorizationStatus'];
   }): Promise<FavoriteEntry>;
   removeFavorite(productId: FavoriteEntry['productId']): Promise<void>;
   listRecentSearches(): Promise<readonly RecentSearchEntry[]>;

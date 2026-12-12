@@ -110,12 +110,14 @@ function response(
   results: readonly MedicationSearchMatch[],
   total = results.length,
   truncated = false,
+  excludedInactiveCount = 0,
 ): MedicationSearchResponse {
   return {
     generationId: generation.generationId,
     results,
     total,
     truncated,
+    excludedInactiveCount,
     indexedProductCount: 2,
     indexDurationMilliseconds: 3.2,
     searchDurationMilliseconds: 0.6,
@@ -1050,4 +1052,96 @@ it('advertises CIM code in the search label and displays results matched by CIM 
   const link = screen.getByRole('link', { name: /Open Fictivol/ });
   expect(link).toBeVisible();
   expect(link).toHaveTextContent('FICT-CIM-0001');
+});
+
+it('reports hidden inactive matches by default and lets clinicians toggle inactive results with warning badges and aria-label prefixes', async () => {
+  vi.useFakeTimers();
+  const active = candidate('SP-ACTIVE-FILTER', {
+    strengthText: presentField('250 mg'),
+  });
+  const withdrawn = candidate('SP-WITHDRAWN-FILTER', {
+    strengthText: presentField('500 mg'),
+    authorizationStatus: presentField('Withdrawn'),
+  });
+  const removed = candidate('SP-REMOVED-FILTER', {
+    strengthText: presentField('100 mg'),
+    status: 'removed',
+  });
+  const search: MedicationSearchService = {
+    search: vi.fn(async (_query, _signal, options) =>
+      options?.includeInactive
+        ? response([active, withdrawn, removed], 3, false, 0)
+        : response([active], 1, false, 2),
+    ),
+  };
+  renderPage({ status: 'ready', generation }, search);
+
+  const input = screen.getByRole('searchbox');
+  fireEvent.change(input, { target: { value: 'fictivol' } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '1 medication candidate found. 2 inactive matches hidden.',
+  );
+  expect(screen.getAllByRole('link', { name: /Open Fictivol/ })).toHaveLength(
+    1,
+  );
+
+  const checkbox = screen.getByRole('checkbox', {
+    name: 'Include inactive, withdrawn, or removed medications',
+  });
+  expect(checkbox).not.toBeChecked();
+  fireEvent.click(checkbox);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+
+  expect(search.search).toHaveBeenLastCalledWith(
+    'fictivol',
+    expect.any(AbortSignal),
+    { includeInactive: true },
+  );
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '3 medication candidates found.',
+  );
+  const items = screen
+    .getByRole('list', { name: 'Medication search results' })
+    .querySelectorAll('li');
+  expect(items).toHaveLength(3);
+  expect(items[0]).not.toHaveClass('search-result-inactive');
+  expect(items[1]).toHaveClass('search-result-inactive');
+  expect(items[2]).toHaveClass('search-result-inactive');
+  expect(screen.getByText('Inactive: withdrawn or suspended')).toBeVisible();
+  expect(screen.getByText('Inactive: removed')).toBeVisible();
+  expect(
+    screen.getByRole('link', {
+      name: /^Warning: Inactive: withdrawn or suspended\. Open Fictivol/,
+    }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('link', {
+      name: /^Warning: Inactive: removed\. Open Fictivol/,
+    }),
+  ).toBeVisible();
+});
+
+it('informs the user when only inactive matches exist for a query', async () => {
+  vi.useFakeTimers();
+  const search: MedicationSearchService = {
+    search: vi.fn(async () => response([], 0, false, 1)),
+  };
+  renderPage({ status: 'ready', generation }, search);
+
+  fireEvent.change(screen.getByRole('searchbox'), {
+    target: { value: 'olddrug' },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'No active medication products match this search. 1 inactive match hidden.',
+  );
 });

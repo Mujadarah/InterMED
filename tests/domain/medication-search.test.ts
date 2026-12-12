@@ -22,14 +22,18 @@ function searchRecord(
     readonly atcCodes?: readonly string[];
     readonly manufacturerNames?: readonly string[];
     readonly cim?: MedicationProduct['cim'];
+    readonly status?: MedicationProduct['status'];
+    readonly authorizationStatus?: MedicationProduct['authorizationStatus'];
   } = {},
 ): MedicationSearchRecord {
   return {
-    product: makeProduct(
-      key,
-      commercialName,
-      options.cim !== undefined ? { cim: options.cim } : {},
-    ),
+    product: makeProduct(key, commercialName, {
+      ...(options.cim !== undefined ? { cim: options.cim } : {}),
+      ...(options.status !== undefined ? { status: options.status } : {}),
+      ...(options.authorizationStatus !== undefined
+        ? { authorizationStatus: options.authorizationStatus }
+        : {}),
+    }),
     ingredientNames: options.ingredients ?? [],
     atcCodes: options.atcCodes ?? [],
     dosageFormName: null,
@@ -233,6 +237,52 @@ describe('local medication search', () => {
       '   \n  ',
     );
 
-    expect(page).toEqual({ matches: [], total: 0, truncated: false });
+    expect(page).toEqual({
+      matches: [],
+      total: 0,
+      truncated: false,
+      excludedInactiveCount: 0,
+    });
+  });
+
+  it('excludes removed, unresolved, and withdrawn/suspended products by default and reports excludedInactiveCount', () => {
+    const index = createMedicationSearchIndex([
+      searchRecord('active-partial', 'Ultra Fictivol'),
+      searchRecord('withdrawn-exact', 'Fictivol', {
+        authorizationStatus: presentField('Withdrawn'),
+      }),
+      searchRecord('suspended-prefix', 'Fictivol Forte', {
+        authorizationStatus: presentField('Suspendată'),
+      }),
+      searchRecord('removed-exact', 'Fictivol', {
+        status: 'removed',
+      }),
+      searchRecord('unresolved-prefix', 'Fictivol Plus', {
+        status: 'unresolved',
+      }),
+    ]);
+
+    const defaultPage = searchMedicationIndex(index, 'fictivol');
+    expect(defaultPage.total).toBe(1);
+    expect(defaultPage.excludedInactiveCount).toBe(4);
+    expect(
+      defaultPage.matches.map((match) => match.record.product.sourceProductId),
+    ).toEqual(['active-partial']);
+
+    const includedPage = searchMedicationIndex(index, 'fictivol', {
+      includeInactive: true,
+    });
+    expect(includedPage.total).toBe(5);
+    expect(includedPage.excludedInactiveCount).toBe(0);
+    // Active partial match still sorts ahead of exact inactive matches.
+    expect(
+      includedPage.matches.map((match) => match.record.product.sourceProductId),
+    ).toEqual([
+      'active-partial',
+      'removed-exact',
+      'withdrawn-exact',
+      'suspended-prefix',
+      'unresolved-prefix',
+    ]);
   });
 });

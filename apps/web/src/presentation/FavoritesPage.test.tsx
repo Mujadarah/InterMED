@@ -203,3 +203,73 @@ it('shows an honest empty state', async () => {
     screen.getByRole('link', { name: 'Search local medications' }),
   ).toHaveAttribute('href', '/search');
 });
+
+it('displays strength, dosage form, rename notices, and withdrawn-or-suspended warnings', async () => {
+  renderPage([
+    {
+      ...favorite('SP-RENAMED', 'Fictivol New', 'available'),
+      previousDisplayName: 'Fictivol Old',
+      lastKnownStrengthText: '250 mg',
+      lastKnownDosageForm: 'film-coated tablet',
+    },
+    {
+      ...favorite('SP-WITHDRAWN', 'Placebex', 'withdrawn-or-suspended'),
+      lastKnownStrengthText: '500 mg',
+      lastKnownDosageForm: 'capsule',
+      lastKnownAuthorizationStatus: 'Retrasă din circulație',
+    },
+    {
+      ...favorite(
+        'SP-REMOVED-SNAP',
+        'Removex',
+        'removed',
+        '2026-10-05T00:00:00.000Z',
+      ),
+      lastKnownStrengthText: '100 mg',
+      lastKnownDosageForm: 'oral solution',
+    },
+  ]);
+
+  expect(
+    await screen.findByRole('link', { name: 'Fictivol New' }),
+  ).toBeVisible();
+  expect(screen.getByText('Renamed from Fictivol Old.')).toBeVisible();
+  expect(screen.getByText('250 mg')).toBeVisible();
+  expect(screen.getByText('film-coated tablet')).toBeVisible();
+
+  const withdrawnLink = screen.getByRole('link', {
+    name: 'Warning: Withdrawn or suspended. Placebex',
+  });
+  expect(withdrawnLink).toHaveAttribute(
+    'href',
+    `/medication/${encodeURIComponent(productId('SP-WITHDRAWN'))}`,
+  );
+  expect(screen.getByText('Withdrawn or suspended')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Not active in the active dataset. Authorization status: Retrasă din circulație.',
+    ),
+  ).toBeVisible();
+  expect(screen.getByText('500 mg')).toBeVisible();
+  expect(screen.getByText('capsule')).toBeVisible();
+
+  expect(screen.getByText('100 mg')).toBeVisible();
+  expect(screen.getByText('oral solution')).toBeVisible();
+});
+
+it('retains strength and dosage form snapshots when offline or without an active dataset', async () => {
+  renderPage(
+    [
+      {
+        ...favorite('SP-OFFLINE', 'Fictivol Offline', 'not-checkable'),
+        lastKnownStrengthText: '500 mg',
+        lastKnownDosageForm: 'tablet',
+      },
+    ],
+    { status: 'never-downloaded' },
+  );
+
+  expect(await screen.findByText('Fictivol Offline')).toBeVisible();
+  expect(screen.getByText('500 mg')).toBeVisible();
+  expect(screen.getByText('tablet')).toBeVisible();
+});

@@ -65,13 +65,23 @@ function activeUpdateNotice(state: DatasetUpdateState): string | null {
   }
 }
 
+function hiddenInactiveNotice(count: number): string {
+  if (count <= 0) return '';
+  return ` ${count} inactive ${count === 1 ? 'match' : 'matches'} hidden.`;
+}
+
 function countMessage(response: MedicationSearchResponse): string {
+  const hidden = hiddenInactiveNotice(response.excludedInactiveCount);
   if (response.truncated)
-    return `Showing ${response.results.length} of ${response.total} — refine your search.`;
-  if (response.total === 0) return 'No medication products match this search.';
+    return `Showing ${response.results.length} of ${response.total} — refine your search.${hidden}`;
+  if (response.total === 0) {
+    if (response.excludedInactiveCount > 0)
+      return `No active medication products match this search.${hidden}`;
+    return 'No medication products match this search.';
+  }
   return `${response.total} medication candidate${
     response.total === 1 ? '' : 's'
-  } found.`;
+  } found.${hidden}`;
 }
 
 /** Return the accessible status copy for the current dataset and search state. */

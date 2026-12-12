@@ -73,10 +73,21 @@ export { validateReferentialIntegrity } from './integrity';
 export type { AmbiguousIdentity, AmbiguousIdentityReason } from './identity';
 export { findAmbiguousIdentities, foldLegacyCedilla } from './identity';
 export type {
+  MedicationAvailabilityClassification,
+  MedicationAvailabilityStatus,
+} from './medication-status';
+export {
+  classifyMedicationAvailability,
+  isInactiveAuthorizationStatus,
+  MEDICATION_STATUS_RULES_VERSION,
+  verbatimAuthorizationStatus,
+} from './medication-status';
+export type {
   MedicationSearchRecord,
   MedicationSearchIndex,
   MedicationSearchMatch,
   MedicationSearchMatchRank,
+  MedicationSearchOptions,
   MedicationSearchPage,
 } from './medication-search';
 export {

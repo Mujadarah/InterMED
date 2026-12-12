@@ -290,6 +290,10 @@ it('adds a favorite from detail after storage confirms the write', async () => {
     productId: current.product.id,
     lastKnownDisplayName: current.product.commercialName,
     lastKnownDatasetVersionId: current.product.datasetVersionId,
+    lastKnownStrengthText: '500,125 mg?',
+    lastKnownDosageForm: 'fictional capsule form',
+    lastKnownProductStatus: 'active',
+    lastKnownAuthorizationStatus: 'synthetic status text',
   });
   expect(screen.getByText('Added to local favorites.')).toBeVisible();
 });
@@ -673,6 +677,25 @@ it('shows removed and unresolved catalogue banners clearly', async () => {
       'This product record is unresolved in the active local dataset.',
     ),
   ).toBeVisible();
+});
+
+it('shows a detail banner with verbatim source text when authorization status is withdrawn or suspended', async () => {
+  const base = detail('active');
+  const withdrawn: MedicationProductDetail = {
+    ...base,
+    product: {
+      ...base.product,
+      authorizationStatus: presentField('Withdrawn — voluntary revocation'),
+    },
+  };
+  renderPage(ready, { productDetail: vi.fn(async () => withdrawn) });
+
+  const banner = await screen.findByText(
+    /Marketing authorization status: Withdrawn — voluntary revocation\./,
+  );
+  expect(banner).toBeVisible();
+  expect(banner).toHaveClass('detail-banner');
+  expect(banner).toHaveAttribute('role', 'status');
 });
 
 it('shows the document link as unavailable without an online connection', async () => {

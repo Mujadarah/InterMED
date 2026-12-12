@@ -13,6 +13,7 @@ export interface MedicationSearchResponse {
   readonly results: readonly MedicationSearchMatch[];
   readonly total: number;
   readonly truncated: boolean;
+  readonly excludedInactiveCount: number;
   readonly indexedProductCount: number;
   readonly indexDurationMilliseconds: number;
   readonly searchDurationMilliseconds: number;
@@ -23,6 +24,7 @@ export interface MedicationSearchService {
   search(
     query: string,
     signal?: AbortSignal,
+    options?: { readonly includeInactive?: boolean },
   ): Promise<MedicationSearchResponse>;
 }
 
@@ -155,7 +157,7 @@ export function createMedicationSearchService(
   }
 
   return {
-    search: async (query, signal) => {
+    search: async (query, signal, options) => {
       throwIfAborted(signal);
       if (!normalizeMedicationSearchQuery(query))
         return {
@@ -163,6 +165,7 @@ export function createMedicationSearchService(
           results: [],
           total: 0,
           truncated: false,
+          excludedInactiveCount: 0,
           indexedProductCount: 0,
           indexDurationMilliseconds: 0,
           searchDurationMilliseconds: 0,
@@ -176,7 +179,9 @@ export function createMedicationSearchService(
         throw new MedicationSearchGenerationChangedError();
 
       const searchStartedAt = now();
-      const page = searchMedicationIndex(built.index, query);
+      const page = searchMedicationIndex(built.index, query, {
+        includeInactive: options?.includeInactive ?? false,
+      });
       const searchDurationMilliseconds = Math.max(0, now() - searchStartedAt);
       throwIfAborted(signal);
       if (dependencies.activeGenerationId() !== built.generationId)
@@ -187,6 +192,7 @@ export function createMedicationSearchService(
         results: page.matches,
         total: page.total,
         truncated: page.truncated,
+        excludedInactiveCount: page.excludedInactiveCount,
         indexedProductCount: built.productCount,
         indexDurationMilliseconds: built.indexDurationMilliseconds,
         searchDurationMilliseconds,
@@ -205,6 +211,7 @@ export const unavailableMedicationSearch: MedicationSearchService = {
         results: [],
         total: 0,
         truncated: false,
+        excludedInactiveCount: 0,
         indexedProductCount: 0,
         indexDurationMilliseconds: 0,
         searchDurationMilliseconds: 0,

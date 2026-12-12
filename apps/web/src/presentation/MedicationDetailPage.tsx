@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import type {
-  DatasetStateSource,
-  FieldState,
-  MedicationIngredient,
-  MedicationProductDetail,
-  RegulatoryDocument,
+import {
+  classifyMedicationAvailability,
+  type DatasetStateSource,
+  type FieldState,
+  type MedicationIngredient,
+  type MedicationProductDetail,
+  type RegulatoryDocument,
 } from '@intermed/domain';
 import type { MedicationDetailService } from '../application/medication-detail';
 import type { PreferencesService } from '../application/preferences';
@@ -481,6 +482,7 @@ function ProductDetail({
   onToggleFavorite: () => void;
 }) {
   const { product } = detail;
+  const availability = classifyMedicationAvailability(product);
   return (
     <>
       <h1 id="medication-detail-title" tabIndex={-1}>
@@ -517,6 +519,12 @@ function ProductDetail({
       {product.status === 'unresolved' && (
         <p className="detail-banner" role="status">
           This product record is unresolved in the active local dataset.
+        </p>
+      )}
+      {availability.hasInactiveAuthorization && (
+        <p className="detail-banner" role="status">
+          Marketing authorization status: {availability.authorizationStatusText}
+          . This product is not active in the local dataset.
         </p>
       )}
       <IdentificationSection product={product} dosageForm={detail.dosageForm} />
@@ -576,8 +584,9 @@ export function MedicationDetailPage({
   // This route's chunk resolves after the App's pathname effect, so the heading
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
-  const favoriteProduct =
-    pageState.status === 'success' ? pageState.detail.product : null;
+  const favoriteDetail =
+    pageState.status === 'success' ? pageState.detail : null;
+  const favoriteProduct = favoriteDetail?.product ?? null;
   const favoriteProductId = favoriteProduct?.id ?? null;
   const [favoriteState, setFavoriteState] = useState<FavoriteViewState | null>(
     null,
@@ -650,10 +659,31 @@ export function MedicationDetailPage({
           notice: 'Removed from local favorites.',
         });
       } else {
+        const strengthSnapshot =
+          favoriteProduct.strengthText.status === 'present' &&
+          favoriteProduct.strengthText.value.trim().length > 0
+            ? favoriteProduct.strengthText.value
+            : null;
+        const dosageFormSnapshot = favoriteDetail?.dosageForm
+          ? favoriteDetail.dosageForm.originalSourceText.trim().length > 0
+            ? favoriteDetail.dosageForm.originalSourceText
+            : favoriteDetail.dosageForm.displayName.trim().length > 0
+              ? favoriteDetail.dosageForm.displayName
+              : null
+          : null;
+        const authorizationSnapshot =
+          favoriteProduct.authorizationStatus.status === 'present' &&
+          favoriteProduct.authorizationStatus.value.trim().length > 0
+            ? favoriteProduct.authorizationStatus.value
+            : null;
         await preferences.addFavorite({
           productId: favoriteProduct.id,
           lastKnownDisplayName: favoriteProduct.commercialName,
           lastKnownDatasetVersionId: favoriteProduct.datasetVersionId,
+          lastKnownStrengthText: strengthSnapshot,
+          lastKnownDosageForm: dosageFormSnapshot,
+          lastKnownProductStatus: favoriteProduct.status,
+          lastKnownAuthorizationStatus: authorizationSnapshot,
         });
         setFavoriteState({
           productId: favoriteProduct.id,

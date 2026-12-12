@@ -21,18 +21,89 @@ function FavoriteRow({
   readonly onRemove: (favorite: FavoriteListItem) => void;
 }) {
   const available = favorite.status === 'available';
+  const withdrawnOrSuspended = favorite.status === 'withdrawn-or-suspended';
+  const isWarning =
+    withdrawnOrSuspended ||
+    favorite.status === 'removed' ||
+    favorite.status === 'unresolved';
   const href = `/medication/${encodeURIComponent(favorite.productId)}`;
+  const strength = favorite.lastKnownStrengthText?.trim() || null;
+  const dosageForm = favorite.lastKnownDosageForm?.trim() || null;
+  const renamedFrom =
+    favorite.previousDisplayName &&
+    favorite.previousDisplayName !== favorite.lastKnownDisplayName
+      ? favorite.previousDisplayName
+      : null;
+
   return (
-    <li className="favorite-entry">
+    <li
+      className={
+        isWarning ? 'favorite-entry favorite-entry-warning' : 'favorite-entry'
+      }
+    >
       <div className="favorite-entry-copy">
-        {available ? (
-          <Link to={href} tabIndex={0}>
-            {favorite.lastKnownDisplayName}
-          </Link>
-        ) : (
-          <span className="favorite-name">{favorite.lastKnownDisplayName}</span>
+        <div className="favorite-entry-header">
+          {available ? (
+            <Link to={href} tabIndex={0}>
+              {favorite.lastKnownDisplayName}
+            </Link>
+          ) : withdrawnOrSuspended ? (
+            <Link
+              to={href}
+              tabIndex={0}
+              aria-label={`Warning: Withdrawn or suspended. ${favorite.lastKnownDisplayName}`}
+            >
+              {favorite.lastKnownDisplayName}
+            </Link>
+          ) : (
+            <span className="favorite-name">
+              {favorite.lastKnownDisplayName}
+            </span>
+          )}
+          {withdrawnOrSuspended && (
+            <span className="status-badge status-badge-warning">
+              Withdrawn or suspended
+            </span>
+          )}
+          {favorite.status === 'removed' && (
+            <span className="status-badge status-badge-warning">Removed</span>
+          )}
+          {favorite.status === 'unresolved' && (
+            <span className="status-badge status-badge-warning">
+              Unresolved
+            </span>
+          )}
+        </div>
+        {(strength || dosageForm) && (
+          <dl className="favorite-meta">
+            {strength && (
+              <div>
+                <dt>Strength</dt>
+                <dd>{strength}</dd>
+              </div>
+            )}
+            {dosageForm && (
+              <div>
+                <dt>Dosage form</dt>
+                <dd>{dosageForm}</dd>
+              </div>
+            )}
+          </dl>
+        )}
+        {renamedFrom && (
+          <p className="favorite-rename-notice">Renamed from {renamedFrom}.</p>
         )}
         {available && <p>Available in the active dataset.</p>}
+        {withdrawnOrSuspended && (
+          <>
+            <p className="favorite-status-warning">
+              Not active in the active dataset.
+              {favorite.lastKnownAuthorizationStatus
+                ? ` Authorization status: ${favorite.lastKnownAuthorizationStatus}.`
+                : ''}
+            </p>
+          </>
+        )}
         {favorite.status === 'removed' && (
           <>
             <p>No longer in the active dataset.</p>

@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type {
-  GenerationReader,
-  MedicationSearchRecord,
+import {
+  presentField,
+  type GenerationReader,
+  type MedicationSearchRecord,
 } from '@intermed/domain';
 import { product } from '../../../../tests/domain/builders';
 import { createMedicationSearchService } from './medication-search';
@@ -113,4 +114,30 @@ it('refuses a reader if the active generation changes before it is pinned', asyn
   await expect(service.search('fictivol')).rejects.toThrow(
     'The active medication dataset changed during search. Try again.',
   );
+});
+
+it('reports excluded inactive matches by default and includes them when requested', async () => {
+  const active = searchDocument();
+  const withdrawn: MedicationSearchRecord = {
+    ...searchDocument(),
+    product: product('SP-FICTIVOL-OLD', 'Fictivol', {
+      authorizationStatus: presentField('Withdrawn'),
+    }),
+  };
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader: vi.fn(async () =>
+      reader('generation-a', [active, withdrawn], vi.fn()),
+    ),
+  });
+
+  const defaultResult = await service.search('fictivol');
+  expect(defaultResult.total).toBe(1);
+  expect(defaultResult.excludedInactiveCount).toBe(1);
+
+  const withInactive = await service.search('fictivol', undefined, {
+    includeInactive: true,
+  });
+  expect(withInactive.total).toBe(2);
+  expect(withInactive.excludedInactiveCount).toBe(0);
 });

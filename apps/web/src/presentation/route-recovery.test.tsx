@@ -37,6 +37,7 @@ const services = {
       results: [],
       total: 0,
       truncated: false,
+      excludedInactiveCount: 0,
       indexedProductCount: 0,
       indexDurationMilliseconds: 0,
       searchDurationMilliseconds: 0,

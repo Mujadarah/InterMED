@@ -711,3 +711,149 @@ it('never lets a download resume into a completed clear', async () => {
   ).toBe(0);
   expect(cleared).toEqual({ status: 'cleared' });
 });
+
+it('maps withdrawn, removed, and unresolved products to non-available favorite statuses and tracks renames and snapshots', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha', {
+    products: [
+      {
+        key: 'SP-ACTIVE',
+        name: 'Fictivol',
+        strengthText: '250 mg',
+      },
+      {
+        key: 'SP-WITHDRAWN',
+        name: 'Placebex',
+        strengthText: '500 mg',
+      },
+      {
+        key: 'SP-UNRESOLVED',
+        name: 'Synthetica',
+        strengthText: '100 mg',
+      },
+      {
+        key: 'SP-REMOVED-ROW',
+        name: 'Removex',
+        strengthText: '50 mg',
+      },
+    ],
+  });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  for (const [key, displayName, strength] of [
+    ['SP-ACTIVE', 'Fictivol alpha', '250 mg'],
+    ['SP-WITHDRAWN', 'Placebex alpha', '500 mg'],
+    ['SP-UNRESOLVED', 'Synthetica alpha', '100 mg'],
+    ['SP-REMOVED-ROW', 'Removex alpha', '50 mg'],
+  ] as const) {
+    await store.preferences.addFavorite({
+      productId: alpha.productIds[key]!,
+      lastKnownDisplayName: displayName,
+      lastKnownDatasetVersionId: alpha.generationId,
+      lastKnownStrengthText: strength,
+      lastKnownDosageForm: 'fictional tablet alpha',
+    });
+  }
+
+  const beta = await bundle('beta', {
+    products: [
+      {
+        key: 'SP-ACTIVE',
+        name: 'Fictivol Renamed',
+        strengthText: '250 mg',
+      },
+      {
+        key: 'SP-WITHDRAWN',
+        name: 'Placebex',
+        strengthText: '500 mg',
+        authorizationStatus: 'Withdrawn by authority',
+      },
+      {
+        key: 'SP-UNRESOLVED',
+        name: 'Synthetica',
+        strengthText: '100 mg',
+        status: 'unresolved',
+      },
+      {
+        key: 'SP-REMOVED-ROW',
+        name: 'Removex',
+        strengthText: '50 mg',
+        status: 'removed',
+      },
+    ],
+  });
+  await store.updates.stageAndActivate(beta.manifest, beta.text);
+
+  const favorites = await store.preferences.listFavorites();
+  const byId = new Map(favorites.map((entry) => [entry.productId, entry]));
+
+  expect(byId.get(alpha.productIds['SP-ACTIVE']!)).toMatchObject({
+    status: 'available',
+    lastKnownDisplayName: 'Fictivol Renamed beta',
+    previousDisplayName: 'Fictivol alpha',
+    lastKnownStrengthText: '250 mg',
+    lastKnownDosageForm: 'fictional tablet beta',
+    lastKnownProductStatus: 'active',
+  });
+  expect(byId.get(alpha.productIds['SP-WITHDRAWN']!)).toMatchObject({
+    status: 'withdrawn-or-suspended',
+    lastKnownDisplayName: 'Placebex beta',
+    previousDisplayName: 'Placebex alpha',
+    lastKnownStrengthText: '500 mg',
+    lastKnownDosageForm: 'fictional tablet beta',
+    lastKnownAuthorizationStatus: 'Withdrawn by authority',
+  });
+  expect(byId.get(alpha.productIds['SP-UNRESOLVED']!)).toMatchObject({
+    status: 'unresolved',
+    lastKnownProductStatus: 'unresolved',
+    lastKnownStrengthText: '100 mg',
+  });
+  expect(byId.get(alpha.productIds['SP-REMOVED-ROW']!)).toMatchObject({
+    status: 'removed',
+    lastKnownProductStatus: 'removed',
+    lastKnownStrengthText: '50 mg',
+  });
+
+  // Dropping SP-ACTIVE in gamma preserves its strength and dosage form snapshot.
+  const gamma = await bundle('gamma', {
+    products: [{ key: 'SP-WITHDRAWN', name: 'Placebex' }],
+  });
+  await store.updates.stageAndActivate(gamma.manifest, gamma.text);
+  const afterDrop = (await store.preferences.listFavorites()).find(
+    (entry) => entry.productId === alpha.productIds['SP-ACTIVE'],
+  );
+  expect(afterDrop).toMatchObject({
+    status: 'removed',
+    lastKnownDisplayName: 'Fictivol Renamed beta',
+    previousDisplayName: 'Fictivol alpha',
+    lastKnownStrengthText: '250 mg',
+    lastKnownDosageForm: 'fictional tablet beta',
+  });
+});
+
+it('loads and reconciles legacy Dexie v1 favorite records that omit snapshot fields', async () => {
+  const name = uniqueName();
+  const alpha = await bundle('alpha');
+  const db = await testDatabase(name);
+  await db.favorites.put({
+    productId: alpha.productIds['SP-FICTIVOL']!,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    lastKnownDisplayName: 'Fictivol legacy',
+    lastKnownDatasetVersionId: null,
+    status: 'available',
+  });
+  db.close();
+
+  const store = testStore({ name });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  expect(await store.preferences.listFavorites()).toMatchObject([
+    {
+      productId: alpha.productIds['SP-FICTIVOL'],
+      status: 'available',
+      lastKnownDisplayName: 'Fictivol alpha',
+      previousDisplayName: 'Fictivol legacy',
+      lastKnownStrengthText: '500 mg',
+      lastKnownDosageForm: 'fictional tablet alpha',
+    },
+  ]);
+});
