@@ -316,7 +316,11 @@ it('fetches shell assets concurrently up to maxInstallConcurrency while preservi
   });
   expect(inFlight).toBe(maxInstallConcurrency);
 
-  while (deferred.length > 0) {
+  let resolvedCount = 0;
+  while (resolvedCount < assets.length) {
+    await vi.waitFor(() => {
+      expect(deferred.length).toBeGreaterThan(0);
+    });
     const wave = deferred.splice(0, deferred.length);
     for (const entry of wave) {
       entry.resolve(
@@ -330,8 +334,8 @@ it('fetches shell assets concurrently up to maxInstallConcurrency while preservi
           },
         }),
       );
+      resolvedCount++;
     }
-    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   await installPromise;
