@@ -5,7 +5,10 @@ import type {
   DatasetRecordCounts,
   DatasetVersion,
   DosageForm,
+  DrugInteraction,
   FavoriteEntry,
+  IngredientCrosswalkEntry,
+  InteractionEvidence,
   LocalDatasetGeneration,
   Manufacturer,
   MarketingAuthorizationHolder,
@@ -32,7 +35,7 @@ import Dexie, { type Table, type Transaction } from 'dexie';
 export const LOCAL_DATASET_DB_NAME = 'intermed-local';
 
 /** Logical schema generation written to the meta record at first open. */
-export const LOCAL_DATASET_SCHEMA_GENERATION = 1;
+export const LOCAL_DATASET_SCHEMA_GENERATION = 2;
 
 /** Web Locks name enforcing a single dataset writer across tabs. */
 export const WRITER_LOCK_NAME = 'intermed-dataset-update';
@@ -87,6 +90,24 @@ export type DocumentRow = EntityRow<RegulatoryDocument> & {
 export type SourceRow = EntityRow<DataSource>;
 
 export type DatasetVersionRow = EntityRow<DatasetVersion>;
+
+export type InteractionRecordRow = EntityRow<DrugInteraction> & {
+  readonly pairKey: string;
+  readonly ingredientAId: string;
+  readonly ingredientBId: string;
+  readonly sourceId: string;
+};
+
+export type InteractionEvidenceRow = EntityRow<InteractionEvidence> & {
+  readonly interactionId: string;
+  readonly sourceId: string;
+};
+
+export type IngredientCrosswalkRow = EntityRow<IngredientCrosswalkEntry> & {
+  readonly canonicalIngredientId: string;
+  readonly sourceId: string;
+  readonly sourceIngredientId: string;
+};
 
 /** Lifecycle of one local generation row. Staged rows are never readable. */
 export interface GenerationRecord {
@@ -186,15 +207,32 @@ export const LOCAL_DATASET_SCHEMA_V1: Readonly<Record<string, string>> = {
 };
 
 /**
- * Test-only schema generation 2 used to prove migrations: it adds one index to
- * `favorites` and bumps the meta schema generation. Production code never opens
- * it; it exists so a v1 database can be upgraded in front of the tests.
+ * Dexie schema version 2 delta: generation-scoped stores for structured drug
+ * interaction records, linked evidence, and reviewed ingredient crosswalks.
+ * Preference stores (`favorites`, `recentSearches`, `tombstones`) are
+ * untouched so upgrades from generation 1 preserve all user data.
  */
 export const LOCAL_DATASET_SCHEMA_V2_DELTA: Readonly<Record<string, string>> = {
+  interactionRecords:
+    '&[generationId+id], generationId, [generationId+pairKey], [generationId+ingredientAId], [generationId+ingredientBId], [generationId+sourceId]',
+  interactionEvidence:
+    '&[generationId+id], generationId, [generationId+interactionId], [generationId+sourceId]',
+  ingredientCrosswalks:
+    '&[generationId+id], generationId, [generationId+canonicalIngredientId], [generationId+sourceId+sourceIngredientId]',
+};
+
+/**
+ * Test-only schema generation 3 used to prove forward-version refusal and
+ * cross-tab `versionchange` handling: it adds one index to `favorites` and
+ * bumps the meta schema generation. Production code never opens it.
+ */
+export const LOCAL_DATASET_SCHEMA_V3_PROBE_DELTA: Readonly<
+  Record<string, string>
+> = {
   favorites: 'productId, status, createdAt',
 };
 
-export const LOCAL_DATASET_SCHEMA_GENERATION_2 = 2;
+export const LOCAL_DATASET_SCHEMA_GENERATION_3 = 3;
 
 /** Composite key parts of every `[generationId+id]` catalogue store. */
 export type RowKey = [string, string];
@@ -228,6 +266,31 @@ export function catalogueTables(
   database: LocalDatasetDatabase,
 ): readonly AnyCatalogueTable[] {
   return CATALOGUE_STORE_NAMES.map((name) => catalogueTable(database, name));
+}
+
+/** One interaction table of a database, by store name. */
+export function interactionTable(
+  database: LocalDatasetDatabase,
+  name: InteractionStoreName,
+): AnyCatalogueTable {
+  return database[name] as unknown as AnyCatalogueTable;
+}
+
+/** The same interaction table, bound to one open transaction. */
+export function scopedInteractionTable(
+  transaction: Transaction,
+  name: InteractionStoreName,
+): AnyCatalogueTable {
+  return transaction.table(name) as unknown as AnyCatalogueTable;
+}
+
+/** Every interaction table, for generation deletion and clear-all transactions. */
+export function interactionTables(
+  database: LocalDatasetDatabase,
+): readonly AnyCatalogueTable[] {
+  return INTERACTION_STORE_NAMES.map((name) =>
+    interactionTable(database, name),
+  );
 }
 
 /** The public projection of one stored generation. */
@@ -278,6 +341,9 @@ export class LocalDatasetDatabase extends Dexie {
   declare documents: Table<DocumentRow, RowKey>;
   declare sources: Table<SourceRow, RowKey>;
   declare datasetVersions: Table<DatasetVersionRow, RowKey>;
+  declare interactionRecords: Table<InteractionRecordRow, RowKey>;
+  declare interactionEvidence: Table<InteractionEvidenceRow, RowKey>;
+  declare ingredientCrosswalks: Table<IngredientCrosswalkRow, RowKey>;
   declare meta: Table<DatasetStateRecord, string>;
   declare writerLock: Table<WriterLockRecord, string>;
   declare favorites: Table<FavoriteEntry, string>;
@@ -287,8 +353,35 @@ export class LocalDatasetDatabase extends Dexie {
   constructor(name: string) {
     super(name);
     this.version(1).stores({ ...LOCAL_DATASET_SCHEMA_V1 });
+    this.version(2)
+      .stores({ ...LOCAL_DATASET_SCHEMA_V2_DELTA })
+      .upgrade(async (transaction) => {
+        const meta = transaction.table<DatasetStateRecord, string>('meta');
+        const record = await meta.get('dataset-state');
+        if (record)
+          await meta.put({
+            ...record,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION,
+          });
+      });
   }
 }
+
+/** Union of the per-generation interaction row types, keyed by store name. */
+export interface InteractionRows {
+  readonly interactionRecords: readonly InteractionRecordRow[];
+  readonly interactionEvidence: readonly InteractionEvidenceRow[];
+  readonly ingredientCrosswalks: readonly IngredientCrosswalkRow[];
+}
+
+export type InteractionStoreName = keyof InteractionRows;
+
+/** Generation-scoped interaction store names. */
+export const INTERACTION_STORE_NAMES: readonly InteractionStoreName[] = [
+  'interactionRecords',
+  'interactionEvidence',
+  'ingredientCrosswalks',
+];
 
 /** Union of the per-generation catalogue row types, keyed by store name. */
 export interface CatalogueRows {

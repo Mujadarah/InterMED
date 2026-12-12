@@ -58,18 +58,19 @@ function effectiveHeaders(
 /** Gzip budgets are baseline measurements plus roughly 15%, rounded up to 100 bytes. */
 const gzipBudgets = {
   'CalculatorsPage-[hash].js': 3_600,
+  'InteractionsPage-[hash].js': 6_000,
   'MedicationDetailPage-[hash].js': 4_800,
-  'MedicationSearchPage-[hash].js': 4_000,
+  'MedicationSearchPage-[hash].js': 4_200,
   'dexie-vendor-[hash].js': 35_700,
   'framework-vendor-[hash].js': 93_500,
-  'index-[hash].css': 3_200,
-  'index-[hash].js': 45_500,
+  'index-[hash].css': 4_500,
+  'index-[hash].js': 54_000,
   'rolldown-runtime-[hash].js': 500,
   'search-status-[hash].js': 1_200,
   'sw.js': 6_000,
   'zod-vendor-[hash].js': 29_300,
 } as const;
-const totalGzipBudgetBytes = 226_900;
+const totalGzipBudgetBytes = 242_000;
 
 function stableAssetName(name: string): string {
   return name.replace(/-[\w-]{8}(?=\.(?:js|css)$)/u, '-[hash]');

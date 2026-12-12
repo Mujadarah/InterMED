@@ -114,15 +114,67 @@ it('builds version, age, update, formula review and storage diagnostics from inj
         },
       ],
     },
-    interactionProvider: 'no approved provider',
+    interactionProvider: {
+      status: 'unavailable',
+      providerId: null,
+      sourceId: null,
+      sourceVersion: null,
+      availability: null,
+      rightsStatus: 'unapproved',
+      synthetic: false,
+      clinicalReleaseApproved: false,
+    },
     storage: { usageBytes: 1024, quotaBytes: 4096, persisted: false },
   });
   expect(diagnosticsText(report)).toContain(
     'Dataset age (days since download): 2',
   );
-  expect(diagnosticsText(report)).toContain('no approved provider');
+  expect(diagnosticsText(report)).toContain(
+    'Interaction provider status: unavailable',
+  );
+  expect(diagnosticsText(report)).toContain(
+    'Interaction provider rights status: unapproved',
+  );
   expect(JSON.stringify(report)).not.toContain('FREE_TEXT_MUST_NOT_LEAK');
   expect(buildDiagnosticsReport(input)).toEqual(report);
+});
+
+it('reports allowlisted metadata for an active synthetic interaction provider without user selections', () => {
+  const report = buildDiagnosticsReport({
+    ...sources(),
+    schemaVersion: 2,
+    interactionProvider: {
+      status: 'available',
+      providerId: 'synthetic-ddi-local',
+      sourceId: mustId('DataSource', 'intermed', 'source.synthetic.ddi'),
+      sourceVersion: 'Synthetic DDI Fixture v1.0',
+      availability: 'offline-licensed',
+      rightsStatus: 'permitted',
+      synthetic: true,
+      clinicalReleaseApproved: false,
+    },
+  });
+  expect(report.interactionProvider).toMatchObject({
+    status: 'available',
+    providerId: 'synthetic-ddi-local',
+    sourceVersion: 'Synthetic DDI Fixture v1.0',
+    availability: 'offline-licensed',
+    rightsStatus: 'permitted',
+    synthetic: true,
+    clinicalReleaseApproved: false,
+  });
+  const text = diagnosticsText(report);
+  expect(text).toContain('Interaction provider status: available');
+  expect(text).toContain('Interaction provider id: synthetic-ddi-local');
+  expect(text).toContain(
+    'Interaction provider source version: Synthetic DDI Fixture v1.0',
+  );
+  expect(text).toContain(
+    'Interaction provider synthetic (not for clinical use): true',
+  );
+  expect(text).toContain(
+    'Interaction provider clinical release approved: false',
+  );
 });
 
 it.each([

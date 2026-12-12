@@ -38,7 +38,10 @@ it('shows versions and review status while treating unavailable storage capabili
   expect(report).toHaveTextContent('Local-store supported schema version: 1');
   expect(report).toHaveTextContent('Dataset update state: never-downloaded');
   expect(report).toHaveTextContent('clinically-reviewed');
-  expect(report).toHaveTextContent('no approved provider');
+  expect(report).toHaveTextContent('Interaction provider status: unavailable');
+  expect(report).toHaveTextContent(
+    'Interaction provider rights status: unapproved',
+  );
   expect(report).toHaveTextContent('Storage persisted: unavailable');
 });
 
@@ -129,7 +132,14 @@ it('downloads the displayed snapshot as JSON and releases the object URL', async
   expect(JSON.parse(text)).toMatchObject({
     app: { shellRevision: 'synthetic-ui-revision' },
     localStore: { updateState: 'never-downloaded' },
-    interactionProvider: 'no approved provider',
+    interactionProvider: {
+      status: 'unavailable',
+      providerId: null,
+      sourceVersion: null,
+      rightsStatus: 'unapproved',
+      synthetic: false,
+      clinicalReleaseApproved: false,
+    },
   });
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-diagnostics');
   expect(document.querySelector('a[download]')).toBeNull();

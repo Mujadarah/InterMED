@@ -1,6 +1,9 @@
 import type {
   DatasetUpdateFailureReason,
   DatasetUpdateState,
+  DrugInteraction,
+  IngredientCrosswalkEntry,
+  InteractionEvidence,
   LocalCatalogueStore,
   LocalDatasetGeneration,
 } from '@intermed/domain';
@@ -17,15 +20,19 @@ import {
 import { createPreferences } from './preferences';
 import { createRetention } from './retention';
 import {
+  INTERACTION_STORE_NAMES,
   LOCAL_DATASET_DB_NAME,
   LOCAL_DATASET_SCHEMA_GENERATION,
   LocalDatasetDatabase,
   catalogueTable,
   emptyMeta,
+  interactionTables,
+  scopedInteractionTable,
   toLocalGeneration,
   type CatalogueStoreName,
   type GenerationRecord,
 } from './schema';
+import { toInteractionRows } from './rows';
 import { createUpdatePipeline } from './update-pipeline';
 import type {
   PublishedBundleLoader,
@@ -94,6 +101,13 @@ export interface LocalDatasetStoreOptions {
   readonly onMaintenance?: (task: MaintenanceTask) => void | Promise<void>;
 }
 
+/** Payload staged into the generation-scoped interaction tables. */
+export interface StageInteractionDataInput {
+  readonly records: readonly DrugInteraction[];
+  readonly evidence: readonly InteractionEvidence[];
+  readonly crosswalks: readonly IngredientCrosswalkEntry[];
+}
+
 /**
  * The local dataset store plus its maintenance diagnostics. Post-commit
  * maintenance (preference reconciliation, generation collection) runs in
@@ -101,6 +115,16 @@ export interface LocalDatasetStoreOptions {
  */
 export interface LocalDatasetStore extends LocalCatalogueStore {
   readonly maintenance: MaintenanceDiagnostics;
+  /**
+   * Atomically replace the generation-scoped interaction records, evidence and
+   * ingredient crosswalks for one existing generation under the writer lock.
+   */
+  stageInteractionData(
+    generationId: string,
+    data: StageInteractionDataInput,
+  ): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly reason: string }
+  >;
 }
 
 /** Ask for persistent storage as best effort. Never a permanence claim. */
@@ -412,6 +436,44 @@ export function createLocalDatasetStore(
     collect: async () => {
       await open();
       return retention.collectUnderLock();
+    },
+    stageInteractionData: async (generationId, data) => {
+      await open();
+      const db = database;
+      if (!db || !writerLock)
+        return { ok: false, reason: 'storage-unavailable' };
+      const outcome = await writerLock.withExclusiveUpdate(async (lease) => {
+        const rows = toInteractionRows(
+          generationId,
+          data.records,
+          data.evidence,
+          data.crosswalks,
+        );
+        return db.transaction(
+          'rw',
+          [db.writerLock, db.generations, ...interactionTables(db)],
+          async (transaction) => {
+            if (!(await lease.revalidate(transaction.writerLock)))
+              return { ok: false as const, reason: 'writer-busy' };
+            const generation = await transaction.generations.get(generationId);
+            if (!generation)
+              return { ok: false as const, reason: 'generation-not-found' };
+            for (const name of INTERACTION_STORE_NAMES) {
+              await scopedInteractionTable(transaction, name)
+                .where('generationId')
+                .equals(generationId)
+                .delete();
+              const items = rows[name];
+              if (items.length > 0)
+                await scopedInteractionTable(transaction, name).bulkPut(
+                  items as unknown as { generationId: string; id: string }[],
+                );
+            }
+            return { ok: true as const };
+          },
+        );
+      });
+      return outcome.ok ? outcome.value : { ok: false, reason: 'writer-busy' };
     },
   };
   maintenance.background('initial open', open);

@@ -1,10 +1,24 @@
-import { mockBootstrapProvider } from '@intermed/data-access';
-import type { DatasetStateSource } from '@intermed/domain';
+import {
+  createLocalInteractionProvider,
+  createSyntheticInteractionProvider,
+  mockBootstrapProvider,
+  SYNTHETIC_INTERACTION_PROVIDER_ID,
+  SYNTHETIC_INTERACTION_SOURCE_VERSION,
+} from '@intermed/data-access';
+import type {
+  DatasetStateSource,
+  DrugInteractionProvider,
+} from '@intermed/domain';
 import {
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
   type LocalDatasetStore,
 } from '@intermed/local-store';
+import {
+  createInteractionCheckerService,
+  type InteractionCheckerService,
+  unavailableInteractionChecker,
+} from './application/interaction-checker';
 import {
   createMedicationSearchService,
   type MedicationSearchService,
@@ -44,6 +58,10 @@ const medicationDetailServices = new WeakMap<
 const preferencesServices = new WeakMap<
   LocalDatasetStore,
   PreferencesService
+>();
+const interactionCheckerServices = new WeakMap<
+  LocalDatasetStore,
+  InteractionCheckerService
 >();
 
 function browserDatasetStore(): LocalDatasetStore {
@@ -95,6 +113,60 @@ function preferencesFor(store: LocalDatasetStore): PreferencesService {
   return service;
 }
 
+function interactionCheckerFor(
+  store: LocalDatasetStore,
+): InteractionCheckerService {
+  let service = interactionCheckerServices.get(store);
+  if (!service) {
+    const syntheticProvider = createSyntheticInteractionProvider();
+    const syntheticDescriptor = syntheticProvider.describe();
+    const localProvider = createLocalInteractionProvider({
+      providerId: SYNTHETIC_INTERACTION_PROVIDER_ID,
+      sourceId: syntheticDescriptor.sourceId,
+      sourceVersion: SYNTHETIC_INTERACTION_SOURCE_VERSION,
+      availability: 'offline-licensed',
+      rightsStatus: 'permitted',
+      synthetic: true,
+      readGeneration: async (generationId) => {
+        const reader = await store.openPinnedReader(generationId);
+        if (!reader) return null;
+        try {
+          const [records, evidence, crosswalks] = await Promise.all([
+            reader.interactionRecords?.() ?? Promise.resolve([]),
+            reader.interactionEvidence?.() ?? Promise.resolve([]),
+            reader.ingredientCrosswalks?.() ?? Promise.resolve([]),
+          ]);
+          if (records.length === 0 && crosswalks.length === 0) return null;
+          return {
+            records,
+            evidence,
+            crosswalks,
+            retrievedAt: reader.generation.downloadedAt,
+          };
+        } finally {
+          reader.release();
+        }
+      },
+    });
+    const provider: DrugInteractionProvider & { readonly synthetic: boolean } =
+      {
+        synthetic: true,
+        describe: () => syntheticDescriptor,
+        evaluate: async (request) => {
+          const localResult = await localProvider.evaluate(request);
+          if (localResult.status === 'available') return localResult;
+          return syntheticProvider.evaluate(request);
+        },
+      };
+    service = createInteractionCheckerService({
+      ...readerDependencies(store),
+      provider,
+    });
+    interactionCheckerServices.set(store, service);
+  }
+  return service;
+}
+
 /**
  * Validate the public environment and render the shell with mock services.
  * Render a configuration alert when validation fails.
@@ -107,6 +179,7 @@ export function Bootstrap({
   localStore: injectedLocalStore,
   medicationSearch,
   medicationDetail,
+  interactionChecker,
 }: {
   env: Record<string, unknown>;
   shell?: ShellController;
@@ -114,6 +187,7 @@ export function Bootstrap({
   localStore?: LocalDatasetStore;
   medicationSearch?: MedicationSearchService;
   medicationDetail?: MedicationDetailService;
+  interactionChecker?: InteractionCheckerService;
 }) {
   let config: AppConfig;
   try {
@@ -150,6 +224,11 @@ export function Bootstrap({
   const preferencesService = localStore
     ? preferencesFor(localStore)
     : unavailablePreferencesService;
+  const interactionCheckerService =
+    interactionChecker ??
+    (localStore
+      ? interactionCheckerFor(localStore)
+      : unavailableInteractionChecker);
   return (
     <App
       services={createServices(
@@ -160,6 +239,7 @@ export function Bootstrap({
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        interactionCheckerService,
       )}
       shell={shell}
     />

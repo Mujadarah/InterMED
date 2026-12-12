@@ -5,6 +5,7 @@
  */
 import type {
   GenerationReader,
+  MedicationCatalogueSnapshot,
   MedicationProductDetail,
   MedicationProductDetailIngredient,
   MedicationSearchRecord,
@@ -20,9 +21,13 @@ import type { DatasetWriterLock } from './locks';
 import { atcKey } from './rows';
 import {
   CATALOGUE_STORE_NAMES,
+  INTERACTION_STORE_NAMES,
   catalogueTable,
   catalogueTables,
+  interactionTable,
+  interactionTables,
   scopedCatalogueTable,
+  scopedInteractionTable,
   RECORD_COUNT_COLLECTIONS,
   toLocalGeneration,
   type AnyCatalogueTable,
@@ -363,6 +368,99 @@ export function createRetention(deps: RetentionDeps): Retention {
         });
         return documents;
       },
+      ingredients: async () => {
+        const rows = await deps
+          .requireDatabase()
+          .ingredients.where('generationId')
+          .equals(generationId)
+          .toArray();
+        return rows.map((row) => row.entity);
+      },
+      catalogueSnapshot: async (): Promise<MedicationCatalogueSnapshot> => {
+        const db = deps.requireDatabase();
+        return Dexie.ignoreTransaction(() =>
+          db.transaction('r', CATALOGUE_STORE_NAMES, async () => {
+            const [
+              dataSources,
+              datasetVersions,
+              products,
+              activeIngredients,
+              medicationIngredients,
+              atcCodes,
+              dosageForms,
+              manufacturers,
+              marketingAuthorizationHolders,
+              regulatoryDocuments,
+            ] = await Promise.all([
+              db.sources.where('generationId').equals(generationId).toArray(),
+              db.datasetVersions
+                .where('generationId')
+                .equals(generationId)
+                .toArray(),
+              db.products.where('generationId').equals(generationId).toArray(),
+              db.ingredients
+                .where('generationId')
+                .equals(generationId)
+                .toArray(),
+              db.productIngredients
+                .where('generationId')
+                .equals(generationId)
+                .toArray(),
+              db.atcCodes.where('generationId').equals(generationId).toArray(),
+              db.dosageForms
+                .where('generationId')
+                .equals(generationId)
+                .toArray(),
+              db.manufacturers
+                .where('generationId')
+                .equals(generationId)
+                .toArray(),
+              db.holders.where('generationId').equals(generationId).toArray(),
+              db.documents.where('generationId').equals(generationId).toArray(),
+            ]);
+            return {
+              dataSources: dataSources.map((row) => row.entity),
+              datasetVersions: datasetVersions.map((row) => row.entity),
+              products: products.map((row) => row.entity),
+              activeIngredients: activeIngredients.map((row) => row.entity),
+              medicationIngredients: medicationIngredients.map(
+                (row) => row.entity,
+              ),
+              atcCodes: atcCodes.map((row) => row.entity),
+              dosageForms: dosageForms.map((row) => row.entity),
+              manufacturers: manufacturers.map((row) => row.entity),
+              marketingAuthorizationHolders: marketingAuthorizationHolders.map(
+                (row) => row.entity,
+              ),
+              regulatoryDocuments: regulatoryDocuments.map((row) => row.entity),
+            };
+          }),
+        );
+      },
+      interactionRecords: async () => {
+        const rows = await deps
+          .requireDatabase()
+          .interactionRecords.where('generationId')
+          .equals(generationId)
+          .toArray();
+        return rows.map((row) => row.entity);
+      },
+      interactionEvidence: async () => {
+        const rows = await deps
+          .requireDatabase()
+          .interactionEvidence.where('generationId')
+          .equals(generationId)
+          .toArray();
+        return rows.map((row) => row.entity);
+      },
+      ingredientCrosswalks: async () => {
+        const rows = await deps
+          .requireDatabase()
+          .ingredientCrosswalks.where('generationId')
+          .equals(generationId)
+          .toArray();
+        return rows.map((row) => row.entity);
+      },
       release: () => {
         if (released) return;
         released = true;
@@ -459,6 +557,11 @@ export function createRetention(deps: RetentionDeps): Retention {
         .where('generationId')
         .equals(generationId)
         .delete();
+    for (const name of INTERACTION_STORE_NAMES)
+      await interactionTable(db, name)
+        .where('generationId')
+        .equals(generationId)
+        .delete();
     await db.generations.delete(generationId);
   }
 
@@ -469,6 +572,11 @@ export function createRetention(deps: RetentionDeps): Retention {
   ): Promise<void> {
     for (const name of CATALOGUE_STORE_NAMES)
       await scopedCatalogueTable(transaction, name)
+        .where('generationId')
+        .equals(generationId)
+        .delete();
+    for (const name of INTERACTION_STORE_NAMES)
+      await scopedInteractionTable(transaction, name)
         .where('generationId')
         .equals(generationId)
         .delete();
@@ -507,7 +615,12 @@ export function createRetention(deps: RetentionDeps): Retention {
       // generation it targets (Greptile review fix G2).
       const deleted = await db.transaction(
         'rw',
-        [db.generations, db.meta, ...catalogueTables(db)],
+        [
+          db.generations,
+          db.meta,
+          ...catalogueTables(db),
+          ...interactionTables(db),
+        ],
         async (transaction) => {
           const current = await transaction.meta.get('dataset-state');
           if (current?.activeGenerationId === record.generationId) return false;
@@ -559,7 +672,12 @@ export function createRetention(deps: RetentionDeps): Retention {
       for (const record of leftovers) {
         await db.transaction(
           'rw',
-          [db.generations, db.meta, ...catalogueTables(db)],
+          [
+            db.generations,
+            db.meta,
+            ...catalogueTables(db),
+            ...interactionTables(db),
+          ],
           async (transaction) => {
             const current = await transaction.meta.get('dataset-state');
             if (current?.activeGenerationId === record.generationId) return;

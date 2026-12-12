@@ -99,7 +99,13 @@ test('shows local diagnostics on status without external requests', async ({
     'Runtime mode: mock',
   );
   await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'no approved provider',
+    'Interaction provider id: synthetic-ddi-local',
+  );
+  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
+    'Interaction provider synthetic (not for clinical use): true',
+  );
+  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
+    'Interaction provider clinical release approved: false',
   );
   await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
     'clinically-reviewed',

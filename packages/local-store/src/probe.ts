@@ -6,20 +6,22 @@ import type {
 import type { Table } from 'dexie';
 import Dexie from 'dexie';
 import {
-  LOCAL_DATASET_SCHEMA_GENERATION_2,
+  LOCAL_DATASET_SCHEMA_GENERATION,
+  LOCAL_DATASET_SCHEMA_GENERATION_3,
   LOCAL_DATASET_SCHEMA_V1,
   LOCAL_DATASET_SCHEMA_V2_DELTA,
+  LOCAL_DATASET_SCHEMA_V3_PROBE_DELTA,
   type DatasetStateRecord,
 } from './schema';
 
 /**
  * Migration test tooling.
  *
- * Schema generation 2 is a *test* schema: it adds one index to `favorites` and
- * bumps the meta schema generation. Production code never opens it. It exists
- * so a real v1 database (favorites plus an active generation) can be upgraded
- * in front of the migration tests, and so browser tests can drive a real
- * `versionchange` at an old tab.
+ * Schema generation 3 is a *test* schema: it adds one index to `favorites` and
+ * bumps the meta schema generation beyond the production v2 schema. Production
+ * code never opens it. It exists so a real v2 database (favorites plus an
+ * active generation) can be upgraded in front of the migration tests, and so
+ * browser tests can drive a real `versionchange` at an old tab.
  */
 
 export interface ProbeFavorite {
@@ -56,7 +58,18 @@ class TestSchemaDatabase extends Dexie {
         if (record)
           await meta.put({
             ...record,
-            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION_2,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION,
+          });
+      });
+    this.version(3)
+      .stores({ ...LOCAL_DATASET_SCHEMA_V3_PROBE_DELTA })
+      .upgrade(async (transaction) => {
+        const meta = transaction.table<DatasetStateRecord, string>('meta');
+        const record = await meta.get('dataset-state');
+        if (record)
+          await meta.put({
+            ...record,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION_3,
           });
       });
   }
@@ -86,7 +99,7 @@ export async function openSchemaUpgradeProbe(
   return {
     status: 'upgraded',
     schemaGeneration:
-      record?.schemaGeneration ?? LOCAL_DATASET_SCHEMA_GENERATION_2,
+      record?.schemaGeneration ?? LOCAL_DATASET_SCHEMA_GENERATION_3,
     favorites,
     tombstones,
     activeGenerationId: record?.activeGenerationId ?? null,

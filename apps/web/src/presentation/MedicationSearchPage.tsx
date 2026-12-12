@@ -15,6 +15,7 @@ import { getSearchStatusMessage } from './search-status';
 import type { SearchStatus } from './search-status';
 import type { PreferencesService } from '../application/preferences';
 import { ConfirmationDialog } from './ConfirmationDialog';
+import { useInteractionSelection } from './interaction-selection-context';
 import { useRouteHeadingFocus } from './route-focus';
 import {
   createDisambiguatedSearchResults,
@@ -112,11 +113,17 @@ function SearchResult({
   query,
   onActivate,
   onCancelPendingWrite,
+  showInteractionAction,
+  inInteractionCheck,
+  onAddToInteractionCheck,
 }: {
   row: DisambiguatedSearchResult;
   query: string;
   onActivate: () => void;
   onCancelPendingWrite: () => void;
+  showInteractionAction: boolean;
+  inInteractionCheck: boolean;
+  onAddToInteractionCheck: () => void;
 }) {
   const product = row.match.record.product;
   const path = `/medication/${encodeURIComponent(product.id)}`;
@@ -150,6 +157,34 @@ function SearchResult({
         <span className="search-result-name">{product.commercialName}</span>
         <SearchResultDetails row={row} />
       </Link>
+      {showInteractionAction && (
+        <div className="search-result-actions">
+          <button
+            type="button"
+            className="interactions-handoff-button"
+            disabled={inInteractionCheck}
+            aria-label={
+              inInteractionCheck
+                ? `${product.commercialName} is in interaction check`
+                : `Add ${product.commercialName} to interaction check`
+            }
+            onClick={onAddToInteractionCheck}
+          >
+            {inInteractionCheck
+              ? 'In interaction check'
+              : 'Add to interaction check'}
+          </button>
+          {inInteractionCheck && (
+            <Link
+              className="interactions-handoff-link"
+              to="/interactions"
+              tabIndex={0}
+            >
+              Open interaction checker
+            </Link>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -165,6 +200,7 @@ export function MedicationSearchPage({
   preferences: PreferencesService;
 }) {
   const state = useSyncExternalStore(dataset.subscribe, dataset.getState);
+  const interactionSelection = useInteractionSelection();
   const generation = generationOf(state);
   const generationId = generation?.generationId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -546,17 +582,32 @@ export function MedicationSearchPage({
           className="search-result-list"
           aria-label="Medication search results"
         >
-          {createDisambiguatedSearchResults(result.results).map((row) => (
-            <SearchResult
-              key={row.match.record.product.id}
-              row={row}
-              query={query}
-              onActivate={() =>
-                recordOpenedSearch(row.match.record.product.datasetVersionId)
-              }
-              onCancelPendingWrite={cancelQueryUrlSync}
-            />
-          ))}
+          {createDisambiguatedSearchResults(result.results).map((row) => {
+            const product = row.match.record.product;
+            const strength =
+              product.strengthText.status === 'present' &&
+              product.strengthText.value.trim()
+                ? ` ${product.strengthText.value.trim()}`
+                : '';
+            const displayName = `${product.commercialName}${strength}`;
+            return (
+              <SearchResult
+                key={product.id}
+                row={row}
+                query={query}
+                onActivate={() => recordOpenedSearch(product.datasetVersionId)}
+                onCancelPendingWrite={cancelQueryUrlSync}
+                showInteractionAction={interactionSelection.available}
+                inInteractionCheck={interactionSelection.hasProduct(product.id)}
+                onAddToInteractionCheck={() =>
+                  interactionSelection.addProduct({
+                    id: product.id,
+                    displayName,
+                  })
+                }
+              />
+            );
+          })}
         </ol>
       )}
       {recentDialogOpen && (

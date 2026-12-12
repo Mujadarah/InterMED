@@ -10,6 +10,7 @@ import type {
 import type { MedicationDetailService } from '../application/medication-detail';
 import type { PreferencesService } from '../application/preferences';
 import { datasetAgeText } from './dataset-age';
+import { useInteractionSelection } from './interaction-selection-context';
 import { useMedicationDetail } from './use-medication-detail';
 import { useRouteHeadingFocus } from './route-focus';
 
@@ -471,6 +472,9 @@ function ProductDetail({
   favoriteError,
   favoriteNotice,
   onToggleFavorite,
+  showInteractionAction,
+  inInteractionCheck,
+  onAddToInteractionCheck,
 }: {
   detail: MedicationProductDetail;
   online: boolean;
@@ -479,6 +483,9 @@ function ProductDetail({
   favoriteError: string;
   favoriteNotice: string;
   onToggleFavorite: () => void;
+  showInteractionAction: boolean;
+  inInteractionCheck: boolean;
+  onAddToInteractionCheck: () => void;
 }) {
   const { product } = detail;
   return (
@@ -486,17 +493,42 @@ function ProductDetail({
       <h1 id="medication-detail-title" tabIndex={-1}>
         {sourceText(product.commercialName)}
       </h1>
-      {isFavorite !== null && (
-        <button
-          className="favorite-toggle"
-          type="button"
-          aria-pressed={isFavorite}
-          disabled={favoriteBusy}
-          onClick={onToggleFavorite}
-        >
-          {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-        </button>
-      )}
+      <div className="detail-actions">
+        {isFavorite !== null && (
+          <button
+            className="favorite-toggle"
+            type="button"
+            aria-pressed={isFavorite}
+            disabled={favoriteBusy}
+            onClick={onToggleFavorite}
+          >
+            {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          </button>
+        )}
+        {showInteractionAction && (
+          <>
+            <button
+              className="interactions-handoff-button"
+              type="button"
+              disabled={inInteractionCheck}
+              onClick={onAddToInteractionCheck}
+            >
+              {inInteractionCheck
+                ? 'In interaction check'
+                : 'Add to interaction check'}
+            </button>
+            {inInteractionCheck && (
+              <Link
+                className="interactions-handoff-link"
+                to="/interactions"
+                tabIndex={0}
+              >
+                Open interaction checker
+              </Link>
+            )}
+          </>
+        )}
+      </div>
       {favoriteError && <p role="alert">{favoriteError}</p>}
       {favoriteNotice && (
         <p role="status" aria-live="polite">
@@ -571,6 +603,7 @@ export function MedicationDetailPage({
   const [searchParams] = useSearchParams();
   const returnQuery = searchParams.get('q');
   const { pageState, retry } = useMedicationDetail(productId, dataset, detail);
+  const interactionSelection = useInteractionSelection();
   const online = useOnlineStatus();
   const page = useRef<HTMLElement>(null);
   // This route's chunk resolves after the App's pathname effect, so the heading
@@ -748,6 +781,22 @@ export function MedicationDetailPage({
           favoriteError={favoriteError}
           favoriteNotice={favoriteNotice}
           onToggleFavorite={() => void toggleFavorite()}
+          showInteractionAction={interactionSelection.available}
+          inInteractionCheck={interactionSelection.hasProduct(
+            pageState.detail.product.id,
+          )}
+          onAddToInteractionCheck={() => {
+            const product = pageState.detail.product;
+            const strength =
+              product.strengthText.status === 'present' &&
+              product.strengthText.value.trim()
+                ? ` ${product.strengthText.value.trim()}`
+                : '';
+            interactionSelection.addProduct({
+              id: product.id,
+              displayName: `${product.commercialName}${strength}`,
+            });
+          }}
         />
       )}
     </section>

@@ -14,6 +14,7 @@ import { developmentShell } from '../application/shell';
 import { DatasetStatus } from './DatasetStatus';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { FavoritesPage } from './FavoritesPage';
+import { InteractionSelectionProvider } from './interaction-selection';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
 import { ShellStatus } from './ShellStatus';
@@ -38,6 +39,11 @@ const MedicationDetailPage = lazy(() =>
 const CalculatorsPage = lazy(() =>
   import('./CalculatorsPage').then((module) => ({
     default: module.CalculatorsPage,
+  })),
+);
+const InteractionsPage = lazy(() =>
+  import('./InteractionsPage').then((module) => ({
+    default: module.InteractionsPage,
   })),
 );
 // The favorites page and the local preferences settings stay eager imports.
@@ -208,6 +214,9 @@ export function App({
           <NavLink to="/search" tabIndex={0}>
             Medication search
           </NavLink>
+          <NavLink to="/interactions" tabIndex={0}>
+            Interactions
+          </NavLink>
           <NavLink to="/favorites" tabIndex={0}>
             Favorites
           </NavLink>
@@ -221,161 +230,189 @@ export function App({
       </header>
       <main ref={main} id="content" tabIndex={-1}>
         <RouteFocusContext.Provider value={routeFocus}>
-          <RouteErrorBoundary>
-            <Suspense fallback={<RouteLoading />}>
-              <Routes>
-                <Route
-                  path="/"
-                  element={
-                    <section className="intro" aria-labelledby="overview-title">
-                      <h1 id="overview-title" tabIndex={-1}>
-                        A foundation for InterMED
-                      </h1>
-                      <p className="lead">
-                        A future Romanian medication reference, built with care.
-                      </p>
-                      <p>
-                        This development build contains a navigation shell only.
-                        It has no clinical reference data and must not guide
-                        patient care.
-                      </p>
-                      <div className="scope-note">
-                        <h2>What you can explore</h2>
-                        <p>
-                          Local medication search reads candidates only from a
-                          dataset already stored in this browser. It does not
-                          provide clinical guidance. Interaction checking is
-                          unavailable. The development calculators run the
-                          versioned domain engine on values you enter.
+          <InteractionSelectionProvider>
+            <RouteErrorBoundary>
+              <Suspense fallback={<RouteLoading />}>
+                <Routes>
+                  <Route
+                    path="/"
+                    element={
+                      <section
+                        className="intro"
+                        aria-labelledby="overview-title"
+                      >
+                        <h1 id="overview-title" tabIndex={-1}>
+                          A foundation for InterMED
+                        </h1>
+                        <p className="lead">
+                          A future Romanian medication reference, built with
+                          care.
                         </p>
-                        <Link to="/search" tabIndex={0}>
-                          Search local medication data
-                        </Link>
-                        <br />
-                        <Link to="/calculators" tabIndex={0}>
-                          Open development calculators
-                        </Link>
-                        <br />
-                        <Link to="/status" tabIndex={0}>
-                          Read current limitations
-                        </Link>
-                      </div>
-                      <p className="mode-label">{services.info.label}</p>
-                    </section>
-                  }
-                />
-                <Route
-                  path="/status"
-                  element={
-                    <section aria-labelledby="status-title">
-                      <h1 id="status-title" tabIndex={-1}>
-                        Development status
-                      </h1>
-                      <p className="lead">Development PWA shell</p>
-                      <p>
-                        Local medication search uses only an active dataset
-                        stored in this browser. Interaction checking is
-                        unavailable. No clinical capability has been validated.
-                      </p>
-                      <dl className="status-list">
-                        <div>
-                          <dt>Medication data</dt>
-                          <dd>Local browser data, when available</dd>
+                        <p>
+                          This development build contains a navigation shell
+                          only. It has no clinical reference data and must not
+                          guide patient care.
+                        </p>
+                        <div className="scope-note">
+                          <h2>What you can explore</h2>
+                          <p>
+                            Local medication search reads candidates only from a
+                            dataset already stored in this browser. It does not
+                            provide clinical guidance. Interaction checking runs
+                            against the active local dataset and configured
+                            development provider only. The development
+                            calculators run the versioned domain engine on
+                            values you enter.
+                          </p>
+                          <Link to="/search" tabIndex={0}>
+                            Search local medication data
+                          </Link>
+                          <br />
+                          <Link to="/interactions" tabIndex={0}>
+                            Open interaction checker
+                          </Link>
+                          <br />
+                          <Link to="/calculators" tabIndex={0}>
+                            Open development calculators
+                          </Link>
+                          <br />
+                          <Link to="/status" tabIndex={0}>
+                            Read current limitations
+                          </Link>
                         </div>
-                        <div>
-                          <dt>Offline use and installation</dt>
-                          <dd>Public shell only, after successful caching</dd>
-                        </div>
-                        <div>
-                          <dt>Patient information</dt>
-                          <dd>No collection or storage</dd>
-                        </div>
-                      </dl>
-                      <DatasetStatus dataset={services.dataset} />
-                      <DiagnosticsSection
+                        <p className="mode-label">{services.info.label}</p>
+                      </section>
+                    }
+                  />
+                  <Route
+                    path="/status"
+                    element={
+                      <section aria-labelledby="status-title">
+                        <h1 id="status-title" tabIndex={-1}>
+                          Development status
+                        </h1>
+                        <p className="lead">Development PWA shell</p>
+                        <p>
+                          Local medication search uses only an active dataset
+                          stored in this browser. Interaction checking runs
+                          against the active local dataset and configured
+                          development provider only. No clinical capability has
+                          been validated.
+                        </p>
+                        <dl className="status-list">
+                          <div>
+                            <dt>Medication data</dt>
+                            <dd>Local browser data, when available</dd>
+                          </div>
+                          <div>
+                            <dt>Offline use and installation</dt>
+                            <dd>Public shell only, after successful caching</dd>
+                          </div>
+                          <div>
+                            <dt>Patient information</dt>
+                            <dd>No collection or storage</dd>
+                          </div>
+                        </dl>
+                        <DatasetStatus dataset={services.dataset} />
+                        <DiagnosticsSection
+                          dataset={services.dataset}
+                          shell={shell}
+                          schemaVersion={
+                            services.localStoreSchemaVersion ?? null
+                          }
+                          runtimeMode={services.runtimeMode ?? 'mock'}
+                          interactionProvider={services.interactionChecker.getProviderStatus()}
+                        />
+                        <p>
+                          This build uses contributor mock mode without accounts
+                          or cloud connections. Future clinical content requires
+                          permitted sources and clinical review.
+                        </p>
+                        <h2>Install the development shell</h2>
+                        <p>
+                          iPhone/iPad Safari: Share → Add to Home Screen. If
+                          offered, enable Open as Web App, then Add.
+                        </p>
+                        <p>
+                          On other browsers, use Install development app when
+                          this browser offers it. Otherwise check its
+                          address-bar or menu installation option. Some browsers
+                          offer no installation; you can continue in a tab.
+                          Installation flows differ.
+                        </p>
+                        <p>
+                          Connect first and wait for “Shell available offline”.
+                          A brand-new offline visit cannot load this page
+                          without a previously cached worker. Installing does
+                          not download medications.
+                        </p>
+                        <p>
+                          Private mode, quota limits or browser eviction can
+                          remove or restrict storage. Installed and tab modes
+                          may use different storage. Offline availability is
+                          checked now, not guaranteed permanently.
+                        </p>
+                        <p>
+                          Temporary development artwork: original I monogram,
+                          not approved final branding.
+                        </p>
+                        <LocalPreferencesSettings
+                          preferences={services.preferences}
+                        />
+                      </section>
+                    }
+                  />
+                  <Route
+                    path="/search"
+                    element={
+                      <MedicationSearchPage
                         dataset={services.dataset}
-                        shell={shell}
-                        schemaVersion={services.localStoreSchemaVersion ?? null}
-                        runtimeMode={services.runtimeMode ?? 'mock'}
-                      />
-                      <p>
-                        This build uses contributor mock mode without accounts
-                        or cloud connections. Future clinical content requires
-                        permitted sources and clinical review.
-                      </p>
-                      <h2>Install the development shell</h2>
-                      <p>
-                        iPhone/iPad Safari: Share → Add to Home Screen. If
-                        offered, enable Open as Web App, then Add.
-                      </p>
-                      <p>
-                        On other browsers, use Install development app when this
-                        browser offers it. Otherwise check its address-bar or
-                        menu installation option. Some browsers offer no
-                        installation; you can continue in a tab. Installation
-                        flows differ.
-                      </p>
-                      <p>
-                        Connect first and wait for “Shell available offline”. A
-                        brand-new offline visit cannot load this page without a
-                        previously cached worker. Installing does not download
-                        medications.
-                      </p>
-                      <p>
-                        Private mode, quota limits or browser eviction can
-                        remove or restrict storage. Installed and tab modes may
-                        use different storage. Offline availability is checked
-                        now, not guaranteed permanently.
-                      </p>
-                      <p>
-                        Temporary development artwork: original I monogram, not
-                        approved final branding.
-                      </p>
-                      <LocalPreferencesSettings
+                        search={services.medicationSearch}
                         preferences={services.preferences}
                       />
-                    </section>
-                  }
-                />
-                <Route
-                  path="/search"
-                  element={
-                    <MedicationSearchPage
-                      dataset={services.dataset}
-                      search={services.medicationSearch}
-                      preferences={services.preferences}
-                    />
-                  }
-                />
-                <Route
-                  path="/favorites"
-                  element={
-                    <FavoritesPage
-                      dataset={services.dataset}
-                      preferences={services.preferences}
-                    />
-                  }
-                />
-                <Route path="/calculators" element={<CalculatorsPage />} />
-                <Route
-                  path="/medication/:productId"
-                  element={<MedicationDetailRoute services={services} />}
-                />
-                <Route
-                  path="*"
-                  element={
-                    <section>
-                      <h1 tabIndex={-1}>Page unavailable</h1>
-                      <p>This route is not part of the development shell.</p>
-                      <Link to="/" tabIndex={0}>
-                        Return to overview
-                      </Link>
-                    </section>
-                  }
-                />
-              </Routes>
-            </Suspense>
-          </RouteErrorBoundary>
+                    }
+                  />
+                  <Route
+                    path="/interactions"
+                    element={
+                      <InteractionsPage
+                        dataset={services.dataset}
+                        search={services.medicationSearch}
+                        interactionChecker={services.interactionChecker}
+                        schemaVersion={services.localStoreSchemaVersion ?? null}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/favorites"
+                    element={
+                      <FavoritesPage
+                        dataset={services.dataset}
+                        preferences={services.preferences}
+                      />
+                    }
+                  />
+                  <Route path="/calculators" element={<CalculatorsPage />} />
+                  <Route
+                    path="/medication/:productId"
+                    element={<MedicationDetailRoute services={services} />}
+                  />
+                  <Route
+                    path="*"
+                    element={
+                      <section>
+                        <h1 tabIndex={-1}>Page unavailable</h1>
+                        <p>This route is not part of the development shell.</p>
+                        <Link to="/" tabIndex={0}>
+                          Return to overview
+                        </Link>
+                      </section>
+                    }
+                  />
+                </Routes>
+              </Suspense>
+            </RouteErrorBoundary>
+          </InteractionSelectionProvider>
         </RouteFocusContext.Provider>
         <ShellStatus shell={shell} />
       </main>

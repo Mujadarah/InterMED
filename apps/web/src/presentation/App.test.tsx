@@ -11,6 +11,7 @@ import type {
 } from '@intermed/domain';
 import { presentField } from '@intermed/domain';
 import { product as makeProduct } from '../../../../tests/domain/builders';
+import { unavailableInteractionChecker } from '../application/interaction-checker';
 import type { PreferencesService } from '../application/preferences';
 import { App } from './App';
 
@@ -89,6 +90,7 @@ const services = {
     productDetail: async () => null,
   },
   preferences,
+  interactionChecker: unavailableInteractionChecker,
 };
 
 it('labels the shell as development and keeps clinical capabilities unavailable', () => {

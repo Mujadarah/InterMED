@@ -1,4 +1,10 @@
-import type { MedicationCatalogueSnapshot } from '@intermed/domain';
+import {
+  canonicalPair,
+  type DrugInteraction,
+  type IngredientCrosswalkEntry,
+  type InteractionEvidence,
+  type MedicationCatalogueSnapshot,
+} from '@intermed/domain';
 import { foldFieldForIndex, foldForIndex } from './fold';
 import type {
   AtcRow,
@@ -7,7 +13,11 @@ import type {
   DocumentRow,
   DosageFormRow,
   HolderRow,
+  IngredientCrosswalkRow,
   IngredientRow,
+  InteractionEvidenceRow,
+  InteractionRecordRow,
+  InteractionRows,
   ManufacturerRow,
   ProductIngredientRow,
   ProductRow,
@@ -115,5 +125,63 @@ export function toCatalogueRows(
     documents,
     sources,
     datasetVersions,
+  };
+}
+
+/** Canonical index key for an unordered active ingredient pair. */
+export function interactionPairIndexKey(first: string, second: string): string {
+  return first <= second
+    ? `${first}${UNIT}${second}`
+    : `${second}${UNIT}${first}`;
+}
+
+/**
+ * Split generation-scoped interaction records, linked evidence and ingredient
+ * crosswalks into immutable IndexedDB rows keyed by `[generationId+id]`.
+ */
+export function toInteractionRows(
+  generationId: string,
+  records: readonly DrugInteraction[],
+  evidence: readonly InteractionEvidence[],
+  crosswalks: readonly IngredientCrosswalkEntry[],
+): InteractionRows {
+  const interactionRecords: InteractionRecordRow[] = records.map((entity) => {
+    const [ingredientAId, ingredientBId] = canonicalPair(
+      entity.ingredientAId,
+      entity.ingredientBId,
+    );
+    return {
+      generationId,
+      id: entity.id,
+      entity,
+      pairKey: interactionPairIndexKey(ingredientAId, ingredientBId),
+      ingredientAId,
+      ingredientBId,
+      sourceId: entity.sourceId,
+    };
+  });
+  const interactionEvidence: InteractionEvidenceRow[] = evidence.map(
+    (entity) => ({
+      generationId,
+      id: entity.id,
+      entity,
+      interactionId: entity.interactionId,
+      sourceId: entity.sourceId,
+    }),
+  );
+  const ingredientCrosswalks: IngredientCrosswalkRow[] = crosswalks.map(
+    (entity) => ({
+      generationId,
+      id: entity.id,
+      entity,
+      canonicalIngredientId: entity.canonicalIngredientId,
+      sourceId: entity.sourceId,
+      sourceIngredientId: entity.sourceIngredientId,
+    }),
+  );
+  return {
+    interactionRecords,
+    interactionEvidence,
+    ingredientCrosswalks,
   };
 }

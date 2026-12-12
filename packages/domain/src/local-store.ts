@@ -14,14 +14,23 @@ import type {
   DatasetVersion,
   DosageForm,
   Manufacturer,
+  MappingReviewStatus,
   MarketingAuthorizationHolder,
   MedicationIngredient,
   MedicationProduct,
   RegulatoryDocument,
 } from './entities';
+import type { MedicationCatalogueSnapshot } from './catalogue';
+import type {
+  DrugInteraction,
+  InteractionEvidence,
+  ProviderAvailability,
+  ProviderRightsStatus,
+} from './interactions/types';
 import type { MedicationSearchRecord } from './medication-search';
 import type {
   ActiveIngredientId,
+  DataSourceId,
   DatasetVersionId,
   MedicationProductId,
 } from './ids';
@@ -177,6 +186,37 @@ export interface DatasetStateSource {
 }
 
 /**
+ * One reviewed (or unreviewed) crosswalk entry mapping a canonical active
+ * ingredient identifier to a provider's source ingredient identifier inside a
+ * pinned local generation.
+ */
+export interface IngredientCrosswalkEntry {
+  readonly id: string;
+  readonly canonicalIngredientId: ActiveIngredientId;
+  readonly sourceId: DataSourceId;
+  readonly sourceIngredientId: string;
+  readonly mappingVersion: string;
+  readonly reviewStatus: MappingReviewStatus;
+}
+
+/**
+ * Generation-scoped interaction records, linked evidence and ingredient
+ * crosswalks stored alongside a local catalogue generation.
+ */
+export interface LocalInteractionDataset {
+  readonly providerId: string;
+  readonly sourceId: DataSourceId;
+  readonly sourceVersion: string;
+  readonly availability: ProviderAvailability;
+  readonly rightsStatus: ProviderRightsStatus;
+  readonly synthetic: boolean;
+  readonly retrievedAt: string;
+  readonly records: readonly DrugInteraction[];
+  readonly evidence: readonly InteractionEvidence[];
+  readonly crosswalks: readonly IngredientCrosswalkEntry[];
+}
+
+/**
  * Reader pinned to exactly one generation for its lifetime. Search, detail and
  * interaction evaluation must use one pinned reader so a pointer switch in the
  * middle of an evaluation can never mix two generations.
@@ -212,6 +252,16 @@ export interface GenerationReader {
    * in-memory index; callers must not combine rows from another generation.
    */
   searchRecords(): Promise<readonly MedicationSearchRecord[]>;
+  /** Active ingredients of the pinned generation, for direct ingredient input. */
+  ingredients?(): Promise<readonly ActiveIngredient[]>;
+  /** Atomic catalogue snapshot of the pinned generation for interaction evaluation. */
+  catalogueSnapshot?(): Promise<MedicationCatalogueSnapshot>;
+  /** Generation-scoped interaction records stored locally. */
+  interactionRecords?(): Promise<readonly DrugInteraction[]>;
+  /** Generation-scoped interaction evidence records stored locally. */
+  interactionEvidence?(): Promise<readonly InteractionEvidence[]>;
+  /** Generation-scoped ingredient crosswalk entries stored locally. */
+  ingredientCrosswalks?(): Promise<readonly IngredientCrosswalkEntry[]>;
   /**
    * Release the retention pin this reader holds on its generation. Optional:
    * an unreleased pin only retains data longer, never less.

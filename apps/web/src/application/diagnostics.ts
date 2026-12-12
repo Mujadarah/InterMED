@@ -3,6 +3,7 @@ import type {
   FormulaMetadata,
   PendingFormulaApproval,
 } from '@intermed/domain';
+import type { InteractionProviderStatus } from './interaction-checker';
 import type { ShellState } from './shell';
 
 export interface DiagnosticsStorage {
@@ -22,6 +23,7 @@ export interface DiagnosticsSources {
     'formulaId' | 'formulaVersion' | 'reviewStatus'
   >[];
   readonly pendingApprovals: readonly PendingFormulaApproval[];
+  readonly interactionProvider?: InteractionProviderStatus | null;
   readonly storage: DiagnosticsStorage;
   readonly userAgent: string;
   readonly generatedAt: string;
@@ -93,7 +95,28 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
         0,
       ),
     },
-    interactionProvider: 'no approved provider' as const,
+    interactionProvider: sources.interactionProvider
+      ? {
+          status: sources.interactionProvider.status,
+          providerId: sources.interactionProvider.providerId,
+          sourceId: sources.interactionProvider.sourceId,
+          sourceVersion: sources.interactionProvider.sourceVersion,
+          availability: sources.interactionProvider.availability,
+          rightsStatus: sources.interactionProvider.rightsStatus,
+          synthetic: sources.interactionProvider.synthetic,
+          clinicalReleaseApproved:
+            sources.interactionProvider.clinicalReleaseApproved,
+        }
+      : {
+          status: 'unavailable' as const,
+          providerId: null,
+          sourceId: null,
+          sourceVersion: null,
+          availability: null,
+          rightsStatus: 'unapproved' as const,
+          synthetic: false,
+          clinicalReleaseApproved: false,
+        },
     storage: {
       usageBytes: finiteBytes(sources.storage.usageBytes),
       quotaBytes: finiteBytes(sources.storage.quotaBytes),
@@ -152,7 +175,28 @@ export function diagnosticsText(report: DiagnosticsReport): string {
           },
         ] as const,
     ),
-    ['Interaction provider', report.interactionProvider],
+    ['Interaction provider status', report.interactionProvider.status],
+    ['Interaction provider id', report.interactionProvider.providerId],
+    [
+      'Interaction provider source version',
+      report.interactionProvider.sourceVersion,
+    ],
+    [
+      'Interaction provider rights status',
+      report.interactionProvider.rightsStatus,
+    ],
+    [
+      'Interaction provider availability',
+      report.interactionProvider.availability,
+    ],
+    [
+      'Interaction provider synthetic (not for clinical use)',
+      report.interactionProvider.synthetic,
+    ],
+    [
+      'Interaction provider clinical release approved',
+      report.interactionProvider.clinicalReleaseApproved,
+    ],
     ['Storage usage (bytes, origin estimate)', report.storage.usageBytes],
     ['Storage quota (bytes, origin estimate)', report.storage.quotaBytes],
     ['Storage persisted', report.storage.persisted],

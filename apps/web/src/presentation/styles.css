@@ -817,3 +817,312 @@ dialog.confirmation-dialog::backdrop {
   padding: 1rem;
   border: 1px solid var(--border);
 }
+
+/* Multi-drug interaction checker */
+.interactions-page {
+  max-width: 56rem;
+}
+.interactions-banner {
+  margin: 0 0 1.5rem;
+  padding: 0.65rem 1rem;
+  color: #633a09;
+  background: #fff1d2;
+  border: 1px solid #e6c687;
+  border-left: 4px solid #8b4d09;
+  border-radius: 0.35rem;
+  font-weight: 600;
+  max-width: none;
+}
+.interactions-tray {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1.25rem;
+  margin-bottom: 2rem;
+}
+.interactions-tray-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 1rem;
+}
+.interactions-tray-meta {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.interactions-add-control label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+.interactions-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.interactions-add-row input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.55rem 0.85rem;
+  font: inherit;
+  color: var(--ink);
+  background: #ffffff;
+  border: 1px solid #96b0bc;
+  border-radius: 0.35rem;
+}
+.interactions-catalogue-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.interactions-no-dataset {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+}
+.interactions-suggestions {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: #f8fbfc;
+}
+.interactions-suggestion-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+.interactions-suggestion-row:last-child {
+  border-bottom: 0;
+}
+.interactions-suggestion-name {
+  font-weight: 600;
+  margin-right: 0.5rem;
+}
+.interactions-suggestion-kind {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.interactions-selected-list {
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  border-top: 1px solid var(--border);
+}
+.interactions-selected-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.interactions-selected-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.interactions-selected-name {
+  font-weight: 650;
+  color: var(--ink);
+}
+.interactions-selected-expansion {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.interactions-remove-button,
+.interactions-secondary-button {
+  min-height: 44px;
+  padding: 0.45rem 0.85rem;
+  color: var(--ink);
+  background: #eef4f6;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  font-weight: 600;
+  margin: 0;
+}
+.interactions-remove-button:disabled,
+.interactions-secondary-button:disabled,
+.interactions-handoff-button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.interactions-empty-tray {
+  margin: 1rem 0 0;
+  color: var(--muted);
+}
+.interactions-duplicate-group {
+  margin-top: 1rem;
+}
+.interactions-duplicate-notice {
+  margin: 0.5rem 0 0;
+  padding: 0.65rem 0.9rem;
+  color: #633a09;
+  background: #fff7e6;
+  border-left: 3px solid #b45309;
+  border-radius: 0.25rem;
+  font-size: 0.94rem;
+  max-width: none;
+}
+.interactions-unresolved,
+.interactions-alert {
+  margin-top: 1rem;
+  padding: 0.85rem 1rem;
+  background: #fff5f3;
+  border: 1px solid #e2b8b0;
+  border-left: 4px solid #9b2c2c;
+  border-radius: 0.35rem;
+}
+.interactions-unresolved h3,
+.interactions-alert h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.interactions-results {
+  max-width: 56rem;
+}
+.interactions-results > h2 {
+  margin-bottom: 1rem;
+}
+.interactions-guidance {
+  color: var(--muted);
+}
+.interaction-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1.25rem;
+  margin-bottom: 1rem;
+}
+.interaction-card-reported {
+  border-left: 5px solid #b45309;
+}
+.interaction-card-no-record {
+  border-left: 5px solid #64748b;
+}
+.interaction-card-uncovered {
+  border-left: 5px solid #94a3b8;
+}
+.interaction-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.interaction-card-header h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--ink);
+}
+.severity-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.7rem;
+  border-radius: 999px;
+  background: #fdf0d5;
+  color: #78350f;
+  border: 1px solid #e6c687;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.interaction-details {
+  margin: 0;
+}
+.interaction-details div {
+  display: grid;
+  grid-template-columns: minmax(9rem, 11rem) 1fr;
+  gap: 0.25rem 1rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid #e7eff2;
+}
+.interaction-details div:last-child {
+  border-bottom: 0;
+}
+.interaction-details dt {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.interaction-details dd {
+  overflow-wrap: anywhere;
+}
+.no-record-pair-list {
+  margin: 0 0 0.6rem;
+  padding-left: 1.25rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.no-record-disclaimer {
+  margin: 0 0 0.6rem;
+  color: #334155;
+  font-weight: 600;
+}
+.interaction-card-footer {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+.interactions-disagreement {
+  background: #fffbeb;
+  border: 1px solid #e6c687;
+  border-left: 4px solid #b45309;
+  border-radius: 0.4rem;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1rem;
+}
+.interactions-disagreement h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+.search-result-actions,
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-top: 0.5rem;
+}
+.interactions-handoff-button {
+  min-height: 44px;
+  padding: 0.45rem 0.85rem;
+  color: var(--ink);
+  background: #eef4f6;
+  border: 1px solid var(--border);
+  border-radius: 0.3rem;
+  font-weight: 600;
+  margin: 0;
+}
+.interactions-handoff-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@media (max-width: 42rem) {
+  .interaction-details div {
+    grid-template-columns: 1fr;
+  }
+  .interactions-selected-item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

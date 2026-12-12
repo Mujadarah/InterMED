@@ -21,13 +21,15 @@ export type {
   MaintenanceFailure,
   MaintenanceStatus,
   MaintenanceTask,
+  StageInteractionDataInput,
   StagingProgress,
 } from './store';
 export {
+  INTERACTION_STORE_NAMES,
   LOCAL_DATASET_DB_NAME,
   LOCAL_DATASET_SCHEMA_GENERATION,
 } from './schema';
-export type { CatalogueStoreName } from './schema';
+export type { CatalogueStoreName, InteractionStoreName } from './schema';
 export {
   createBroadcastEventBus,
   createDefaultEventBus,
