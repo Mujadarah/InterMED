@@ -296,10 +296,14 @@ export function createMedicationSearchService(
 
       const searchStartedAt = now();
       const page = searchSlimMedicationIndex(built.index, query);
+      // A concurrent hydration can evict LRU entries while this query awaits
+      // IndexedDB. Keep its already-resolved matches in a request-local map.
+      const resolved = new Map<MedicationProductId, MedicationSearchRecord>();
       const missingIds: MedicationProductId[] = [];
       for (const match of page.matches) {
         const cachedRecord = built.hydratedCache.get(match.productId);
         if (cachedRecord) {
+          resolved.set(match.productId, cachedRecord);
           // Refresh LRU recency.
           built.hydratedCache.delete(match.productId);
           built.hydratedCache.set(match.productId, cachedRecord);
@@ -310,6 +314,7 @@ export function createMedicationSearchService(
       if (missingIds.length > 0) {
         const hydrated = await built.reader.searchRecordsByIds(missingIds);
         for (const record of hydrated) {
+          resolved.set(record.product.id, record);
           built.hydratedCache.delete(record.product.id);
           built.hydratedCache.set(record.product.id, record);
         }
@@ -326,8 +331,12 @@ export function createMedicationSearchService(
 
       const results: MedicationSearchMatch[] = [];
       for (const match of page.matches) {
-        const record = built.hydratedCache.get(match.productId);
-        if (record) results.push({ record, rank: match.rank });
+        const record = resolved.get(match.productId);
+        if (!record) {
+          if (cached === built) evictCached();
+          throw new MedicationSearchUnavailableError();
+        }
+        results.push({ record, rank: match.rank });
       }
 
       return {

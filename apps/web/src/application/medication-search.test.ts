@@ -113,6 +113,21 @@ it('reads slim entries once per pinned generation, hydrates matches, and reuses 
   expect(release).not.toHaveBeenCalled();
 });
 
+it('does not return an apparently complete page when hydration omits an indexed match', async () => {
+  const doc = searchDocument();
+  const searchRecordsByIds = vi.fn(async () => []);
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader: vi.fn(async () =>
+      reader('generation-a', [doc], vi.fn(), { searchRecordsByIds }),
+    ),
+  });
+
+  await expect(service.search('fictivol')).rejects.toMatchObject({
+    name: 'MedicationSearchUnavailableError',
+  });
+});
+
 it('does not touch local storage for a query that normalizes to empty', async () => {
   const openReader = vi.fn(async () => null);
   const service = createMedicationSearchService({
