@@ -317,7 +317,7 @@ test.describe.serial('medication search browser coverage', () => {
         await page.keyboard.press('Tab');
       }
       const input = page.getByRole('searchbox', {
-        name: /Search local medications by name, active ingredient, ATC code, or manufacturer/,
+        name: /Search local medications by name, active ingredient, ATC code, CIM code, or manufacturer/,
       });
       await expect(input).toBeFocused();
       await expect(input).toBeEnabled();
@@ -419,6 +419,21 @@ test.describe.serial('medication search browser coverage', () => {
       await expect(input).toHaveValue('fictivol');
       await expect(status).toHaveText('1 medication candidate found.');
       await expect(candidate).toBeVisible();
+
+      // Verify exact and prefix CIM code lookup works locally offline.
+      const beforeExactCim = await currentResultRevision(page);
+      await input.fill('FICT-CIM-0001');
+      await waitForResultRevision(page, beforeExactCim);
+      await expect(status).toHaveText('1 medication candidate found.');
+      await expect(candidate).toBeVisible();
+      await expect(candidate).toContainText('FICT-CIM-0001');
+
+      const beforePrefixCim = await currentResultRevision(page);
+      await input.fill('fict-cim');
+      await waitForResultRevision(page, beforePrefixCim);
+      await expect(status).toHaveText('1 medication candidate found.');
+      await expect(candidate).toBeVisible();
+      expect(queryNetworkRequests).toEqual([]);
     } finally {
       await server.close();
     }

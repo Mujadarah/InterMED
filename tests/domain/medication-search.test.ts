@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   createMedicationSearchIndex,
   normalizeMedicationSearchQuery,
+  presentField,
   searchMedicationIndex,
+  unknownField,
+  type MedicationProduct,
   type MedicationSearchRecord,
 } from '@intermed/domain';
 import { product as makeProduct } from './builders';
@@ -18,10 +21,15 @@ function searchRecord(
     readonly ingredients?: readonly string[];
     readonly atcCodes?: readonly string[];
     readonly manufacturerNames?: readonly string[];
+    readonly cim?: MedicationProduct['cim'];
   } = {},
 ): MedicationSearchRecord {
   return {
-    product: makeProduct(key, commercialName),
+    product: makeProduct(
+      key,
+      commercialName,
+      options.cim !== undefined ? { cim: options.cim } : {},
+    ),
     ingredientNames: options.ingredients ?? [],
     atcCodes: options.atcCodes ?? [],
     dosageFormName: null,
@@ -129,6 +137,94 @@ describe('local medication search', () => {
         100,
       ).matches,
     ).toHaveLength(50);
+  });
+
+  it('matches CIM codes by exact and prefix with case folding, avoids partial matches, and ignores missing or blank CIM fields', () => {
+    const index = createMedicationSearchIndex([
+      searchRecord('cim-exact', 'Fictivol 500 mg', {
+        cim: presentField('FICT-CIM-5001'),
+      }),
+      searchRecord('cim-prefix', 'Placebex 250 mg', {
+        cim: presentField('FICT-CIM-5002'),
+      }),
+      searchRecord('cim-missing', 'No Cim Product'),
+      searchRecord('cim-unknown', 'Unknown Cim Product', {
+        cim: unknownField('source-marked-unknown'),
+      }),
+      searchRecord('cim-blank', 'Blank Cim Product', {
+        cim: presentField('   \t  '),
+      }),
+    ]);
+
+    const exact = searchMedicationIndex(index, '  fict-cim-5001  ');
+    expect(exact.total).toBe(1);
+    expect(exact.matches[0]?.record.product.sourceProductId).toBe('cim-exact');
+    expect(exact.matches[0]?.rank).toBe('exact');
+
+    const prefix = searchMedicationIndex(index, 'fict-cim-500');
+    expect(prefix.total).toBe(2);
+    expect(
+      prefix.matches.map((match) => match.record.product.sourceProductId),
+    ).toEqual(['cim-exact', 'cim-prefix']);
+    expect(prefix.matches.map((match) => match.rank)).toEqual([
+      'prefix',
+      'prefix',
+    ]);
+
+    // Partial substrings inside a CIM code (such as middle digits or trailing segments) must not match.
+    expect(searchMedicationIndex(index, '5001').total).toBe(0);
+    expect(searchMedicationIndex(index, 'cim-5001').total).toBe(0);
+    // Numeric strength "500" matches only commercialName ("Fictivol 500 mg"), not Placebex's CIM "FICT-CIM-5002".
+    const strength = searchMedicationIndex(index, '500');
+    expect(
+      strength.matches.map((match) => match.record.product.sourceProductId),
+    ).toEqual(['cim-exact']);
+    expect(strength.matches[0]?.rank).toBe('partial');
+
+    // Missing, unknown, and blank CIM entries never throw or match.
+    expect(
+      index.entries.find(
+        (entry) => entry.record.product.sourceProductId === 'cim-missing',
+      )?.cimTerms,
+    ).toEqual([]);
+    expect(
+      index.entries.find(
+        (entry) => entry.record.product.sourceProductId === 'cim-unknown',
+      )?.cimTerms,
+    ).toEqual([]);
+    expect(
+      index.entries.find(
+        (entry) => entry.record.product.sourceProductId === 'cim-blank',
+      )?.cimTerms,
+    ).toEqual([]);
+  });
+
+  it('keeps the best rank across text, ATC, and CIM matches while preserving alphabetical and ID tie-breaking', () => {
+    const index = createMedicationSearchIndex([
+      searchRecord('partial-text', 'Ultra W12345 Plus'),
+      searchRecord('prefix-cim-b', 'Zeta Brand', {
+        cim: presentField('W12345002'),
+      }),
+      searchRecord('prefix-cim-a', 'Alpha Brand', {
+        cim: presentField('W12345001'),
+      }),
+      searchRecord('exact-cim', 'Omega Brand', {
+        cim: presentField('W12345'),
+      }),
+    ]);
+
+    const page = searchMedicationIndex(index, 'w12345');
+
+    expect(page.total).toBe(4);
+    expect(
+      page.matches.map((match) => match.record.product.sourceProductId),
+    ).toEqual(['exact-cim', 'prefix-cim-a', 'prefix-cim-b', 'partial-text']);
+    expect(page.matches.map((match) => match.rank)).toEqual([
+      'exact',
+      'prefix',
+      'prefix',
+      'partial',
+    ]);
   });
 
   it('returns an empty page for an empty normalized query', () => {
