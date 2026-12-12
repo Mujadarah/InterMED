@@ -9,6 +9,20 @@ import { looksLikeCredential, parseConfig } from './config';
 const syntheticStandardKey = ['standard', '_', 'f'.repeat(32)].join('');
 const syntheticShortStandardKey = ['standard', '_', 'synthetic01'].join('');
 const syntheticHexSecret = '01'.repeat(20);
+const syntheticSlashBase64Secret = [
+  'G'.repeat(30),
+  '/',
+  'H'.repeat(32),
+  '=',
+].join('');
+const syntheticPlusSlashBase64Secret = [
+  'G'.repeat(20),
+  '+',
+  'H'.repeat(20),
+  '/',
+  'J'.repeat(21),
+  '=',
+].join('');
 
 describe('public configuration', () => {
   it('defaults to credential-free mock mode', () => {
@@ -114,11 +128,33 @@ describe('optional public reader identifiers', () => {
     }
   });
 
+  it('rejects slash-containing base64 credentials without echoing them', () => {
+    for (const fixture of [
+      syntheticSlashBase64Secret,
+      syntheticPlusSlashBase64Secret,
+    ]) {
+      let caught: unknown;
+      try {
+        parseConfig({
+          ...publicIdentifiers,
+          VITE_PUBLISHED_DATASETS_ENDPOINT: `https://fra.cloud.appwrite.io/${fixture}`,
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeDefined();
+      expect(String(caught)).toContain('Invalid public configuration');
+      expect(String(caught)).not.toContain(fixture);
+    }
+  });
+
   it('recognises credential shapes and ignores public identifiers', () => {
     for (const value of [
       syntheticStandardKey,
       syntheticHexSecret,
       'a1B2'.repeat(15),
+      syntheticSlashBase64Secret,
+      syntheticPlusSlashBase64Secret,
     ])
       expect(looksLikeCredential(value), value).toBe(true);
     for (const value of [

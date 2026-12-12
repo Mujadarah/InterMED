@@ -67,6 +67,20 @@ const syntheticTokenAssignment = [
   '=',
   `"${'a1B2'.repeat(15)}";`,
 ].join(' ');
+const syntheticSlashBase64Secret = [
+  'G'.repeat(30),
+  '/',
+  'H'.repeat(32),
+  '=',
+].join('');
+const syntheticPlusSlashBase64Secret = [
+  'G'.repeat(20),
+  '+',
+  'H'.repeat(20),
+  '/',
+  'J'.repeat(21),
+  '=',
+].join('');
 
 describe('credential shape detector', () => {
   it('flags credential-shaped material', () => {
@@ -108,14 +122,39 @@ describe('credential shape detector', () => {
     );
   });
 
+  it('flags long base64 secrets containing slash and plus characters', () => {
+    for (const fixture of [
+      syntheticSlashBase64Secret,
+      syntheticPlusSlashBase64Secret,
+    ]) {
+      expect(
+        findCredentialShape(`export const placeholder = "${fixture}";`),
+        'slash-containing base64 secret',
+      ).toBe('long base64 secret');
+    }
+  });
+
   it('tolerates public integrity and revision values near their marker', () => {
     for (const source of [
       `{"url":"/assets/index.js","hash":"${syntheticDigest}"}`,
       `integrity="sha256-${syntheticDigest}"`,
+      `integrity="sha256-${syntheticPlusSlashBase64Secret}"`,
       `checksum: '${syntheticDigest}'`,
       `<meta name="intermed-shell-revision" content="${syntheticRevision}">`,
     ])
       expect(findCredentialShape(source), source).toBeNull();
+  });
+
+  it('permits npm SHA-512 integrity values only in validated lockfile context', () => {
+    const digest = Buffer.alloc(64, 255).toString('base64');
+    const lockEntry = JSON.stringify({ integrity: `sha512-${digest}` });
+    expect(findCredentialShape(lockEntry, { npmLockfile: true })).toBeNull();
+    expect(findCredentialShape(lockEntry)).toBe('long base64 secret');
+    expect(
+      findCredentialShape(JSON.stringify({ value: `sha512-${digest}` }), {
+        npmLockfile: true,
+      }),
+    ).toBe('long base64 secret');
   });
 
   it('still flags the same digest away from any public value marker', () => {
@@ -175,7 +214,11 @@ describe('secret scan', () => {
   it('finds no credential-shaped strings in the scanned files', async () => {
     for (const path of scannedFiles) {
       const source = await readTextFile(path);
-      expect(findCredentialShape(source), path).toBeNull();
+      const npmLockfile =
+        /^infra\/appwrite\/toolchain-lock\/(?:linux-x64|win32-x64)\/package-lock\.json$/.test(
+          path,
+        );
+      expect(findCredentialShape(source, { npmLockfile }), path).toBeNull();
     }
   });
 

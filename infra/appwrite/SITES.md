@@ -33,26 +33,32 @@ assert that no live identifier appears in the configuration.
 the single root `package-lock.json`. The development site uses
 `node infra/appwrite/pinned-toolchain.mjs install` and
 `node infra/appwrite/pinned-toolchain.mjs build`: the launcher uses the host
-Node only to install `npm@11.19.0` at an isolated temporary prefix outside the
-archive, with lifecycle scripts disabled. On Linux x64 it first downloads the
-official Node `24.21.0` musl gzip artifact from
+Node only to bootstrap `npm@11.19.0` (and `node-win-x64@24.21.0` on Windows
+x64) at an isolated temporary prefix outside the archive via lockfile-verified
+`npm ci --prefix <prefix> --ignore-scripts --no-fund --no-audit` with `cwd` set
+to the temporary prefix. Committed platform lockfiles under
+`infra/appwrite/toolchain-lock/` (`linux-x64/` and `win32-x64/`) declare every
+bootstrap package under `dependencies` with `sha512-` integrity hashes, and the
+launcher validates those hashes and exact engine versions before copying the
+lockfiles into the prefix and running `npm ci`. Running `npm ci` with `cwd` at
+the temporary prefix avoids root `.npmrc` (`engine-strict=true`) on the
+`node-22` container, while the workspace install still runs from the repository
+root and enforces root `.npmrc`. On Linux x64 it also downloads the official
+Node `24.21.0` musl gzip artifact from
 `https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64-musl.tar.gz`, verifies
 SHA-256
 `3d63405f c65a0d2d 2976c1f0 bc2fd27b b0bd0721 2469e705 aac3f03a e5ab4c9c`
-(remove spaces before comparing), validates
-archive paths, and only then extracts it with the host's `tar`. The launcher
-then verifies both versions and invokes the absolute extracted Node executable
-with the absolute `npm-cli.js`, prepending the prefix's `.bin` wrapper directory
-and the pinned Node binary directory to `PATH` for npm/Vite child processes.
-Linux arm64 is refused because no exact official musl artifact is published;
-unsupported platform/architecture combinations fail explicitly. The official
-musl build remains experimental and requires an authorized cloud compatibility
-retry before any production use. The npm and Windows bootstrap package
-integrity hashes remain a production follow-up; this local fix is not approved
-for production deployment.
-`APPWRITE_HOST_NPM`, `APPWRITE_PINNED_NODE`, and `APPWRITE_PINNED_NPM_CLI` are
-absolute-path test and operator injection points; no credentials are written by
-the launcher.
+(remove spaces before comparing), validates archive paths, and only then
+extracts it with the host's `tar`. The launcher then verifies both versions and
+invokes the absolute extracted Node executable with the absolute `npm-cli.js`,
+prepending the prefix's `.bin` wrapper directory and the pinned Node binary
+directory to `PATH` for npm/Vite child processes. Linux arm64 is refused
+because no exact official musl artifact is published; unsupported
+platform/architecture combinations fail explicitly. The official musl build
+remains experimental and requires an authorized cloud compatibility retry
+before any production use. `APPWRITE_HOST_NPM`, `APPWRITE_PINNED_NODE`, and
+`APPWRITE_PINNED_NPM_CLI` are absolute-path test and operator injection points;
+no credentials are written by the launcher.
 
 ## Consistency with the existing site
 
