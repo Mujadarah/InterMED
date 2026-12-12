@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { Plugin } from 'vite';
+import type { ReleaseProfile } from '../src/config.ts';
 import { renderWorker } from './worker.ts';
 import { maxPrecacheAssets, maxPrecacheBytes } from './shell-budget.ts';
 
@@ -19,7 +20,9 @@ const hash = (data: string | Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
 
 /** Emit an integrity-pinned worker for the explicit public shell only. */
-export function shellBuild(): Plugin {
+export function shellBuild(
+  releaseProfile: ReleaseProfile = 'clinical-preview',
+): Plugin {
   let outputDirectory = '';
   let revision = 'development';
   return {
@@ -92,6 +95,19 @@ export function shellBuild(): Plugin {
           });
         }
       }
+      if (releaseProfile === 'reference') {
+        const manifestPath = resolve(outputDirectory, 'manifest.webmanifest');
+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+          name?: string;
+          short_name?: string;
+          description?: string;
+        };
+        manifest.name = 'InterMED Medication Reference';
+        manifest.short_name = 'InterMED Ref';
+        manifest.description =
+          'Offline-first Romanian medication reference library. Not a medical device.';
+        await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+      }
       for (const name of [
         'manifest.webmanifest',
         'icons/icon-192.png',
@@ -124,13 +140,16 @@ export function shellBuild(): Plugin {
       const assets = entries
         .sort((a, b) => a.url.localeCompare(b.url))
         .map(({ url, bytes, type }) => ({ url, hash: hash(bytes), type }));
+      const workerOptions = {
+        includeCalculatorsRoute: releaseProfile === 'clinical-preview',
+      };
       // Include worker policy in the identity, independently of any future dataset.
       const version = hash(
-        renderWorker({ version: 'identity-input', assets }),
+        renderWorker({ version: 'identity-input', assets }, workerOptions),
       ).slice(0, 20);
       await writeFile(
         resolve(outputDirectory, 'sw.js'),
-        renderWorker({ version, assets }),
+        renderWorker({ version, assets }, workerOptions),
       );
     },
   };

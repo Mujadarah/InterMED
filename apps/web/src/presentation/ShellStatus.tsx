@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { ShellController } from '../application/shell';
+import type { ReleaseProfile } from '../config';
 
 const availability = {
   development: 'Development server: offline caching disabled',
@@ -11,9 +12,16 @@ const availability = {
 };
 
 /** Present live shell readiness and explicit recovery/update actions from the injected controller. */
-export function ShellStatus({ shell }: { shell: ShellController }) {
+export function ShellStatus({
+  shell,
+  profile = 'clinical-preview',
+}: {
+  shell: ShellController;
+  profile?: ReleaseProfile;
+}) {
   const state = useSyncExternalStore(shell.subscribe, shell.getSnapshot);
   const update = state.update === 'available' || state.update === 'blocked';
+  const isReference = profile === 'reference';
   return (
     <aside className="shell-status" aria-label="Application shell">
       <p role="status">{availability[state.availability]}</p>
@@ -27,8 +35,9 @@ export function ShellStatus({ shell }: { shell: ShellController }) {
         </p>
       )}
       <p>
-        No cloud medication service is enabled. Search uses only a dataset
-        already stored in this browser; clinical features are unavailable.
+        {isReference
+          ? 'No cloud medication service is enabled. Search reads only from a medication catalogue already stored in this browser.'
+          : 'No cloud medication service is enabled. Search uses only a dataset already stored in this browser; clinical features are unavailable.'}
       </p>
       {state.availability === 'unavailable' && (
         <p>
@@ -86,7 +95,7 @@ export function ShellStatus({ shell }: { shell: ShellController }) {
             void shell.install();
           }}
         >
-          Install development app
+          {isReference ? 'Install reference app' : 'Install development app'}
         </button>
       )}
     </aside>

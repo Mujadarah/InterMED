@@ -6,8 +6,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "dev:clinical-preview": "vite --host 127.0.0.1 --mode clinical-preview",
+    "build": "vite build --mode reference",
+    "build:reference": "vite build --mode reference",
+    "build:clinical-preview": "vite build --mode clinical-preview --outDir dist-clinical-preview",
+    "preview": "vite preview --host 127.0.0.1",
+    "preview:clinical-preview": "vite preview --host 127.0.0.1 --outDir dist-clinical-preview"
   },
   "dependencies": {
     "@intermed/data-access": "0.0.0",

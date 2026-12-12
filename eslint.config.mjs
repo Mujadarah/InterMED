@@ -9,6 +9,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      '**/dist-clinical-preview/**',
       'artifacts/**',
       '.tools/**',
       'playwright-report/**',

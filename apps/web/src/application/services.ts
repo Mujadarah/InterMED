@@ -3,7 +3,7 @@ import type {
   BootstrapInfoProvider,
   DatasetStateSource,
 } from '@intermed/domain';
-import type { AppConfig } from '../config';
+import type { AppConfig, ReleaseProfile } from '../config';
 import {
   unavailableMedicationSearch,
   type MedicationSearchService,
@@ -19,6 +19,7 @@ import {
 
 export interface AppServices {
   readonly runtimeMode?: AppConfig['mode'];
+  readonly releaseProfile?: ReleaseProfile;
   readonly localStoreSchemaVersion?: number | null;
   readonly info: BootstrapInfo;
   readonly dataset: DatasetStateSource;
@@ -33,7 +34,9 @@ export interface AppServices {
  * @throws {Error} When the configured mode is not mock.
  */
 export function createServices(
-  config: AppConfig,
+  config: Pick<AppConfig, 'mode'> & {
+    readonly releaseProfile?: ReleaseProfile;
+  },
   provider: BootstrapInfoProvider,
   dataset: DatasetStateSource,
   medicationSearch: MedicationSearchService = unavailableMedicationSearch,
@@ -45,6 +48,7 @@ export function createServices(
   return {
     info: provider.getInfo(),
     runtimeMode: config.mode,
+    releaseProfile: config.releaseProfile ?? 'reference',
     localStoreSchemaVersion,
     dataset,
     medicationSearch,

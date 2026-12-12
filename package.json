@@ -15,8 +15,12 @@
   },
   "scripts": {
     "dev": "npm run dev --workspace @intermed/web",
+    "dev:clinical-preview": "npm run dev:clinical-preview --workspace @intermed/web",
     "build": "npm run build --workspace @intermed/web",
+    "build:reference": "npm run build:reference --workspace @intermed/web",
+    "build:clinical-preview": "npm run build:clinical-preview --workspace @intermed/web",
     "preview": "npm run preview --workspace @intermed/web",
+    "preview:clinical-preview": "npm run preview:clinical-preview --workspace @intermed/web",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
@@ -24,8 +28,9 @@
     "test": "vitest run",
     "test:browser": "playwright test",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "verify:reference-bundle": "node scripts/verify-reference-bundle.mjs",
     "scan:dist": "node scripts/scan-dist-secrets.mjs",
-    "check:fast": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm audit --audit-level=low && npm run build && npm run scan:dist",
+    "check:fast": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm audit --audit-level=low && npm run build && npm run verify:reference-bundle && npm run scan:dist",
     "check": "npm run check:fast && npm run test:browser"
   },
   "devDependencies": {

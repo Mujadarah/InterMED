@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { looksLikeCredential, parseConfig } from './config';
+import {
+  looksLikeCredential,
+  parseConfig,
+  resolveReleaseProfile,
+} from './config';
 
 /**
  * Synthetic credential fixtures, assembled at runtime so no key-shaped literal
@@ -25,8 +29,11 @@ const syntheticPlusSlashBase64Secret = [
 ].join('');
 
 describe('public configuration', () => {
-  it('defaults to credential-free mock mode', () => {
-    expect(parseConfig({})).toEqual({ mode: 'mock' });
+  it('defaults to credential-free mock mode and reference release profile', () => {
+    expect(parseConfig({})).toEqual({
+      mode: 'mock',
+      releaseProfile: 'reference',
+    });
   });
   it('rejects a live mode before it can enable external services', () => {
     expect(() => parseConfig({ VITE_RUNTIME_MODE: 'live' })).toThrow(
@@ -45,7 +52,43 @@ describe('public configuration', () => {
   it('ignores unrelated host variables and accepts explicit mock mode', () => {
     expect(parseConfig({ PATH: 'host', VITE_RUNTIME_MODE: 'mock' })).toEqual({
       mode: 'mock',
+      releaseProfile: 'reference',
     });
+  });
+  it('accepts explicit reference and clinical-preview release profiles and rejects unknown ones', () => {
+    expect(parseConfig({ VITE_RELEASE_PROFILE: 'reference' })).toEqual({
+      mode: 'mock',
+      releaseProfile: 'reference',
+    });
+    expect(parseConfig({ VITE_RELEASE_PROFILE: 'clinical-preview' })).toEqual({
+      mode: 'mock',
+      releaseProfile: 'clinical-preview',
+    });
+    expect(() =>
+      parseConfig({ VITE_RELEASE_PROFILE: 'unsupported-profile' }),
+    ).toThrow('Invalid public configuration');
+  });
+  it('resolves release profiles from Vite mode and rejects conflicting env values', () => {
+    expect(resolveReleaseProfile('production', {})).toBe('reference');
+    expect(resolveReleaseProfile('reference', {})).toBe('reference');
+    expect(resolveReleaseProfile('clinical-preview', {})).toBe(
+      'clinical-preview',
+    );
+    expect(
+      resolveReleaseProfile('harness', {
+        VITE_RELEASE_PROFILE: 'clinical-preview',
+      }),
+    ).toBe('clinical-preview');
+    expect(() =>
+      resolveReleaseProfile('reference', {
+        VITE_RELEASE_PROFILE: 'clinical-preview',
+      }),
+    ).toThrow(/Conflicting release profile/);
+    expect(() =>
+      resolveReleaseProfile('clinical-preview', {
+        VITE_RELEASE_PROFILE: 'reference',
+      }),
+    ).toThrow(/Conflicting release profile/);
   });
 });
 
@@ -59,6 +102,7 @@ describe('optional public reader identifiers', () => {
   it('accepts the public endpoint, project ID and bucket ID together', () => {
     expect(parseConfig(publicIdentifiers)).toEqual({
       mode: 'mock',
+      releaseProfile: 'reference',
       publishedDatasets: {
         endpoint: 'https://fra.cloud.appwrite.io/v1',
         projectId: 'intermed-dev',

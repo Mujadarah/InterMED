@@ -164,3 +164,55 @@ it('keeps the domain package free of local-store types', () => {
     ]),
   ).not.toHaveLength(0);
 });
+
+it.each([
+  "import { calculateFormula } from '@intermed/domain';",
+  "import { BMI_FORMULA } from '@intermed/domain';",
+  "import { MOSTELLER_BSA_FORMULA } from '@intermed/domain';",
+  "import { FormulaRegistry } from '@intermed/domain';",
+  "import { evaluateInteractions } from '@intermed/domain';",
+  "import { assessInteractionPair } from '@intermed/domain';",
+  "import type { DrugInteractionProvider } from '@intermed/domain';",
+  "import type { FormulaMetadata } from '@intermed/domain';",
+  "import * as domain from '@intermed/domain';",
+  "export { BMI_FORMULA } from '@intermed/domain';",
+  "export * from '@intermed/domain';",
+  "import { CalculatorsPage } from './CalculatorsPage';",
+  "import { diagnosticFormulas } from '../application/diagnostic-formulas';",
+])(
+  'rejects calculator, interaction, or clinical-preview import in a reference module: %s',
+  (source) => {
+    expect(
+      inspectBoundary([
+        {
+          path: 'apps/web/src/presentation/ReferenceApp.tsx',
+          source,
+        },
+      ]),
+    ).not.toHaveLength(0);
+  },
+);
+
+it('allows reference modules to import medication reference exports from @intermed/domain', () => {
+  expect(
+    inspectBoundary([
+      {
+        path: 'apps/web/src/presentation/ReferenceApp.tsx',
+        source:
+          "import { searchMedicationIndex, type DatasetStateSource } from '@intermed/domain';",
+      },
+    ]),
+  ).toEqual([]);
+});
+
+it('allows clinical-preview modules to import calculator exports from @intermed/domain', () => {
+  expect(
+    inspectBoundary([
+      {
+        path: 'apps/web/src/presentation/CalculatorsPage.tsx',
+        source:
+          "import { BMI_FORMULA, calculateFormula, FormulaRegistry } from '@intermed/domain';",
+      },
+    ]),
+  ).toEqual([]);
+});

@@ -1,18 +1,24 @@
 # InterMED
 
-InterMED is an open-source, offline-first clinical reference and decision-support platform for clinicians. Its first product is an installable Progressive Web App (PWA) for Romanian medication lookup, authoritative drug information and structured drug-interaction checking.
+InterMED is an open-source, offline-first Romanian medication reference Progressive Web App (PWA).
 
-**Development stage: the Milestone 2 nonclinical PWA shell is accepted for development (2026-10-06).** The production shell can launch offline after successful caching, with installation help and user-controlled updates. Release gates (security response headers, iPad/Android, screen-reader checks) remain before any public clinical release. A synthetic-only medication domain model (Milestone 4) and Appwrite configuration as code (Milestone 3, not provisioned) exist for development; they are not wired into the app. Medication lookup, interactions, medication datasets and cloud services remain unavailable. InterMED is not validated for clinical use; see [Milestone 2](docs/MILESTONE_2_EVIDENCE.md), [Milestone 3](docs/MILESTONE_3_EVIDENCE.md) and [Milestone 4](docs/MILESTONE_4_EVIDENCE.md) evidence.
+To maintain a strict regulatory boundary under EU MDR 2017/745 and MDCG 2019-11 Rev.1, InterMED splits its web build at **compile time** into two profiles:
 
-## First release
+- **`reference` (default production build, `npm run build` / `npm run build:reference`)**: A non-device medication reference library for simple local search, unaltered display of Romanian commercial medication metadata and active ingredients, local favorites, and links to official source documents (RCP/SmPC/PIL). Calculator routes, calculator formulas, and interaction-evaluation modules are excluded at compile time.
+- **`clinical-preview` (internal development build, `npm run build:clinical-preview`)**: An explicit internal-only build that includes uncertified development calculators and future interaction prototypes on synthetic data. It must not be deployed to public users before a separate regulatory conformity program finishes.
 
-The following describes the planned first release, not capabilities available in the bootstrap shell.
+**Release status:** Public deployment of the `reference` profile remains gated on written regulatory consultant sign-off, data-source rights clearance, and per-version owner approval. See the [intended-purpose and MDCG 2019-11 Rev.1 module-boundary record](docs/REFERENCE_INTENDED_PURPOSE_AND_BOUNDARIES.md), the [reference release-gate checklist](docs/REFERENCE_RELEASE_GATE_CHECKLIST.md), and the [preliminary EU MDR assessment](docs/REGULATORY_ASSESSMENT_MDR.md).
 
-- Search Romanian commercial products, active substances/DCI and available ATC identifiers locally.
-- Inspect ingredients, strength, formulation, regulatory provenance and RCP/SmPC/prospect references.
-- Expand combination products before checking multiple drugs against a licensed, structured interaction source.
-- Keep favorites and recent searches locally without an account.
-- Use previously downloaded reference data offline and receive safely validated, versioned updates.
+## Public `reference` profile scope
+
+The `reference` profile is strictly limited to simple library retrieval and unaltered display of cleared source records:
+
+- Search Romanian commercial products, active substances/DCI, and available ATC identifiers locally.
+- Inspect ingredients, strength, formulation, regulatory provenance, and official RCP/SmPC/PIL source links without clinical interpretation, treatment ranking, or patient-specific warning prioritization.
+- Keep favorites and recent searches locally in the browser without an account or patient identifiers.
+- Use previously cached reference shells and catalogues offline with integrity-verified updates.
+
+Multi-drug interaction checking and patient-specific calculators are **excluded** from the `reference` build at compile time and remain isolated in `clinical-preview`.
 
 The canonical client is responsive React + TypeScript + Vite, using IndexedDB through Dexie. It targets iPhone/iPad Safari (Share → Add to Home Screen), Android, Windows, macOS and Linux browsers. Installation UI varies by platform; offline use requires an initial successful load/download and available browser storage.
 

@@ -52,9 +52,16 @@ npm run check
 
 GitHub Actions already performs this for the runner: `.github/workflows/web-checks.yml` installs Node 22.23.2, writes its `process.execPath` to `INTERMED_NODE22_RUNTIME`, then restores the repository runtime from `.node-version` before `npm ci` and `npm run check`. That job provisions and restores the CI runner only; it does **not** set up a developer computer, so the steps above are required locally.
 
-## Public configuration and mock mode
+## Public configuration, release profiles and mock mode
 
-No environment file is required. The only supported runtime mode is `VITE_RUNTIME_MODE=mock`; an optional placeholder is in [apps/web/.env.example](../apps/web/.env.example). Optional nonsecret reader identifiers (`VITE_PUBLISHED_DATASETS_ENDPOINT`, `VITE_APPWRITE_PROJECT_ID`, `VITE_APPWRITE_PUBLISHED_BUCKET_ID`) may be set together and are validated but unused while mock mode is the only mode. No account, anonymous Auth session or cloud key exists in this milestone. Additional `VITE_*` keys, other mode values, partial reader identifiers and credential-shaped values fail startup/build validation without printing values. All frontend variables are public: never put secrets in them. `.env`/local variants remain ignored.
+No environment file is required. The only supported runtime mode is `VITE_RUNTIME_MODE=mock`; an optional placeholder is in [apps/web/.env.example](../apps/web/.env.example).
+
+The web application supports two explicit compile-time release profiles selected by Vite mode or `VITE_RELEASE_PROFILE`:
+
+- **`reference` (default, fail-closed)**: Built by `npm run build` and `npm run build:reference` into `apps/web/dist`. Excludes `/calculators`, `CalculatorsPage`, `diagnostic-formulas`, `packages/domain/src/calculators`, and `packages/domain/src/interactions` at compile time. Verified automatically by `npm run check:boundaries` and `npm run verify:reference-bundle`. See [REFERENCE_INTENDED_PURPOSE_AND_BOUNDARIES.md](REFERENCE_INTENDED_PURPOSE_AND_BOUNDARIES.md) and [REFERENCE_RELEASE_GATE_CHECKLIST.md](REFERENCE_RELEASE_GATE_CHECKLIST.md).
+- **`clinical-preview` (internal preview only)**: Built explicitly by `npm run build:clinical-preview` into `apps/web/dist-clinical-preview` (or served locally via `npm run dev:clinical-preview` / `npm run preview:clinical-preview`). Includes development-only calculators on synthetic data with their development-only notice intact.
+
+Optional nonsecret reader identifiers (`VITE_PUBLISHED_DATASETS_ENDPOINT`, `VITE_APPWRITE_PROJECT_ID`, `VITE_APPWRITE_PUBLISHED_BUCKET_ID`) may be set together and are validated but unused while mock mode is the only mode. No account, anonymous Auth session or cloud key exists in this milestone. Additional `VITE_*` keys, other mode values, unsupported release profiles, conflicting mode/env profile combinations, partial reader identifiers and credential-shaped values fail startup/build validation without printing values. All frontend variables are public: never put secrets in them. `.env`/local variants remain ignored.
 
 Bootstrap validates configuration with Zod, injects a synthetic `BootstrapInfoProvider`, and renders an accessible error when runtime configuration is invalid. The provider supplies only a development label and unavailable-reference status. It supplies no fabricated medications, interactions or clinical facts. Tests substitute it through the domain contract without credentials. See [package boundaries](../packages/README.md).
 

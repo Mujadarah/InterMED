@@ -55,9 +55,8 @@ function effectiveHeaders(
   );
 }
 
-/** Gzip budgets are baseline measurements plus roughly 15%, rounded up to 100 bytes. */
+/** Gzip budgets for the public `reference` build (excludes CalculatorsPage at compile time). */
 const gzipBudgets = {
-  'CalculatorsPage-[hash].js': 3_600,
   'MedicationDetailPage-[hash].js': 4_800,
   'MedicationSearchPage-[hash].js': 4_000,
   'dexie-vendor-[hash].js': 35_700,
@@ -200,6 +199,14 @@ it('enforces per-asset and total gzip budgets for chunks, CSS and the worker', a
     totalGzipBytes,
     `Total gzip for emitted JavaScript/CSS and sw.js is ${totalGzipBytes} bytes, exceeding its ${totalGzipBudgetBytes}-byte budget by ${totalOverageBytes} bytes`,
   ).toBeLessThanOrEqual(totalGzipBudgetBytes);
+});
+
+it('excludes CalculatorsPage and keeps the reference shell within the 16-asset precache budget', async () => {
+  const { assets, release } = await buildShell();
+  expect(assets.some((asset) => /CalculatorsPage/i.test(asset.name))).toBe(
+    false,
+  );
+  expect(release.assets.length).toBeLessThanOrEqual(16);
 });
 
 it('precaches every emitted JavaScript and CSS asset', async () => {

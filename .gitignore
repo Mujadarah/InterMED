@@ -1,6 +1,7 @@
 # Web build and test outputs
 node_modules/
 dist/
+dist-clinical-preview/
 coverage/
 playwright-report/
 test-results/

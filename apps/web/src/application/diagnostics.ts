@@ -1,9 +1,23 @@
-import type {
-  DatasetUpdateState,
-  FormulaMetadata,
-  PendingFormulaApproval,
-} from '@intermed/domain';
+import type { DatasetUpdateState } from '@intermed/domain';
+import type { ReleaseProfile } from '../config';
 import type { ShellState } from './shell';
+
+export interface DiagnosticFormulaReviewStatus {
+  readonly status: string;
+  readonly reviewer: string;
+  readonly reviewedAt: string;
+}
+
+export interface DiagnosticFormulaSummary {
+  readonly formulaId: string;
+  readonly formulaVersion: string;
+  readonly reviewStatus: string | DiagnosticFormulaReviewStatus;
+}
+
+export interface DiagnosticPendingApprovalSummary {
+  readonly formulaId: string;
+  readonly formulaVersion: string;
+}
 
 export interface DiagnosticsStorage {
   readonly usageBytes: number | null;
@@ -13,15 +27,14 @@ export interface DiagnosticsStorage {
 export interface DiagnosticsSources {
   readonly shellRevision: string;
   readonly runtimeMode: string;
+  readonly releaseProfile?: ReleaseProfile;
   /** Schema supported by this app, not an assertion that storage opened. */
   readonly schemaVersion: number | null;
   readonly shellState: ShellState;
   readonly datasetState: DatasetUpdateState;
-  readonly formulas: readonly Pick<
-    FormulaMetadata,
-    'formulaId' | 'formulaVersion' | 'reviewStatus'
-  >[];
-  readonly pendingApprovals: readonly PendingFormulaApproval[];
+  /** Supplied only in clinical-preview builds; omitted in reference builds. */
+  readonly formulas?: readonly DiagnosticFormulaSummary[];
+  readonly pendingApprovals?: readonly DiagnosticPendingApprovalSummary[];
   readonly storage: DiagnosticsStorage;
   readonly userAgent: string;
   readonly generatedAt: string;
@@ -38,7 +51,10 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
     Number.isFinite(elapsed) && elapsed >= 0
       ? Math.floor(elapsed / 86_400_000)
       : null;
-  const formulas = sources.formulas.map((formula) => ({
+  const includeClinical =
+    sources.formulas !== undefined || sources.pendingApprovals !== undefined;
+  const pendingApprovals = sources.pendingApprovals ?? [];
+  const formulas = (sources.formulas ?? []).map((formula) => ({
     formulaId: formula.formulaId,
     formulaVersion: formula.formulaVersion,
     reviewStatus:
@@ -49,19 +65,22 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
             reviewer: formula.reviewStatus.reviewer,
             reviewedAt: formula.reviewStatus.reviewedAt,
           },
-    pendingApprovalCount: sources.pendingApprovals.filter(
+    pendingApprovalCount: pendingApprovals.filter(
       (approval) =>
         approval.formulaId === formula.formulaId &&
         approval.formulaVersion === formula.formulaVersion,
     ).length,
   }));
-  return {
+  const baseReport = {
     format: 'intermed-diagnostics' as const,
     version: 1 as const,
     generatedAt: sources.generatedAt,
     app: {
       shellRevision: sources.shellRevision,
       runtimeMode: sources.runtimeMode,
+      ...(sources.releaseProfile
+        ? { releaseProfile: sources.releaseProfile }
+        : {}),
     },
     shell: {
       availability: sources.shellState.availability,
@@ -86,14 +105,18 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
           }
         : null,
     },
-    calculators: {
-      formulas,
-      pendingApprovalCount: formulas.reduce(
-        (total, formula) => total + formula.pendingApprovalCount,
-        0,
-      ),
-    },
-    interactionProvider: 'no approved provider' as const,
+    ...(includeClinical
+      ? {
+          calculators: {
+            formulas,
+            pendingApprovalCount: formulas.reduce(
+              (total, formula) => total + formula.pendingApprovalCount,
+              0,
+            ),
+          },
+          interactionProvider: 'no approved provider' as const,
+        }
+      : {}),
     storage: {
       usageBytes: finiteBytes(sources.storage.usageBytes),
       quotaBytes: finiteBytes(sources.storage.quotaBytes),
@@ -101,6 +124,7 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
     },
     userAgent: sources.userAgent,
   };
+  return baseReport;
 }
 
 export type DiagnosticsReport = ReturnType<typeof buildDiagnosticsReport>;
@@ -117,11 +141,34 @@ function textValue(value: unknown): string {
 /** Human-readable plain text of the same allowlisted snapshot as the JSON. */
 export function diagnosticsText(report: DiagnosticsReport): string {
   const dataset = report.localStore.activeDataset;
+  const clinicalLines: (readonly [string, unknown])[] = report.calculators
+    ? [
+        [
+          'Calculator pending component approvals',
+          report.calculators.pendingApprovalCount,
+        ],
+        ...report.calculators.formulas.map(
+          (formula) =>
+            [
+              'Calculator ' + formula.formulaId,
+              {
+                formulaVersion: formula.formulaVersion,
+                reviewStatus: formula.reviewStatus,
+                pendingApprovalCount: formula.pendingApprovalCount,
+              },
+            ] as const,
+        ),
+        ['Interaction provider', report.interactionProvider ?? 'unavailable'],
+      ]
+    : [];
   const lines: readonly (readonly [string, unknown])[] = [
     ['InterMED diagnostics format version', report.version],
     ['Generated at', report.generatedAt],
     ['App shell revision', report.app.shellRevision],
     ['Runtime mode', report.app.runtimeMode],
+    ...(report.app.releaseProfile
+      ? ([['Release profile', report.app.releaseProfile]] as const)
+      : []),
     ['Shell availability', report.shell.availability],
     ['Shell version', report.shell.version],
     ['Shell update state', report.shell.update],
@@ -137,22 +184,7 @@ export function diagnosticsText(report: DiagnosticsReport): string {
     ['Dataset downloaded at', dataset?.downloadedAt ?? null],
     ['Dataset age (days since download)', dataset?.ageDays ?? null],
     ['Synthetic dataset (not for clinical use)', dataset?.synthetic ?? null],
-    [
-      'Calculator pending component approvals',
-      report.calculators.pendingApprovalCount,
-    ],
-    ...report.calculators.formulas.map(
-      (formula) =>
-        [
-          'Calculator ' + formula.formulaId,
-          {
-            formulaVersion: formula.formulaVersion,
-            reviewStatus: formula.reviewStatus,
-            pendingApprovalCount: formula.pendingApprovalCount,
-          },
-        ] as const,
-    ),
-    ['Interaction provider', report.interactionProvider],
+    ...clinicalLines,
     ['Storage usage (bytes, origin estimate)', report.storage.usageBytes],
     ['Storage quota (bytes, origin estimate)', report.storage.quotaBytes],
     ['Storage persisted', report.storage.persisted],
