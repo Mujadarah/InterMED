@@ -243,6 +243,13 @@ export function CalculatorsPage() {
     setResult(null);
   }
 
+  function clearInputs() {
+    setRawValues({});
+    setUnits({});
+    setSelections({});
+    setResult(null);
+  }
+
   function selectCalculator(next: CalculatorId) {
     if (next === calculatorId) return;
     // Never reinterpret an entered value under a different unit. The rule
@@ -334,88 +341,139 @@ export function CalculatorsPage() {
       >
         <fieldset className="calculator-choice">
           <legend>Choose a calculator</legend>
-          {CALCULATOR_CHOICES.map((choice) => (
-            <label key={choice.id}>
-              <input
-                type="radio"
-                name="calculator"
-                value={choice.id}
-                checked={calculatorId === choice.id}
-                onChange={() => selectCalculator(choice.id)}
-              />{' '}
-              {choiceLabelFor(choice.label, DEFINITIONS[choice.id])}
-            </label>
-          ))}
+          <div className="calculator-choice-list">
+            {CALCULATOR_CHOICES.map((choice) => (
+              <label key={choice.id}>
+                <input
+                  type="radio"
+                  name="calculator"
+                  value={choice.id}
+                  checked={calculatorId === choice.id}
+                  onChange={() => selectCalculator(choice.id)}
+                />{' '}
+                {choiceLabelFor(choice.label, DEFINITIONS[choice.id])}
+              </label>
+            ))}
+          </div>
         </fieldset>
 
-        {definition.inputs.map((input) => {
-          if (input.kind === 'category') {
-            const helpId = `calculator-${input.id}-help`;
-            const errorId = `calculator-${input.id}-error`;
+        <div className="calculator-fields">
+          {definition.inputs.map((input) => {
+            if (input.kind === 'category') {
+              const helpId = `calculator-${input.id}-help`;
+              const errorId = `calculator-${input.id}-error`;
+              const inputErrors = fieldErrors[input.id];
+              return (
+                <fieldset
+                  key={input.id}
+                  className="calculator-field calculator-category"
+                  aria-invalid={inputErrors ? 'true' : undefined}
+                  aria-describedby={
+                    inputErrors ? `${helpId} ${errorId}` : helpId
+                  }
+                >
+                  <legend>{input.label}</legend>
+                  <div className="calculator-category-options">
+                    {input.options.map((option) => (
+                      <label key={option.id}>
+                        <input
+                          type="radio"
+                          name={`calculator-${input.id}`}
+                          value={option.id}
+                          checked={(selections[input.id] ?? '') === option.id}
+                          aria-describedby={
+                            inputErrors ? `${helpId} ${errorId}` : helpId
+                          }
+                          onChange={() => {
+                            setSelections((previous) => ({
+                              ...previous,
+                              [input.id]: option.id,
+                            }));
+                            clearResult();
+                          }}
+                        />{' '}
+                        {option.label}
+                      </label>
+                    ))}
+                  </div>
+                  <p id={helpId} className="calculator-help">
+                    {helpText(input)}
+                  </p>
+                  {inputErrors && (
+                    <p id={errorId} className="calculator-field-error">
+                      {inputErrors.join(' ')}
+                    </p>
+                  )}
+                </fieldset>
+              );
+            }
+            const fieldId = `calculator-${input.id}`;
+            const helpId = `${fieldId}-help`;
+            const errorId = `${fieldId}-error`;
+            const unitId = `${fieldId}-unit`;
+            const raw = rawValues[input.id] ?? '';
+            const unit = units[input.id] ?? input.canonicalUnit;
             const inputErrors = fieldErrors[input.id];
+            const isUnitError =
+              result?.status === 'unit-error' && Boolean(inputErrors);
             return (
-              <fieldset
-                key={input.id}
-                className="calculator-field calculator-category"
-                aria-invalid={inputErrors ? 'true' : undefined}
-                aria-describedby={inputErrors ? `${helpId} ${errorId}` : helpId}
-              >
-                <legend>{input.label}</legend>
-                {input.options.map((option) => (
-                  <label key={option.id}>
+              <div key={input.id} className="calculator-field">
+                <label htmlFor={fieldId}>{fieldLabelText(input)}</label>
+                {input.allowedUnits.length > 1 ? (
+                  <div className="calculator-value-unit">
                     <input
-                      type="radio"
-                      name={`calculator-${input.id}`}
-                      value={option.id}
-                      checked={(selections[input.id] ?? '') === option.id}
+                      id={fieldId}
+                      type="text"
+                      inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
+                      autoComplete="off"
+                      value={raw}
+                      aria-invalid={
+                        inputErrors && !isUnitError ? 'true' : undefined
+                      }
                       aria-describedby={
                         inputErrors ? `${helpId} ${errorId}` : helpId
                       }
-                      onChange={() => {
-                        setSelections((previous) => ({
+                      onChange={(event) => {
+                        const entered = event.currentTarget.value;
+                        setRawValues((previous) => ({
                           ...previous,
-                          [input.id]: option.id,
+                          [input.id]: entered,
                         }));
                         clearResult();
                       }}
-                    />{' '}
-                    {option.label}
-                  </label>
-                ))}
-                <p id={helpId} className="calculator-help">
-                  {helpText(input)}
-                </p>
-                {inputErrors && (
-                  <p id={errorId} className="calculator-field-error">
-                    {inputErrors.join(' ')}
-                  </p>
-                )}
-              </fieldset>
-            );
-          }
-          const fieldId = `calculator-${input.id}`;
-          const helpId = `${fieldId}-help`;
-          const errorId = `${fieldId}-error`;
-          const unitId = `${fieldId}-unit`;
-          const raw = rawValues[input.id] ?? '';
-          const unit = units[input.id] ?? input.canonicalUnit;
-          const inputErrors = fieldErrors[input.id];
-          const isUnitError =
-            result?.status === 'unit-error' && Boolean(inputErrors);
-          return (
-            <div key={input.id} className="calculator-field">
-              <label htmlFor={fieldId}>{fieldLabelText(input)}</label>
-              {input.allowedUnits.length > 1 ? (
-                <div className="calculator-value-unit">
+                    />
+                    <label className="calculator-unit-label" htmlFor={unitId}>
+                      {unitLabelText(input.id)}
+                    </label>
+                    <select
+                      id={unitId}
+                      value={unit}
+                      aria-invalid={isUnitError ? 'true' : undefined}
+                      aria-describedby={isUnitError ? errorId : undefined}
+                      onChange={(event) => {
+                        const selected = event.currentTarget.value;
+                        setUnits((previous) => ({
+                          ...previous,
+                          [input.id]: selected,
+                        }));
+                        clearResult();
+                      }}
+                    >
+                      {input.allowedUnits.map((allowed) => (
+                        <option key={allowed} value={allowed}>
+                          {allowed}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
                   <input
                     id={fieldId}
                     type="text"
                     inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
                     autoComplete="off"
                     value={raw}
-                    aria-invalid={
-                      inputErrors && !isUnitError ? 'true' : undefined
-                    }
+                    aria-invalid={inputErrors ? 'true' : undefined}
                     aria-describedby={
                       inputErrors ? `${helpId} ${errorId}` : helpId
                     }
@@ -428,64 +486,30 @@ export function CalculatorsPage() {
                       clearResult();
                     }}
                   />
-                  <label className="calculator-unit-label" htmlFor={unitId}>
-                    {unitLabelText(input.id)}
-                  </label>
-                  <select
-                    id={unitId}
-                    value={unit}
-                    aria-invalid={isUnitError ? 'true' : undefined}
-                    aria-describedby={isUnitError ? errorId : undefined}
-                    onChange={(event) => {
-                      const selected = event.currentTarget.value;
-                      setUnits((previous) => ({
-                        ...previous,
-                        [input.id]: selected,
-                      }));
-                      clearResult();
-                    }}
-                  >
-                    {input.allowedUnits.map((allowed) => (
-                      <option key={allowed} value={allowed}>
-                        {allowed}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <input
-                  id={fieldId}
-                  type="text"
-                  inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
-                  autoComplete="off"
-                  value={raw}
-                  aria-invalid={inputErrors ? 'true' : undefined}
-                  aria-describedby={
-                    inputErrors ? `${helpId} ${errorId}` : helpId
-                  }
-                  onChange={(event) => {
-                    const entered = event.currentTarget.value;
-                    setRawValues((previous) => ({
-                      ...previous,
-                      [input.id]: entered,
-                    }));
-                    clearResult();
-                  }}
-                />
-              )}
-              <p id={helpId} className="calculator-help">
-                {helpText(input)}
-              </p>
-              {inputErrors && (
-                <p id={errorId} className="calculator-field-error">
-                  {inputErrors.join(' ')}
+                )}
+                <p id={helpId} className="calculator-help">
+                  {helpText(input)}
                 </p>
-              )}
-            </div>
-          );
-        })}
+                {inputErrors && (
+                  <p id={errorId} className="calculator-field-error">
+                    {inputErrors.join(' ')}
+                  </p>
+                )}
+              </div>
+            );
+          })}
+        </div>
 
-        <button type="submit">Calculate</button>
+        <div className="calculator-actions">
+          <button type="submit">Calculate</button>
+          <button
+            type="button"
+            className="calculator-reset"
+            onClick={clearInputs}
+          >
+            Clear inputs
+          </button>
+        </div>
       </form>
 
       <section className="calculator-result" aria-label="Calculation result">
