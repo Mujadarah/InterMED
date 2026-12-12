@@ -2,10 +2,11 @@ import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { MEDICATION_CATALOGUE_SCHEMA_VERSION } from '@intermed/domain';
 import type { DatasetStoreEvent } from './events';
-import type { DatasetWriterLock } from './locks';
+import type { DatasetWriterLock, WriterLease } from './locks';
 import type { GenerationRecord } from './schema';
 import { STALE_STAGING_MS } from './store';
 import { SYNTHETIC_DATASET } from './synthetic-bundle';
+import { STAGING_CHUNK_SIZE } from './update-pipeline';
 import {
   bundle,
   fakePublishedSource,
@@ -775,3 +776,268 @@ it('applies the manifest compatibility checks to the embedded version too', asyn
     ),
   ).toEqual({ ok: false, reason: 'incompatible-schema' });
 });
+
+/** Build a multi-chunk synthetic bundle exceeding STAGING_CHUNK_SIZE. */
+async function multiChunkBundle(label: string, productCount: number) {
+  const ingredients = [{ key: 'AI-CHUNK-001', name: 'Chunkium' }];
+  const products = Array.from({ length: productCount }, (_, index) => {
+    const suffix = index.toString().padStart(4, '0');
+    return {
+      key: `SP-CHUNK-${suffix}`,
+      name: `Chunkmed ${suffix}`,
+      ingredientKeys: ['AI-CHUNK-001'],
+    };
+  });
+  return bundle(label, { products, ingredients });
+}
+
+it('stages large stores in chunks, revalidates and renews the lease on every chunk, and preserves onStaged', async () => {
+  const productCount = STAGING_CHUNK_SIZE * 2 + 123;
+  const expectedProductChunks = Math.ceil(productCount / STAGING_CHUNK_SIZE);
+  const large = await multiChunkBundle('chunked', productCount);
+
+  const name = uniqueName();
+  const clock = testClock();
+  const marker = await testMarkerLock(name, clock.now, { ttlMs: 60_000 });
+  let revalidations = 0;
+  const observedExpiresAt: number[] = [];
+
+  const instrumentedLock: DatasetWriterLock = {
+    withExclusiveUpdate: (work) =>
+      marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
+        const wrappedLease: WriterLease = {
+          ...innerLease,
+          revalidate: async (table) => {
+            revalidations += 1;
+            // Advance the simulated clock on every chunk transaction so each
+            // revalidation demonstrably extends the marker lock TTL.
+            clock.tick(1_000);
+            const ok = await innerLease.revalidate(table);
+            const record = await table.get('writer-lock');
+            if (record) observedExpiresAt.push(record.expiresAt);
+            return ok;
+          },
+        };
+        return work(wrappedLease);
+      }),
+  };
+
+  const stagedEvents: Array<{ store: string; count: number }> = [];
+  const store = testStore({
+    name,
+    now: clock.now,
+    lock: instrumentedLock,
+    onStaged: ({ store: storeName, count }) => {
+      stagedEvents.push({ store: storeName, count });
+    },
+  });
+
+  const state = await store.updates.stageAndActivate(
+    large.manifest,
+    large.text,
+  );
+  expect(state).toMatchObject({
+    status: 'ready',
+    generation: { generationId: large.generationId },
+  });
+
+  // 4 stores (atcCodes, products, productIngredients, documents) each have
+  // `expectedProductChunks` chunks, 6 smaller stores have 1 chunk each, plus
+  // generation creation, staging->staged completion, and pointer activation.
+  const expectedMinRevalidations = expectedProductChunks * 4 + 6 + 3;
+  expect(revalidations).toBeGreaterThanOrEqual(expectedMinRevalidations);
+  expect(observedExpiresAt.length).toBe(revalidations);
+  expect(observedExpiresAt[observedExpiresAt.length - 1]!).toBeGreaterThan(
+    observedExpiresAt[0]!,
+  );
+
+  // `onStaged` still fires once per store with the full store count.
+  expect(stagedEvents).toHaveLength(10);
+  expect(stagedEvents.find((event) => event.store === 'products')).toEqual({
+    store: 'products',
+    count: productCount,
+  });
+
+  const reader = (await store.openReader())!;
+  expect(await reader.productIds()).toHaveLength(productCount);
+  reader.release();
+  store.close();
+  marker.db.close();
+});
+
+it('aborts mid-chunk when the writer lease is lost and keeps the active generation intact', async () => {
+  const productCount = STAGING_CHUNK_SIZE * 2 + 50;
+  const alpha = await bundle('alpha-prior');
+  const beta = await multiChunkBundle('beta-lease-lost', productCount);
+
+  const name = uniqueName();
+  const clock = testClock();
+  const marker = await testMarkerLock(name, clock.now, { ttlMs: 60_000 });
+  let chunkCalls = 0;
+  let forceLose = false;
+
+  const instrumentedLock: DatasetWriterLock = {
+    withExclusiveUpdate: (work) =>
+      marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
+        const wrappedLease: WriterLease = {
+          ...innerLease,
+          revalidate: async (table) => {
+            if (forceLose) {
+              chunkCalls += 1;
+              // Allow generation record creation and the first few chunks, then
+              // simulate another writer taking over the lease mid-store.
+              if (chunkCalls >= 8) return false;
+            }
+            return innerLease.revalidate(table);
+          },
+        };
+        return work(wrappedLease);
+      }),
+  };
+
+  const store = testStore({ name, now: clock.now, lock: instrumentedLock });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  forceLose = true;
+  const state = await store.updates.stageAndActivate(beta.manifest, beta.text);
+  expect(state).toMatchObject({
+    status: 'update-failed',
+    reason: 'writer-busy',
+    generation: { generationId: alpha.generationId },
+  });
+  const reader = (await store.openReader())!;
+  expect(reader.generationId).toBe(alpha.generationId);
+  reader.release();
+  store.close();
+  marker.db.close();
+});
+
+it('aborts mid-chunk on concurrent clearAllLocalData and leaves no orphaned rows', async () => {
+  const productCount = STAGING_CHUNK_SIZE + 25;
+  const beta = await multiChunkBundle('beta-cleared-midchunk', productCount);
+
+  const name = uniqueName();
+  const clock = testClock();
+  const marker = await testMarkerLock(name, clock.now, { ttlMs: 60_000 });
+  const clearer = testStore({ name, now: clock.now });
+  let clearPending = false;
+  let clearDone: Promise<unknown> | null = null;
+  let revalidationCount = 0;
+
+  // Intercept the event-loop yield right after chunk 1 of `products` commits
+  // so `clearAllLocalData` completes deterministically before chunk 2 begins.
+  const realSetTimeout = globalThis.setTimeout;
+  const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    callback: () => void,
+    ms?: number,
+  ) => {
+    if (clearPending) {
+      clearPending = false;
+      clock.tick(61_000);
+      clearDone = clearer.preferences.clearAllLocalData();
+      void clearDone.then(() => {
+        realSetTimeout(callback, 0);
+      });
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(callback, ms);
+  }) as typeof setTimeout);
+
+  const instrumentedLock: DatasetWriterLock = {
+    withExclusiveUpdate: (work) =>
+      marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
+        const wrappedLease: WriterLease = {
+          ...innerLease,
+          revalidate: async (table) => {
+            revalidationCount += 1;
+            const ok = await innerLease.revalidate(table);
+            // 1 (create) + 5 (1-row stores) + 2 (atcCodes) + 1 (ingredients) + 1 (products chunk 1) = 10
+            if (revalidationCount === 10) clearPending = true;
+            return ok;
+          },
+        };
+        return work(wrappedLease);
+      }),
+  };
+
+  const store = testStore({ name, now: clock.now, lock: instrumentedLock });
+  try {
+    const state = await store.updates.stageAndActivate(
+      beta.manifest,
+      beta.text,
+    );
+    expect(await clearDone).toEqual({ status: 'cleared' });
+    expect(state).toMatchObject({
+      status: 'update-failed',
+      reason: 'local-data-cleared',
+    });
+    expect(await marker.db.generations.get(beta.generationId)).toBeUndefined();
+    expect(
+      await marker.db.products
+        .where('generationId')
+        .equals(beta.generationId)
+        .count(),
+    ).toBe(0);
+  } finally {
+    timeoutSpy.mockRestore();
+    store.close();
+    clearer.close();
+    marker.db.close();
+  }
+}, 15_000);
+
+it('aborts mid-chunk on QuotaExceededError, cleans up partial rows, and preserves the active generation', async () => {
+  const productCount = STAGING_CHUNK_SIZE + 25;
+  const alpha = await bundle('alpha-quota-prior');
+  const beta = await multiChunkBundle('beta-quota-midchunk', productCount);
+
+  const name = uniqueName();
+  const clock = testClock();
+  const marker = await testMarkerLock(name, clock.now, { ttlMs: 60_000 });
+  let revalidationCount = 0;
+  let failOnQuota = false;
+
+  const instrumentedLock: DatasetWriterLock = {
+    withExclusiveUpdate: (work) =>
+      marker.lock.withExclusiveUpdate((innerLease: WriterLease) => {
+        const wrappedLease: WriterLease = {
+          ...innerLease,
+          revalidate: async (table) => {
+            if (failOnQuota) {
+              revalidationCount += 1;
+              // Fail midway through chunked staging (chunk 2 of products) with QuotaExceededError.
+              if (revalidationCount === 11) {
+                throw Object.assign(new Error('Synthetic mid-chunk quota'), {
+                  name: 'QuotaExceededError',
+                });
+              }
+            }
+            return innerLease.revalidate(table);
+          },
+        };
+        return work(wrappedLease);
+      }),
+  };
+
+  const store = testStore({ name, now: clock.now, lock: instrumentedLock });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  failOnQuota = true;
+  const state = await store.updates.stageAndActivate(beta.manifest, beta.text);
+  expect(state).toMatchObject({
+    status: 'storage-quota',
+    generation: { generationId: alpha.generationId },
+  });
+  expect(await marker.db.generations.get(beta.generationId)).toBeUndefined();
+  expect(
+    await marker.db.products
+      .where('generationId')
+      .equals(beta.generationId)
+      .count(),
+  ).toBe(0);
+  const reader = (await store.openReader())!;
+  expect(reader.generationId).toBe(alpha.generationId);
+  reader.release();
+  store.close();
+  marker.db.close();
+}, 15_000);
