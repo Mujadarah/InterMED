@@ -762,7 +762,6 @@ export function createPublishBridge(options) {
     const targetFileId = bundleFileId(sha256, versionId);
     return publicBundleDownloadUrl(targetFileId);
   }
-  const publicBaseUrl = `${TRUSTED_ENDPOINT}/storage/buckets/${BUCKETS.published}/files`;
   let activeLease = null;
 
   /** Require the nonempty lease token currently held by this bridge. */
@@ -791,7 +790,6 @@ export function createPublishBridge(options) {
     readBaseline: shared.readBaseline,
     publicationTimestamp,
     resolvePublicUrl,
-    publicBaseUrl,
     /** Read private candidate bytes by canonical ID; return null only when missing. */
     async readCandidate(versionId) {
       return downloadOrNull(BUCKETS.logs, candidateFileId(sha256, versionId));

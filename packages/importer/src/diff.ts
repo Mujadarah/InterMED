@@ -33,7 +33,7 @@ function semanticRow(row: object): Record<string, unknown> {
 }
 
 /** Stable product key: source key plus source product id. */
-export function productKey(product: MedicationProduct): string {
+function productKey(product: MedicationProduct): string {
   return `${product.sourceId}\u001f${product.sourceProductId}`;
 }
 

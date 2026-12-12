@@ -8,23 +8,12 @@
 export const RESPONSE_CODES = Object.freeze({
   methodNotAllowed: 'method-not-allowed',
   runtimeCredentialMissing: 'runtime-credential-missing',
-  runtimeContextRejected: 'runtime-context-rejected',
   envelopeInvalid: 'envelope-invalid',
-  publicationDisabled: 'publication-disabled',
-  operationUnknown: 'operation-unknown',
-  operationRejected: 'operation-rejected',
-  publicationBusy: 'publication-busy',
-  publicationCollision: 'publication-collision',
-  staleBaseline: 'stale-baseline',
   backendError: 'backend-error',
   operationFailed: 'operation-failed',
-  staged: 'staged',
-  quarantined: 'quarantined',
-  published: 'published',
-  alreadyPublished: 'already-published',
 });
 
-export const SAFE_EVENT_NAMES = Object.freeze([
+const SAFE_EVENT_NAMES = Object.freeze([
   'request-rejected',
   'publication-disabled',
   'operation-unknown',
@@ -39,7 +28,6 @@ export const SAFE_EVENT_NAMES = Object.freeze([
   'backend-error',
   'operation-failed',
   'core-log',
-  'lock-release-failed',
 ]);
 
 const REF_LENGTH = 12;
