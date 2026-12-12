@@ -99,6 +99,7 @@ it('matches canonicalJson reference across nested objects, arrays, numbers, omit
     'Mărinox Șintetica Țiplex \u{1F48A}',
     'line1\n"quoted"\t\\slash\\\u0007\ud800',
     [1, undefined, null, 'two', { z: 1, a: undefined, m: [true, false] }],
+    { nested: { 10: 'ten', 2: 'two', '02': 'not an array index', a: 0 } },
     {
       zeta: 'last',
       alpha: {

@@ -80,6 +80,35 @@ class Fnv1a64 {
   }
 }
 
+/**
+ * Match the legacy JSON.stringify traversal: array-index keys come first in
+ * numeric order, then ordinary keys in lexicographic order. The legacy copy
+ * into an ordinary object never emitted a prototype assignment as an own key.
+ */
+function canonicalObjectKeys(value: Record<string, unknown>): string[] {
+  const keys = Object.keys(value);
+  let indexEnd = 0;
+  while (indexEnd < keys.length) {
+    const key = keys[indexEnd]!;
+    const index = Number(key);
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= 0xffffffff ||
+      String(index) !== key
+    ) {
+      break;
+    }
+    indexEnd += 1;
+  }
+  return keys.slice(0, indexEnd).concat(
+    keys
+      .slice(indexEnd)
+      .filter((key) => key !== '__proto__')
+      .sort(),
+  );
+}
+
 function hashCanonicalValue(hasher: Fnv1a64, value: unknown): void {
   if (value === null || isOmittedInJson(value)) {
     hasher.updateText('null');
@@ -109,7 +138,7 @@ function hashCanonicalValue(hasher: Fnv1a64, value: unknown): void {
   }
   if (isRecord(value)) {
     hasher.updateCodePoint(0x7b); // {
-    const keys = Object.keys(value).sort();
+    const keys = canonicalObjectKeys(value);
     let first = true;
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index]!;
@@ -157,7 +186,7 @@ function writeCanonicalValue(parts: string[], value: unknown): void {
   }
   if (isRecord(value)) {
     parts.push('{');
-    const keys = Object.keys(value).sort();
+    const keys = canonicalObjectKeys(value);
     let first = true;
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index]!;
@@ -174,7 +203,7 @@ function writeCanonicalValue(parts: string[], value: unknown): void {
   parts.push(JSON.stringify(value) ?? 'null');
 }
 
-/** Stable JSON for fingerprints. Key order is lexicographic and arrays keep their order. */
+/** Stable JSON for fingerprints. Objects follow legacy key order and arrays keep their order. */
 export function canonicalJson(value: unknown): string {
   const parts: string[] = [];
   writeCanonicalValue(parts, value);
