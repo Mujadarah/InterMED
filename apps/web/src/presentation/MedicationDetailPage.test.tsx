@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -768,8 +775,10 @@ it('updates document.title across loading, success, empty commercialName, not-fo
   expect(
     await screen.findByRole('heading', { name: 'Not provided by source' }),
   ).toBeVisible();
-  expect(globalThis.document.title).toBe(
-    'Medication detail · InterMED · Development',
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Medication detail · InterMED · Development',
+    ),
   );
 
   cleanup();
@@ -777,8 +786,10 @@ it('updates document.title across loading, success, empty commercialName, not-fo
   expect(
     await screen.findByRole('heading', { name: 'Product not found' }),
   ).toBeVisible();
-  expect(globalThis.document.title).toBe(
-    'Product not found · InterMED · Development',
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Product not found · InterMED · Development',
+    ),
   );
 
   cleanup();
@@ -804,7 +815,9 @@ it('updates document.title across loading, success, empty commercialName, not-fo
       name: 'Medication detail is temporarily unavailable',
     }),
   ).toBeVisible();
-  expect(globalThis.document.title).toBe(
-    'Medication detail unavailable · InterMED · Development',
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Medication detail unavailable · InterMED · Development',
+    ),
   );
 });
