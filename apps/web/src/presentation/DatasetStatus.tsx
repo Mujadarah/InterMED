@@ -155,13 +155,15 @@ export function DatasetStatus({
       data-dataset-state={state.status}
     >
       <h2 id="dataset-status-title">Local medication dataset</h2>
-      <p role="status" aria-live="polite">
-        {summaryText
-          ? upToDate
-            ? `${summaryText} The active dataset is already up to date.`
-            : summaryText
-          : ''}
-      </p>
+      <div role="status" aria-live="polite">
+        {summaryText && (
+          <p>
+            {upToDate
+              ? `${summaryText} The active dataset is already up to date.`
+              : summaryText}
+          </p>
+        )}
+      </div>
       {failure && <p role="alert">{failure}</p>}
       {action && (
         <div className="dataset-status-actions">
