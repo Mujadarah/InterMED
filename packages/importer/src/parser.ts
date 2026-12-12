@@ -5,9 +5,7 @@ import { foldLegacyCedilla } from '@intermed/domain';
  * hashed into the generation identity, so one raw snapshot under one config can
  * never decode into two different candidates.
  */
-export const SUPPORTED_ENCODINGS = ['utf-8', 'windows-1250'] as const;
-
-export type SupportedEncoding = (typeof SUPPORTED_ENCODINGS)[number];
+export type SupportedEncoding = 'utf-8' | 'windows-1250';
 
 /** Canonical encoding name, or null when the encoding is not supported. */
 export function canonicalEncodingName(value: string): SupportedEncoding | null {
