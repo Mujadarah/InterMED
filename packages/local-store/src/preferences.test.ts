@@ -839,6 +839,90 @@ it('merges duplicates idempotently while keeping existing records and timestamps
   ).toBe(existing.createdAt);
 });
 
+it.each(['active generation lookup', 'reconciliation'] as const)(
+  'keeps committed favorites after a failed %s and verifies them on retry',
+  async (failure) => {
+    const clock = testClock();
+    const onMaintenance = vi.fn();
+    const store = testStore({ now: clock.now, onMaintenance });
+    const alpha = await bundle('alpha');
+    await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+    const missingId = deriveStableId(
+      'MedicationProduct',
+      'synthetic-source',
+      'SP-MISSING',
+    );
+    if (!missingId.ok) throw new Error('Could not derive synthetic id');
+    const existing = await store.preferences.addFavorite({
+      productId: missingId.id,
+      lastKnownDisplayName: 'Previously saved medication',
+      lastKnownDatasetVersionId: null,
+    });
+    const tombstones = await store.preferences.listProductTombstones();
+    expect(tombstones).toHaveLength(1);
+    clock.tick(1_000);
+
+    const restored = {
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    };
+    const backup = [
+      restored,
+      { productId: existing.productId, createdAt: restored.createdAt },
+    ];
+    const originalGet = IDBObjectStore.prototype.get;
+    const getSpy = vi.spyOn(IDBObjectStore.prototype, 'get');
+    if (failure === 'active generation lookup') {
+      getSpy.mockImplementation(function (this: IDBObjectStore, key) {
+        if (this.name === 'generations')
+          throw new Error('Synthetic generation lookup failure');
+        return originalGet.call(this, key);
+      });
+    } else {
+      onMaintenance.mockRejectedValueOnce(
+        new Error('Synthetic reconciliation failure'),
+      );
+    }
+
+    try {
+      await expect(store.preferences.restoreFavorites(backup)).resolves.toEqual(
+        {
+          status: 'saved-unverified',
+          addedCount: 1,
+          existingCount: 1,
+        },
+      );
+      expect(await store.preferences.listFavorites()).toEqual([
+        {
+          ...restored,
+          lastKnownDisplayName: 'Saved medication (SP-FICTIVOL)',
+          lastKnownDatasetVersionId: null,
+          status: 'unresolved',
+        },
+        existing,
+      ]);
+    } finally {
+      getSpy.mockRestore();
+    }
+
+    await expect(store.preferences.restoreFavorites(backup)).resolves.toEqual({
+      status: 'restored',
+      addedCount: 0,
+      existingCount: 2,
+    });
+    expect(await store.preferences.listFavorites()).toEqual([
+      {
+        ...restored,
+        lastKnownDisplayName: 'Fictivol alpha',
+        lastKnownDatasetVersionId: alpha.generationId,
+        status: 'available',
+      },
+      existing,
+    ]);
+    expect(await store.preferences.listProductTombstones()).toEqual(tombstones);
+  },
+);
+
 it('refuses restoreFavorites while another tab holds the writer lock', async () => {
   const name = uniqueName();
   let reached: () => void = () => {};

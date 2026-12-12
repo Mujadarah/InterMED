@@ -336,3 +336,48 @@ it('explains writer-busy when another tab prevents restoring favorites', async (
     'Another tab is updating local data, so favorites were not restored.',
   );
 });
+
+it.each<{
+  scenario: string;
+  restoreFavorites: PreferencesService['restoreFavorites'];
+  message: string;
+}>([
+  {
+    scenario: 'favorites were saved but availability verification failed',
+    restoreFavorites: async () => ({
+      status: 'saved-unverified',
+      addedCount: 1,
+      existingCount: 0,
+    }),
+    message:
+      'Favorites were saved in this browser, but their availability could not be verified. Restore the same backup to try again.',
+  },
+  {
+    scenario: 'the write failed',
+    restoreFavorites: async () => {
+      throw new Error('Synthetic write failure');
+    },
+    message:
+      'Favorites could not be restored in this browser. No favorites were changed.',
+  },
+])('reports when $scenario', async ({ restoreFavorites, message }) => {
+  const user = userEvent.setup();
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ restoreFavorites })}
+    />,
+  );
+  await user.upload(
+    screen.getByLabelText('Choose InterMED preferences backup file'),
+    new File(['{}'], 'backup.json', { type: 'application/json' }),
+  );
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Restore medication favorites?',
+  });
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Restore favorites' }),
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(message);
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});

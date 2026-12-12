@@ -124,6 +124,12 @@ export function LocalPreferencesSettings({
         );
         return;
       }
+      if (result.status === 'saved-unverified') {
+        setError(
+          'Favorites were saved in this browser, but their availability could not be verified. Restore the same backup to try again.',
+        );
+        return;
+      }
       setStatus(
         formatRestoreSuccessMessage(result.addedCount, result.existingCount),
       );
@@ -131,7 +137,7 @@ export function LocalPreferencesSettings({
       setConfirmation(null);
       setRestorePreview(null);
       setError(
-        'Favorites could not be restored in this browser. Existing favorites were not changed.',
+        'Favorites could not be restored in this browser. No favorites were changed.',
       );
     }
   }

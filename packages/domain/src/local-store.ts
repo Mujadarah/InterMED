@@ -321,11 +321,12 @@ export interface RestoreFavoriteInput {
 /**
  * Outcome of restoring medication favorites from a local backup.
  * Restoring is a writer operation and is refused while another tab holds the
- * dataset writer lock; nothing is written then.
+ * dataset writer lock; nothing is written then. 'saved-unverified' means the
+ * merge committed, but checking availability against the local dataset failed.
  */
 export type RestoreFavoritesResult =
   | {
-      readonly status: 'restored';
+      readonly status: 'restored' | 'saved-unverified';
       readonly addedCount: number;
       readonly existingCount: number;
     }
@@ -346,8 +347,9 @@ export interface LocalPreferencesStore {
   /**
    * Atomically and idempotently merge medication favorites from a validated
    * local backup under the dataset writer lock. Existing favorites and their
-   * timestamps are kept untouched; restored entries are reconciled when an
-   * active generation exists and otherwise remain unresolved (not checkable).
+   * timestamps are preserved by the merge. Unresolved entries from the backup
+   * are checked against the active generation, including on repeated restores.
+   * With no active generation, they remain unresolved (not checkable).
    */
   restoreFavorites(
     favorites: readonly RestoreFavoriteInput[],

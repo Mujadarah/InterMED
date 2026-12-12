@@ -121,7 +121,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
    * one read-modify-write transaction (Greptile review fix G5), per-item
    * failures isolated (Codacy review fix 3).
    */
-  async function reconcilePreferences(generationId: string): Promise<void> {
+  async function reconcilePreferences(
+    generationId: string,
+    restoredIds?: ReadonlySet<MedicationProductId>,
+  ): Promise<void> {
     await deps.onMaintenance?.({
       kind: 'preference-reconciliation',
       generationId,
@@ -142,6 +145,12 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         if (active !== generationId) return;
         const favorites = await transaction.favorites.toArray();
         for (const favorite of favorites) {
+          if (
+            restoredIds &&
+            (!restoredIds.has(favorite.productId) ||
+              favorite.status !== 'unresolved')
+          )
+            continue;
           // One product's failure must never stop the others (Codacy item 3).
           try {
             // Stable product id lookup: a favorite is never remapped.
@@ -175,9 +184,9 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
             if (isQuotaError(error)) quotaFailure = true;
           }
         }
-        // Only a complete run marks the generation reconciled; a partial one
-        // is left for the retry (Codacy item 3, Greptile review fix G6).
-        if (failures.length === 0)
+        // A backup checks only its own unresolved entries. Only a successful
+        // full run can mark reconciliation complete for the generation.
+        if (!restoredIds && failures.length === 0)
           await transaction.meta.update('dataset-state', {
             reconciledGenerationId: generationId,
           });
@@ -234,14 +243,18 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
           async (transaction) => {
             if (!(await lease.revalidate(transaction.writerLock))) return null;
             const existing = await transaction.favorites.toArray();
-            const existingIds = new Set(
-              existing.map((entry) => entry.productId),
+            const existingById = new Map(
+              existing.map((entry) => [entry.productId, entry]),
             );
+            const unresolvedIds = new Set<MedicationProductId>();
             let addedCount = 0;
             let existingCount = 0;
             for (const item of normalized) {
-              if (existingIds.has(item.productId)) {
+              const saved = existingById.get(item.productId);
+              if (saved) {
                 existingCount += 1;
+                if (saved.status === 'unresolved')
+                  unresolvedIds.add(item.productId);
                 continue;
               }
               const entry: FavoriteEntry = {
@@ -252,24 +265,26 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
                 status: 'unresolved',
               };
               await transaction.favorites.add(entry);
-              existingIds.add(item.productId);
+              unresolvedIds.add(item.productId);
               addedCount += 1;
             }
-            return { addedCount, existingCount };
+            return { addedCount, existingCount, unresolvedIds };
           },
         ),
       );
       if (!outcome.ok || outcome.value === null)
         return { status: 'refused', reason: 'writer-busy' };
-      if (outcome.value.addedCount > 0) {
-        const record = await deps.currentGenerationRecord();
-        if (record) await reconcilePreferences(record.generationId);
+      const { addedCount, existingCount, unresolvedIds } = outcome.value;
+      if (unresolvedIds.size > 0) {
+        try {
+          const record = await deps.currentGenerationRecord();
+          if (record)
+            await reconcilePreferences(record.generationId, unresolvedIds);
+        } catch {
+          return { status: 'saved-unverified', addedCount, existingCount };
+        }
       }
-      return {
-        status: 'restored',
-        addedCount: outcome.value.addedCount,
-        existingCount: outcome.value.existingCount,
-      };
+      return { status: 'restored', addedCount, existingCount };
     },
     listRecentSearches: async () => {
       await deps.open();
