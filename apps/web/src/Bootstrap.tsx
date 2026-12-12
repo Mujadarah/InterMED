@@ -1,7 +1,15 @@
-import { mockBootstrapProvider } from '@intermed/data-access';
-import type { DatasetStateSource } from '@intermed/domain';
+import {
+  createAppwritePublishedDatasetReader,
+  mockBootstrapProvider,
+  productionBootstrapProvider,
+} from '@intermed/data-access';
+import type {
+  DatasetStateSource,
+  PublishedBundleLoader,
+} from '@intermed/domain';
 import {
   createLocalDatasetStore,
+  decodeBundleBytes,
   LOCAL_DATASET_SCHEMA_GENERATION,
   type LocalDatasetStore,
 } from '@intermed/local-store';
@@ -20,12 +28,20 @@ import {
   type PreferencesService,
   unavailablePreferencesService,
 } from './application/preferences';
+import {
+  unavailableInteractionService,
+  type InteractionService,
+} from './application/interactions';
 import { createServices } from './application/services';
 import { App } from './presentation/App';
 import { parseConfig } from './config';
-import type { AppConfig } from './config';
+import type { AppConfig, PublishedDatasetConfig } from './config';
 import type { ShellController } from './application/shell';
 import { developmentShell } from './application/shell';
+
+const DEFAULT_PUBLISHED_DATABASE_ID = 'published-datasets';
+const DEFAULT_VERSIONS_TABLE_ID = 'dataset-versions';
+const DEFAULT_BUNDLES_TABLE_ID = 'dataset-bundles';
 
 /**
  * Composition root: the only production module allowed to construct the local
@@ -33,6 +49,7 @@ import { developmentShell } from './application/shell';
  * once per page and never downloads anything by itself.
  */
 let browserDataset: LocalDatasetStore | undefined;
+const productionDatasets = new Map<string, LocalDatasetStore>();
 const medicationSearchServices = new WeakMap<
   LocalDatasetStore,
   MedicationSearchService
@@ -46,7 +63,69 @@ const preferencesServices = new WeakMap<
   PreferencesService
 >();
 
-function browserDatasetStore(): LocalDatasetStore {
+function createPublishedBundleLoader(): PublishedBundleLoader {
+  return {
+    async loadBundle(descriptor) {
+      let response: Response;
+      try {
+        response = await globalThis.fetch(descriptor.url, {
+          method: 'GET',
+          cache: 'no-store',
+        });
+      } catch {
+        return { status: 'unavailable', reason: 'transport-error' };
+      }
+      if (response.status === 404) {
+        return { status: 'absent', reason: 'not-found' };
+      }
+      if (response.status >= 400 && response.status < 500) {
+        return { status: 'unavailable', reason: 'denied' };
+      }
+      if (!response.ok) {
+        return { status: 'unavailable', reason: 'transport-error' };
+      }
+      try {
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        const text = decodeBundleBytes(bytes);
+        if (text === null) {
+          return { status: 'unavailable', reason: 'invalid-response' };
+        }
+        return { status: 'available', text };
+      } catch {
+        return { status: 'unavailable', reason: 'invalid-response' };
+      }
+    },
+  };
+}
+
+function productionDatasetStore(
+  published: PublishedDatasetConfig,
+): LocalDatasetStore {
+  const key = JSON.stringify(published);
+  let store = productionDatasets.get(key);
+  if (!store) {
+    const reader = createAppwritePublishedDatasetReader({
+      endpoint: published.endpoint,
+      projectId: published.projectId,
+      databaseId: published.databaseId ?? DEFAULT_PUBLISHED_DATABASE_ID,
+      versionsTableId: published.versionsTableId ?? DEFAULT_VERSIONS_TABLE_ID,
+      bundlesTableId: published.bundlesTableId ?? DEFAULT_BUNDLES_TABLE_ID,
+      bundleBucketId: published.publishedBucketId,
+      fetchLike: (url, options) => globalThis.fetch(url, options),
+    });
+    store = createLocalDatasetStore({
+      reader,
+      loader: createPublishedBundleLoader(),
+    });
+    productionDatasets.set(key, store);
+  }
+  return store;
+}
+
+function browserDatasetStore(config: AppConfig): LocalDatasetStore {
+  if (config.mode === 'production' && config.publishedDatasets) {
+    return productionDatasetStore(config.publishedDatasets);
+  }
   browserDataset ??= createLocalDatasetStore();
   return browserDataset;
 }
@@ -107,6 +186,7 @@ export function Bootstrap({
   localStore: injectedLocalStore,
   medicationSearch,
   medicationDetail,
+  interactions = unavailableInteractionService,
 }: {
   env: Record<string, unknown>;
   shell?: ShellController;
@@ -114,6 +194,7 @@ export function Bootstrap({
   localStore?: LocalDatasetStore;
   medicationSearch?: MedicationSearchService;
   medicationDetail?: MedicationDetailService;
+  interactions?: InteractionService;
 }) {
   let config: AppConfig;
   try {
@@ -135,7 +216,7 @@ export function Bootstrap({
     );
   }
   const localStore =
-    injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());
+    injectedLocalStore ?? (dataset ? undefined : browserDatasetStore(config));
   const datasetSource = dataset ?? localStore!;
   const searchService =
     medicationSearch ??
@@ -150,16 +231,21 @@ export function Bootstrap({
   const preferencesService = localStore
     ? preferencesFor(localStore)
     : unavailablePreferencesService;
+  const bootstrapProvider =
+    config.mode === 'production'
+      ? productionBootstrapProvider
+      : mockBootstrapProvider;
   return (
     <App
       services={createServices(
         config,
-        mockBootstrapProvider,
+        bootstrapProvider,
         datasetSource,
         searchService,
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        interactions,
       )}
       shell={shell}
     />

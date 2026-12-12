@@ -178,6 +178,16 @@ const rawAtc = z.strictObject({
   classificationVersion: stringField,
 });
 
+const rawProductionAtc = z.strictObject({
+  ...provenance,
+  sourceRecordKey: recordKey,
+  code: text,
+  codeSystem: z.enum(['synthetic-illustrative', 'who-atc', 'anmdmr-atc']),
+  illustrative: z.boolean(),
+  displayName: stringField,
+  classificationVersion: stringField,
+});
+
 const rawForm = z.strictObject({
   ...provenance,
   sourceRecordKey: recordKey,
@@ -227,7 +237,77 @@ const syntheticSourceSchema = z.strictObject({
   regulatoryDocuments: z.array(rawDocument),
 });
 
+const catalogueSourceSchema = z
+  .strictObject({
+    synthetic: z.boolean(),
+    dataSource: rawDataSource,
+    datasetVersion: rawDatasetVersion,
+    products: z.array(rawProduct),
+    activeIngredients: z.array(rawIngredient),
+    medicationIngredients: z.array(rawJoin),
+    atcCodes: z.array(rawProductionAtc),
+    dosageForms: z.array(rawForm),
+    manufacturers: z.array(rawParty),
+    marketingAuthorizationHolders: z.array(rawParty),
+    regulatoryDocuments: z.array(rawDocument),
+  })
+  .superRefine((doc, ctx) => {
+    for (let index = 0; index < doc.atcCodes.length; index += 1) {
+      const atc = doc.atcCodes[index]!;
+      const isSyntheticSystem = atc.codeSystem === 'synthetic-illustrative';
+      if (doc.synthetic) {
+        if (!isSyntheticSystem || atc.illustrative !== true) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['atcCodes', index, 'codeSystem'],
+            message:
+              'Synthetic datasets must use synthetic-illustrative ATC codes marked illustrative.',
+          });
+        }
+      } else if (isSyntheticSystem || atc.illustrative !== false) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['atcCodes', index, 'codeSystem'],
+          message:
+            'Production datasets must use official ATC code systems with illustrative=false.',
+        });
+      }
+    }
+    if (!doc.synthetic) {
+      if (doc.dataSource.rightsStatus !== 'granted') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['dataSource', 'rightsStatus'],
+          message: 'Production datasets require rightsStatus to equal granted.',
+        });
+      }
+      if (doc.dataSource.allowedUses.includes('automated-test')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['dataSource', 'allowedUses'],
+          message:
+            'Production datasets must not declare automated-test in allowedUses.',
+        });
+      }
+      for (let index = 0; index < doc.regulatoryDocuments.length; index += 1) {
+        const regDoc = doc.regulatoryDocuments[index]!;
+        if (
+          regDoc.cachedContentReference.status === 'present' &&
+          regDoc.cacheRightsStatus !== 'permitted'
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['regulatoryDocuments', index, 'cacheRightsStatus'],
+            message:
+              'Cached regulatory document content requires cacheRightsStatus=permitted.',
+          });
+        }
+      }
+    }
+  });
+
 export type SyntheticMedicationSource = z.infer<typeof syntheticSourceSchema>;
+export type CatalogueSourceDocument = z.infer<typeof catalogueSourceSchema>;
 
 export interface SourceValidationIssue {
   readonly code: 'invalid-source-document';
@@ -273,7 +353,7 @@ function asField(field: RawField): FieldState<string> {
 }
 
 function mapSource(
-  raw: SyntheticMedicationSource,
+  raw: SyntheticMedicationSource | CatalogueSourceDocument,
 ): MedicationCatalogueSnapshot {
   const sourceKey = raw.dataSource.sourceKey;
   const versionKey = raw.datasetVersion.version;
@@ -556,6 +636,33 @@ export function validateSyntheticSource(
           code: 'invalid-source-document',
           path: '',
           message: 'The synthetic source could not be mapped.',
+        },
+      ],
+    };
+  }
+}
+
+/**
+ * Validate either a synthetic fixture (`synthetic: true`) or a rights-approved
+ * production catalogue source document (`synthetic: false`, official ATC code
+ * systems, `rightsStatus: 'granted'`). Returns issues instead of throwing.
+ */
+export function validateCatalogueSource(
+  input: unknown,
+): SyntheticValidationResult {
+  try {
+    const parsed = catalogueSourceSchema.safeParse(input);
+    if (!parsed.success)
+      return { ok: false, issues: validationIssues(parsed.error) };
+    return { ok: true, snapshot: mapSource(parsed.data) };
+  } catch {
+    return {
+      ok: false,
+      issues: [
+        {
+          code: 'invalid-source-document',
+          path: '',
+          message: 'The catalogue source could not be mapped.',
         },
       ],
     };

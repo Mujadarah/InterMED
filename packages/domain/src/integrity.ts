@@ -106,9 +106,10 @@ export function validateReferentialIntegrity(
 
 function collect(snapshot: MedicationCatalogueSnapshot): CatalogueIssue[] {
   const issues: CatalogueIssue[] = [];
-  const sourceIds = new Set<string>(
-    snapshot.dataSources.map((item) => item.id),
+  const sourcesById = new Map(
+    snapshot.dataSources.map((item) => [item.id, item]),
   );
+  const sourceIds = new Set<string>(sourcesById.keys());
   const datasetIds = new Set<string>(
     snapshot.datasetVersions.map((item) => item.id),
   );
@@ -481,19 +482,47 @@ function collect(snapshot: MedicationCatalogueSnapshot): CatalogueIssue[] {
   for (const item of snapshot.atcCodes) {
     requireSource('ATCCode', item.id, item.sourceId);
     requireDataset('ATCCode', item.id, item.datasetVersionId);
-    if (
-      item.codeSystem !== 'synthetic-illustrative' ||
-      item.illustrative !== true
-    )
+    const source = sourcesById.get(item.sourceId);
+    const isSyntheticSystem = item.codeSystem === 'synthetic-illustrative';
+    const isOfficialSystem =
+      item.codeSystem === 'who-atc' || item.codeSystem === 'anmdmr-atc';
+    if (isSyntheticSystem) {
+      if (item.illustrative !== true)
+        issues.push(
+          catalogueIssue(
+            'atc-not-illustrative',
+            'ATCCode',
+            item.id,
+            'codeSystem',
+            'Synthetic ATC rows must be marked illustrative.',
+          ),
+        );
+    } else if (isOfficialSystem) {
+      const sourceHasProductionRights =
+        source !== undefined &&
+        source.rightsStatus === 'granted' &&
+        !source.allowedUses.includes('automated-test');
+      if (item.illustrative !== false || !sourceHasProductionRights)
+        issues.push(
+          catalogueIssue(
+            'atc-not-illustrative',
+            'ATCCode',
+            item.id,
+            'codeSystem',
+            'Official ATC rows require a non-synthetic source with granted rights.',
+          ),
+        );
+    } else {
       issues.push(
         catalogueIssue(
           'atc-not-illustrative',
           'ATCCode',
           item.id,
           'codeSystem',
-          'ATC rows in this milestone must stay synthetic and illustrative.',
+          'Unrecognized ATC code system.',
         ),
       );
+    }
   }
 
   for (const item of snapshot.dosageForms) {

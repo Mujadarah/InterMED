@@ -165,3 +165,63 @@ describe('optional public reader identifiers', () => {
       expect(looksLikeCredential(value), value).toBe(false);
   });
 });
+
+describe('production runtime mode configuration', () => {
+  const productionEnv = {
+    VITE_RUNTIME_MODE: 'production',
+    VITE_PUBLISHED_DATASETS_ENDPOINT: 'https://fra.cloud.appwrite.io/v1',
+    VITE_APPWRITE_PROJECT_ID: 'intermed-prod',
+    VITE_APPWRITE_PUBLISHED_BUCKET_ID: 'published-datasets',
+  };
+
+  it('accepts production mode with public published-dataset reader identifiers', () => {
+    expect(parseConfig(productionEnv)).toEqual({
+      mode: 'production',
+      publishedDatasets: {
+        endpoint: 'https://fra.cloud.appwrite.io/v1',
+        projectId: 'intermed-prod',
+        publishedBucketId: 'published-datasets',
+      },
+    });
+  });
+
+  it('rejects production mode without published-dataset reader identifiers', () => {
+    expect(() => parseConfig({ VITE_RUNTIME_MODE: 'production' })).toThrow(
+      'Invalid public configuration',
+    );
+  });
+
+  it('accepts optional public table identifiers and HTTPS interaction proxy endpoint', () => {
+    expect(
+      parseConfig({
+        ...productionEnv,
+        VITE_PUBLISHED_DATASETS_DATABASE_ID: 'published-db',
+        VITE_PUBLISHED_VERSIONS_TABLE_ID: 'versions',
+        VITE_PUBLISHED_BUNDLES_TABLE_ID: 'bundles',
+        VITE_INTERACTION_PROXY_ENDPOINT:
+          'https://proxy.intermed.ro/v1/interactions',
+      }),
+    ).toEqual({
+      mode: 'production',
+      publishedDatasets: {
+        endpoint: 'https://fra.cloud.appwrite.io/v1',
+        projectId: 'intermed-prod',
+        publishedBucketId: 'published-datasets',
+        databaseId: 'published-db',
+        versionsTableId: 'versions',
+        bundlesTableId: 'bundles',
+      },
+      interactionProxyEndpoint: 'https://proxy.intermed.ro/v1/interactions',
+    });
+  });
+
+  it('rejects non-HTTPS interaction proxy endpoints', () => {
+    expect(() =>
+      parseConfig({
+        ...productionEnv,
+        VITE_INTERACTION_PROXY_ENDPOINT:
+          'http://proxy.intermed.ro/v1/interactions',
+      }),
+    ).toThrow('Invalid public configuration');
+  });
+});

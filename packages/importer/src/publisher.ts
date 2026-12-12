@@ -19,6 +19,7 @@ import {
   type PublishResult,
 } from './core';
 import { catalogueCounts } from './diff';
+import { evaluateCatalogueSourceRights } from './rights-policy';
 
 /**
  * Preserved source tokens reported by the domain checker; they never block a
@@ -314,6 +315,29 @@ export async function publish(req: PublishRequest): Promise<PublishResult> {
 
   // Empty candidates never publish, even with fabricated approval.
   if (catalogue.products.length === 0) return reject('empty-catalogue');
+
+  const isSyntheticCandidate = catalogue.dataSources.some((source) =>
+    source.allowedUses.includes('automated-test'),
+  );
+  if (!isSyntheticCandidate) {
+    if (config.sourcePolicy !== 'rights-gated') {
+      return reject('rights-rejected');
+    }
+    const evaluationTimestamp =
+      config.evaluationTimestamp ?? ports.publicationTimestamp;
+    const rightsCheck = evaluateCatalogueSourceRights(catalogue, {
+      ...(evaluationTimestamp !== undefined ? { evaluationTimestamp } : {}),
+      ...(config.sourceDecisionRegistry !== undefined
+        ? { sourceDecisionRegistry: config.sourceDecisionRegistry }
+        : {}),
+    });
+    if (!rightsCheck.ok) {
+      return {
+        ...reject(rightsCheck.reason),
+        issues: boundedIssues(rightsCheck.issues),
+      };
+    }
+  }
 
   const version = catalogue.datasetVersions[0];
   if (

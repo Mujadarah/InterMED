@@ -100,12 +100,14 @@ export interface MedicationIngredient {
   readonly sourceRecordKey: string;
 }
 
+export type AtcCodeSystem = 'synthetic-illustrative' | 'who-atc' | 'anmdmr-atc';
+
 export interface ATCCode {
   readonly id: AtcCodeId;
   readonly code: string;
-  /** Only illustrative codes are representable until a rights-approved import. */
-  readonly codeSystem: 'synthetic-illustrative';
-  readonly illustrative: true;
+  /** Illustrative codes are used for synthetic fixtures; official systems require granted rights. */
+  readonly codeSystem: AtcCodeSystem;
+  readonly illustrative: boolean;
   readonly displayName: FieldState<string>;
   readonly classificationVersion: FieldState<string>;
   readonly sourceId: DataSourceId;

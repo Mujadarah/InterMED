@@ -6,5 +6,6 @@ export * from './deep-equal';
 export * from './identity';
 export * from './parser-facade';
 export * from './diff';
+export * from './rights-policy';
 export * from './stage';
 export * from './publisher';

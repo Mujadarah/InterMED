@@ -336,10 +336,21 @@ function AtcSection({
                   {fieldText(code.displayName)}
                 </Definition>
               </dl>
-              {code.illustrative && (
+              {code.illustrative ? (
                 <p className="detail-note">
                   illustrative, not an official classification
                 </p>
+              ) : (
+                <dl className="detail-list detail-list-compact">
+                  <Definition label="Classification system">
+                    {code.codeSystem}
+                  </Definition>
+                  {code.classificationVersion.status === 'present' && (
+                    <Definition label="Classification version">
+                      {sourceText(code.classificationVersion.value)}
+                    </Definition>
+                  )}
+                </dl>
               )}
             </li>
           ))}
@@ -429,6 +440,19 @@ function ProvenanceSection({ detail }: { detail: MedicationProductDetail }) {
         <Definition label="Source rights status">
           {detail.dataSource?.rightsStatus ?? NOT_PROVIDED}
         </Definition>
+        {detail.dataSource?.attributionRequirements.status === 'present' &&
+          detail.dataSource.attributionRequirements.value.trim().length > 0 && (
+            <Definition label="Attribution">
+              {sourceText(detail.dataSource.attributionRequirements.value)}
+            </Definition>
+          )}
+        {detail.dataSource?.licenseOrPermissionReference.status === 'present' &&
+          detail.dataSource.licenseOrPermissionReference.value.trim().length >
+            0 && (
+            <Definition label="License / permission reference">
+              {sourceText(detail.dataSource.licenseOrPermissionReference.value)}
+            </Definition>
+          )}
         <Definition label="Dataset version">
           {sourceText(detail.generation.version)}
         </Definition>

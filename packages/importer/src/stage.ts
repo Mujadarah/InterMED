@@ -2,7 +2,7 @@ import {
   serializeCatalogue,
   validateReferentialIntegrity,
 } from '@intermed/domain';
-import { validateSyntheticSource } from '@intermed/data-access';
+import { validateCatalogueSource } from '@intermed/data-access';
 import {
   assertValidConfig,
   boundedIssues,
@@ -22,6 +22,7 @@ import {
 import { canonicalEncodingName } from './parser';
 import { normalizeKey } from './normalize';
 import { catalogueCounts, diffProducts } from './diff';
+import { evaluateRawSourceRights } from './rights-policy';
 
 /**
  * Preserved source tokens reported by the domain checker. They keep the source
@@ -122,15 +123,41 @@ export async function stage(req: StageRequest): Promise<StageResult> {
   const raw = parseResult.snapshot;
   const issues = [...parseResult.issues];
 
-  if (raw.synthetic !== true) {
-    return quarantine('rejected', ['not-marked-synthetic']);
-  }
   if (raw.completeness !== 'full') {
     return quarantine('partial-snapshot', ['completeness-not-full']);
   }
-  const allowlist = config.syntheticAllowlist.map((key) => normalizeKey(key));
-  if (!allowlist.includes(raw.sourceKey)) {
-    return quarantine('rejected', ['source-key-not-allowlisted']);
+
+  if (raw.synthetic === true) {
+    const allowlist = config.syntheticAllowlist.map((key) => normalizeKey(key));
+    if (!allowlist.includes(raw.sourceKey)) {
+      return quarantine('rejected', ['source-key-not-allowlisted']);
+    }
+  } else {
+    if (config.sourcePolicy !== 'rights-gated') {
+      return quarantine('rejected', ['not-marked-synthetic']);
+    }
+    const approvedAllowlist = (config.approvedSourceAllowlist ?? []).map(
+      (key) => normalizeKey(key),
+    );
+    if (!approvedAllowlist.includes(raw.sourceKey)) {
+      return quarantine('rights-rejected', ['source-key-not-allowlisted']);
+    }
+    const rightsResult = evaluateRawSourceRights(
+      raw.dataSource,
+      raw.datasetVersion,
+      raw.regulatoryDocuments,
+      {
+        ...(config.evaluationTimestamp !== undefined
+          ? { evaluationTimestamp: config.evaluationTimestamp }
+          : {}),
+        ...(config.sourceDecisionRegistry !== undefined
+          ? { sourceDecisionRegistry: config.sourceDecisionRegistry }
+          : {}),
+      },
+    );
+    if (!rightsResult.ok) {
+      return quarantine(rightsResult.reason, [...rightsResult.issues]);
+    }
   }
 
   // Every row must declare this source and this generation consistently.
@@ -192,8 +219,8 @@ export async function stage(req: StageRequest): Promise<StageResult> {
     }
   }
 
-  const domainValidation = validateSyntheticSource({
-    synthetic: true,
+  const domainValidation = validateCatalogueSource({
+    synthetic: raw.synthetic,
     dataSource: raw.dataSource,
     datasetVersion: raw.datasetVersion,
     products: raw.products,

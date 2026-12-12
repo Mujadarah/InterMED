@@ -24,9 +24,18 @@ export const ENTITY_LIST_NAMES = [
 
 export type EntityListName = (typeof ENTITY_LIST_NAMES)[number];
 
+export const SUPPORTED_SNAPSHOT_FORMATS = [
+  'anmdmr-synthetic',
+  'anmdmr-nomenclator',
+] as const;
+
+export type SupportedSnapshotFormat =
+  (typeof SUPPORTED_SNAPSHOT_FORMATS)[number];
+
 /**
- * Typed `anmdmr-synthetic` envelope. Everything is read from `unknown` with
- * explicit narrowing; row payloads stay open records for the domain validator.
+ * Typed snapshot envelope (`anmdmr-synthetic` or `anmdmr-nomenclator`).
+ * Everything is read from `unknown` with explicit narrowing; row payloads stay
+ * open records for the domain validator.
  */
 export interface RawSnapshotDocument {
   format: string;
@@ -307,7 +316,12 @@ function envelopeProblems(root: Record<string, unknown>): string[] {
       problems.push(`unexpected-envelope-field:${key}`);
     }
   }
-  if (root.format !== 'anmdmr-synthetic') problems.push('envelope:format');
+  if (
+    root.format !== 'anmdmr-synthetic' &&
+    root.format !== 'anmdmr-nomenclator'
+  ) {
+    problems.push('envelope:format');
+  }
   if (!isText(root.schemaVersion)) problems.push('envelope:schemaVersion');
   if (typeof root.synthetic !== 'boolean') problems.push('envelope:synthetic');
   if (root.completeness !== 'full' && root.completeness !== 'partial') {

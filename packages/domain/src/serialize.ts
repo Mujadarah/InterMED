@@ -335,20 +335,36 @@ function readJoin(value: unknown, path: string): Result<MedicationIngredient> {
 }
 
 function readAtc(value: unknown, path: string): Result<ATCCode> {
-  return readExact<ATCCode>(value, path, {
+  const parsed = readExact<ATCCode>(value, path, {
     id: readId('AtcCode'),
     code: readString,
-    codeSystem: readEnum(['synthetic-illustrative'] as const),
+    codeSystem: readEnum([
+      'synthetic-illustrative',
+      'who-atc',
+      'anmdmr-atc',
+    ] as const),
     illustrative: (input, itemPath) =>
-      input === true
-        ? { ok: true, value: true }
-        : problem(itemPath, 'ATC rows must be marked illustrative.'),
+      typeof input === 'boolean'
+        ? { ok: true, value: input }
+        : problem(itemPath, 'ATC illustrative flag must be a boolean.'),
     displayName: readStringField,
     classificationVersion: readStringField,
     sourceId: readId('DataSource'),
     datasetVersionId: readId('DatasetVersion'),
     sourceRecordKey: readString,
   });
+  if (!parsed.ok) return parsed;
+  const isSyntheticSystem =
+    parsed.value.codeSystem === 'synthetic-illustrative';
+  if (parsed.value.illustrative !== isSyntheticSystem) {
+    return problem(
+      `${path}.illustrative`,
+      isSyntheticSystem
+        ? 'Synthetic ATC rows must be marked illustrative.'
+        : 'Official ATC rows must not be marked illustrative.',
+    );
+  }
+  return parsed;
 }
 
 function readForm(value: unknown, path: string): Result<DosageForm> {

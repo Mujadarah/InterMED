@@ -1,6 +1,9 @@
 import type { DatasetStateSource, DatasetUpdateState } from '@intermed/domain';
 import { expect, it } from 'vitest';
-import { mockBootstrapProvider } from '@intermed/data-access';
+import {
+  mockBootstrapProvider,
+  productionBootstrapProvider,
+} from '@intermed/data-access';
 import { unavailablePreferencesService } from './preferences';
 import { createServices } from './services';
 
@@ -51,4 +54,27 @@ it('exposes the injected local preferences service unchanged', () => {
     unavailablePreferencesService,
   );
   expect(services.preferences).toBe(unavailablePreferencesService);
+});
+
+it('supports production mode with published-catalogue metadata and honest unavailable interactions by default', () => {
+  const services = createServices(
+    {
+      mode: 'production',
+      publishedDatasets: {
+        endpoint: 'https://fra.cloud.appwrite.io/v1',
+        projectId: 'intermed-prod',
+        publishedBucketId: 'published-datasets',
+      },
+    },
+    productionBootstrapProvider,
+    dataset,
+  );
+  expect(services.runtimeMode).toBe('production');
+  expect(services.info).toEqual({
+    label: 'Production published-catalogue mode',
+    referenceData: 'published-catalogue',
+  });
+  expect(services.interactions?.describeProvider().rightsStatus).toBe(
+    'not-permitted',
+  );
 });

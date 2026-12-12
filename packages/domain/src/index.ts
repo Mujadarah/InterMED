@@ -29,6 +29,7 @@ export { assessQuantity, assessUnit, normalizeDecimalToken } from './quantity';
 export type {
   ActiveIngredient,
   ATCCode,
+  AtcCodeSystem,
   CacheRightsStatus,
   DatasetRecordCounts,
   DatasetStatus,
@@ -223,7 +224,7 @@ export type {
 
 export interface BootstrapInfo {
   readonly label: string;
-  readonly referenceData: 'unavailable';
+  readonly referenceData: 'unavailable' | 'published-catalogue';
 }
 
 export interface BootstrapInfoProvider {
@@ -262,3 +263,20 @@ export type {
   RecentSearchEntry,
   RollbackResult,
 } from './local-store';
+export type {
+  AffectedBundleNotice,
+  AffectedBundleReason,
+  BundleSourceReference,
+  SourceApprovalState,
+  SourceDecisionRecord,
+  SourceGovernanceAssessment,
+  SourceGovernanceViolation,
+  SourceOwnerSignOff,
+  SourceRevocationRecord,
+} from './source-governance';
+export {
+  assessSourceDecision,
+  findAffectedBundles,
+  REQUIRED_PRODUCTION_CATALOGUE_USES,
+  revokeSourceDecision,
+} from './source-governance';

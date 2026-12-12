@@ -3,10 +3,12 @@ import type {
   MedicationCatalogueSnapshot,
   PublishedBundleDescriptor,
   PublishedDatasetManifest,
+  SourceDecisionRecord,
 } from '@intermed/domain';
 import { canonicalEncodingName } from './parser';
 
 export type ImportMode = 'stage' | 'publish';
+export type SourcePolicyMode = 'synthetic-only' | 'rights-gated';
 
 export interface CanonicalImporterConfig {
   sourceKey: string;
@@ -22,6 +24,28 @@ export interface CanonicalImporterConfig {
    */
   parserEncoding: string;
   syntheticAllowlist: readonly string[];
+  /**
+   * Source rights policy mode. Defaults to `'synthetic-only'` for backwards
+   * compatibility with synthetic-only contributor runs. Set to `'rights-gated'`
+   * to allow rights-cleared production sources listed in
+   * `approvedSourceAllowlist`.
+   */
+  sourcePolicy?: SourcePolicyMode;
+  /**
+   * Normalized allowlist of production source keys permitted when
+   * `sourcePolicy === 'rights-gated'`.
+   */
+  approvedSourceAllowlist?: readonly string[];
+  /**
+   * Optional auditable source decision registry checked during staging and
+   * publication to enforce legal/clinical sign-off, expiry, and revocation.
+   */
+  sourceDecisionRegistry?: readonly SourceDecisionRecord[];
+  /**
+   * Optional explicit UTC ISO timestamp used to evaluate permission expiry
+   * deterministically during staging and publication.
+   */
+  evaluationTimestamp?: string;
   largeRemovalCount: number;
   largeRemovalPercent: number;
   maxRawBytes: number;
@@ -40,7 +64,12 @@ export interface ImportIdentity {
 
 /** Serialize configuration in stable field order with canonical encoding and sorted allowlist. */
 export function canonicalizeConfig(config: CanonicalImporterConfig): string {
-  return JSON.stringify({
+  const base: Record<string, unknown> = {
+    ...(config.approvedSourceAllowlist !== undefined
+      ? {
+          approvedSourceAllowlist: [...config.approvedSourceAllowlist].sort(),
+        }
+      : {}),
     importerVersion: config.importerVersion,
     largeRemovalCount: config.largeRemovalCount,
     largeRemovalPercent: config.largeRemovalPercent,
@@ -51,9 +80,13 @@ export function canonicalizeConfig(config: CanonicalImporterConfig): string {
     parserVersion: config.parserVersion,
     schemaVersion: config.schemaVersion,
     sourceKey: config.sourceKey,
+    ...(config.sourcePolicy !== undefined
+      ? { sourcePolicy: config.sourcePolicy }
+      : {}),
     sourceVersion: config.sourceVersion,
     syntheticAllowlist: [...config.syntheticAllowlist].sort(),
-  });
+  };
+  return JSON.stringify(base);
 }
 
 /**
@@ -96,9 +129,33 @@ export function configIssues(config: CanonicalImporterConfig): string[] {
   if (canonicalEncodingName(config.parserEncoding) === null) {
     issues.push('config:parserEncoding');
   }
+  const sourcePolicy = config.sourcePolicy ?? 'synthetic-only';
+  if (sourcePolicy !== 'synthetic-only' && sourcePolicy !== 'rights-gated') {
+    issues.push('config:sourcePolicy');
+  }
+  const hasValidApprovedList =
+    Array.isArray(config.approvedSourceAllowlist) &&
+    config.approvedSourceAllowlist.length > 0 &&
+    config.approvedSourceAllowlist.every((entry) =>
+      Boolean(entry && entry.trim()),
+    );
+  if (config.approvedSourceAllowlist !== undefined && !hasValidApprovedList) {
+    issues.push('config:approvedSourceAllowlist');
+  }
+  if (sourcePolicy === 'rights-gated' && !hasValidApprovedList) {
+    issues.push('config:approvedSourceAllowlist');
+  }
+  if (
+    config.evaluationTimestamp !== undefined &&
+    (typeof config.evaluationTimestamp !== 'string' ||
+      Number.isNaN(Date.parse(config.evaluationTimestamp)))
+  ) {
+    issues.push('config:evaluationTimestamp');
+  }
   if (
     !Array.isArray(config.syntheticAllowlist) ||
-    config.syntheticAllowlist.length === 0 ||
+    (sourcePolicy === 'synthetic-only' &&
+      config.syntheticAllowlist.length === 0) ||
     config.syntheticAllowlist.some((entry) => !entry || !entry.trim())
   ) {
     issues.push('config:syntheticAllowlist');

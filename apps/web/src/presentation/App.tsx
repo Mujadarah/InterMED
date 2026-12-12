@@ -14,6 +14,7 @@ import { developmentShell } from '../application/shell';
 import { DatasetStatus } from './DatasetStatus';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { FavoritesPage } from './FavoritesPage';
+import { InteractionsPage } from './InteractionsPage';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
 import { ShellStatus } from './ShellStatus';
@@ -200,13 +201,20 @@ export function App({
         >
           InterMED
         </Link>
-        <p className="development-notice">Development · Not for clinical use</p>
+        <p className="development-notice">
+          {services.runtimeMode === 'production'
+            ? 'Published catalogue · Phase 1'
+            : 'Development · Not for clinical use'}
+        </p>
         <nav aria-label="Main navigation">
           <NavLink to="/" end tabIndex={0}>
             Overview
           </NavLink>
           <NavLink to="/search" tabIndex={0}>
             Medication search
+          </NavLink>
+          <NavLink to="/interactions" tabIndex={0}>
+            Interactions
           </NavLink>
           <NavLink to="/favorites" tabIndex={0}>
             Favorites
@@ -348,6 +356,12 @@ export function App({
                   }
                 />
                 <Route
+                  path="/interactions"
+                  element={
+                    <InteractionsPage interactions={services.interactions} />
+                  }
+                />
+                <Route
                   path="/favorites"
                   element={
                     <FavoritesPage
@@ -381,8 +395,9 @@ export function App({
       </main>
       <footer>
         <p>
-          InterMED is pre-release software. No patient data, clinical datasets
-          or cloud services are used in this build.
+          {services.runtimeMode === 'production'
+            ? 'InterMED displays verified published medication catalogue data and official regulatory document links. No patient data is collected or stored.'
+            : 'InterMED is pre-release software. No patient data, clinical datasets or cloud services are used in this build.'}
         </p>
       </footer>
     </div>

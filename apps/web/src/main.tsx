@@ -26,6 +26,18 @@ createRoot(container).render(
           VITE_APPWRITE_PUBLISHED_BUCKET_ID: import.meta.env[
             'VITE_APPWRITE_PUBLISHED_BUCKET_ID'
           ],
+          VITE_PUBLISHED_DATASETS_DATABASE_ID: import.meta.env[
+            'VITE_PUBLISHED_DATASETS_DATABASE_ID'
+          ],
+          VITE_PUBLISHED_VERSIONS_TABLE_ID: import.meta.env[
+            'VITE_PUBLISHED_VERSIONS_TABLE_ID'
+          ],
+          VITE_PUBLISHED_BUNDLES_TABLE_ID: import.meta.env[
+            'VITE_PUBLISHED_BUNDLES_TABLE_ID'
+          ],
+          VITE_INTERACTION_PROXY_ENDPOINT: import.meta.env[
+            'VITE_INTERACTION_PROXY_ENDPOINT'
+          ],
         }}
       />
     </BrowserRouter>
