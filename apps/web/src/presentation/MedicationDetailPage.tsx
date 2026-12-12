@@ -5,6 +5,7 @@ import type {
   FieldState,
   MedicationIngredient,
   MedicationProductDetail,
+  MedicationProductId,
   RegulatoryDocument,
 } from '@intermed/domain';
 import type { MedicationDetailService } from '../application/medication-detail';
@@ -578,11 +579,13 @@ function detailDocumentTitle(pageState: MedicationDetailPageState): string {
 
 /** Accessible, local-only view of one product in the active generation. */
 export function MedicationDetailPage({
+  onPreview,
   productId,
   dataset,
   detail,
   preferences,
 }: {
+  onPreview?: ((id: MedicationProductId) => void) | undefined;
   productId: string;
   dataset: DatasetStateSource;
   detail: MedicationDetailService;
@@ -760,6 +763,19 @@ export function MedicationDetailPage({
           </Link>
         </>
       )}
+      {import.meta.env.MODE === 'clinical-preview' &&
+        onPreview &&
+        favoriteProduct &&
+        pageState.status === 'success' &&
+        pageState.detail.generation.synthetic && (
+          <Link
+            tabIndex={0}
+            to="/interactions"
+            onClick={() => onPreview(favoriteProduct.id)}
+          >
+            Add to interaction preview
+          </Link>
+        )}
       {pageState.status === 'success' && (
         <ProductDetail
           detail={pageState.detail}

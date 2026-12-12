@@ -1,6 +1,9 @@
 import { mockBootstrapProvider } from '@intermed/data-access';
 import type { DatasetStateSource } from '@intermed/domain';
 import {
+  buildSyntheticCatalogueBundle,
+  SYNTHETIC_DATASET,
+  SYNTHETIC_DEFAULT_PRODUCTS,
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
   type LocalDatasetStore,
@@ -51,7 +54,13 @@ const preferencesServices = new WeakMap<
 >();
 
 function browserDatasetStore(): LocalDatasetStore {
-  browserDataset ??= createLocalDatasetStore();
+  browserDataset ??=
+    import.meta.env.MODE === 'clinical-preview'
+      ? createLocalDatasetStore({
+          name: 'intermed-fictional-preview',
+          dataset: SYNTHETIC_DATASET,
+        })
+      : createLocalDatasetStore();
   return browserDataset;
 }
 
@@ -172,6 +181,30 @@ export function Bootstrap({
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        import.meta.env.MODE === 'clinical-preview' && localStore
+          ? {
+              openReader: () => localStore.openReader(),
+              load: async () => {
+                const bundle = await buildSyntheticCatalogueBundle({
+                  label: 'preview',
+                  products: [
+                    ...SYNTHETIC_DEFAULT_PRODUCTS,
+                    {
+                      key: 'SP-OTHER',
+                      name: 'Other fixture',
+                      ingredientKeys: ['AI-PLACEBEXIUM'],
+                    },
+                  ],
+                });
+                const state = await localStore.updates.stageAndActivate(
+                  bundle.manifest,
+                  bundle.text,
+                );
+                if (state.status !== 'ready')
+                  throw new Error('Example data unavailable');
+              },
+            }
+          : undefined,
       )}
       shell={shell}
     />

@@ -4,6 +4,9 @@ import { matchPath } from 'react-router';
 const SITE_TITLE_SUFFIX = 'InterMED · Development';
 
 const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
+  ...(import.meta.env.MODE === 'clinical-preview'
+    ? [['/interactions', 'Interaction preview'] as const]
+    : []),
   ['/', 'Overview'],
   ['/status', 'Development status'],
   ['/search', 'Medication search'],
