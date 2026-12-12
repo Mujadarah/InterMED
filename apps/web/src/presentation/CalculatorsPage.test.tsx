@@ -751,3 +751,48 @@ it('uses persistent non-nested status and alert live regions with no role=alert 
     expect(errorEl).not.toHaveAttribute('role', 'alert');
   }
 });
+
+it('clears entered values, selections, units and results without changing the active calculator', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
+  await user.selectOptions(screen.getByLabelText('Weight unit'), 'lb');
+  await user.selectOptions(screen.getByLabelText('Creatinine unit'), 'µmol/L');
+  await user.type(
+    screen.getByLabelText('Body weight entered (kg or lb)'),
+    '154',
+  );
+  await fillRenalInputs(user, { creatinine: '88.4', age: '60' });
+  await user.click(screen.getByRole('radio', { name: 'Actual body weight' }));
+  await user.click(screen.getByRole('radio', { name: 'Female' }));
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  expect(
+    screen.getByText(/Result:.*mL\/min — weight entered: Actual body weight/),
+  ).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Clear inputs' }));
+
+  expect(
+    screen.getByRole('radio', {
+      name: 'Creatinine clearance, Cockcroft–Gault (adult)',
+    }),
+  ).toBeChecked();
+  expect(screen.getByLabelText('Body weight entered (kg or lb)')).toHaveValue(
+    '',
+  );
+  expect(screen.getByLabelText('Weight unit')).toHaveValue('kg');
+  expect(screen.getByLabelText('Serum creatinine')).toHaveValue('');
+  expect(screen.getByLabelText('Creatinine unit')).toHaveValue('mg/dL');
+  expect(screen.getByLabelText('Age in years')).toHaveValue('');
+  expect(
+    screen.getByRole('radio', { name: 'Actual body weight' }),
+  ).not.toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Female' })).not.toBeChecked();
+  expect(
+    within(
+      screen.getByRole('region', { name: 'Calculation result' }),
+    ).getByText(/No result yet/, { exact: false }),
+  ).toBeVisible();
+});
