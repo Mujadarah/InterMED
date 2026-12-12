@@ -209,7 +209,7 @@ it('offers recent searches only for an empty search with an active dataset', asy
     await screen.findByRole('heading', { name: 'Recent searches' }),
   ).toBeVisible();
   await user.click(
-    screen.getByRole('button', { name: 'Search again for fictivol' }),
+    await screen.findByRole('button', { name: 'Search again for fictivol' }),
   );
 
   expect(

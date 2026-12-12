@@ -72,9 +72,9 @@ const gzipBudgets = {
   'rolldown-runtime-[hash].js': 500,
   'search-status-[hash].js': 1_200,
   'sw.js': 6_000,
-  'zod-vendor-[hash].js': 29_300,
+  'zod-vendor-[hash].js': 6_300,
 } as const;
-const totalGzipBudgetBytes = 226_900;
+const totalGzipBudgetBytes = 211_200;
 
 function stableAssetName(name: string): string {
   return name.replace(/-[\w-]{8}(?=\.(?:js|css)$)/u, '-[hash]');
