@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "preview": "vite preview --host 127.0.0.1"
+    "preview": "vite preview --host 127.0.0.1",
+    "build:reference": "vite build --mode reference --outDir dist-reference",
+    "build:clinical-preview": "vite build --mode clinical-preview --outDir dist-clinical-preview"
   },
   "dependencies": {
     "@intermed/data-access": "0.0.0",

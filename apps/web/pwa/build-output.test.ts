@@ -305,3 +305,37 @@ it('reports headroom within the 24-asset / 2 MiB public-shell precache budget', 
   expect(release.assets.length, report).toBeLessThanOrEqual(maxPrecacheAssets);
   expect(bytes, report).toBeLessThanOrEqual(maxPrecacheBytes);
 });
+
+it('isolates reference artifacts and offline routes from clinical preview', async () => {
+  const dir = join(buildDirectory, 'reference');
+  const result = spawnSync(
+    process.execPath,
+    [viteBinary, 'build', '--mode', 'reference', '--outDir', dir],
+    {
+      cwd: webRoot,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'production' },
+    },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  const assets = await readdir(join(dir, 'assets'));
+  const worker = await readFile(join(dir, 'sw.js'), 'utf8');
+  for (const name of [
+    'index.html',
+    'sw.js',
+    ...assets.map((asset) => 'assets/' + asset),
+  ]) {
+    const content = await readFile(join(dir, name), 'utf8');
+    expect(name + content).not.toMatch(
+      /\/calculators|\/interactions|CalculatorsPage|InteractionsPage|bsa-mosteller|egfr-ckd-epi|crcl-cockcroft|synthetic-ddi|calculator-field/i,
+    );
+  }
+  for (const name of assets) expect(worker).toContain('/assets/' + name);
+  for (const path of ['/calculators', '/interactions', '/search']) {
+    expect(
+      runInNewContext(worker + '\nshellRoute(' + JSON.stringify(path) + ');', {
+        self: { addEventListener: () => {} },
+      }),
+    ).toBe(path === '/search');
+  }
+}, 30_000);

@@ -15,3 +15,6 @@ greptile.json
 .github/ISSUE_TEMPLATE/
 .github/pull_request_template.md
 SECURITY.md
+
+apps/web/dist-reference/
+apps/web/dist-clinical-preview/
