@@ -98,6 +98,6 @@ export function getSearchStatusMessage({
     return withNotice(countMessage(search.response));
   return (
     notice ??
-    'Enter a name, active ingredient, ATC code, or manufacturer to search.'
+    'Enter a name, active ingredient, ATC code, CIM code, or manufacturer to search.'
   );
 }
