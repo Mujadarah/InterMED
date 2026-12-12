@@ -36,11 +36,11 @@ const CALCULATOR_CHOICES: readonly {
   },
   {
     id: 'egfr-ckd-epi-2021-cr',
-    label: 'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
+    label: 'eGFR, CKD-EPI 2021 creatinine (adult)',
   },
   {
     id: 'crcl-cockcroft-gault',
-    label: 'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
+    label: 'Creatinine clearance, Cockcroft–Gault (adult)',
   },
 ];
 
@@ -48,6 +48,15 @@ function reviewMarkerOf(definition: FormulaDefinition): string {
   return definition.reviewStatus === 'unreviewed'
     ? 'UNREVIEWED'
     : 'CLINICALLY REVIEWED';
+}
+
+function choiceLabelFor(
+  baseLabel: string,
+  definition: FormulaDefinition,
+): string {
+  return definition.reviewStatus === 'unreviewed'
+    ? `${baseLabel} (unreviewed)`
+    : baseLabel;
 }
 
 function resultLabelFor(formulaId: string): string | null {
@@ -303,7 +312,7 @@ export function CalculatorsPage() {
                 checked={calculatorId === choice.id}
                 onChange={() => selectCalculator(choice.id)}
               />{' '}
-              {choice.label}
+              {choiceLabelFor(choice.label, DEFINITIONS[choice.id])}
             </label>
           ))}
         </fieldset>
