@@ -132,7 +132,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      id-token: write
+      id-token: write # nosemgrep: codacy.yaml.security.hard-coded-tokens -- GitHub Actions OIDC permission for SLSA attestation
       attestations: write
     steps:
       - name: Download packaged release bundle
