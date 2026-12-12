@@ -91,3 +91,13 @@ it('fails closed at expiry, before permission starts, and on invalid timestamps'
     'invalid-validity',
   );
 });
+
+it.each([
+  { state: 'pending' },
+  { rightsStatus: 'denied' },
+  { rightsStatus: 'expired' },
+] as const)('rejects explicit non-approved decision state %j', (override) => {
+  expect(
+    evaluateSourcePermission({ ...record, ...override }, request, now),
+  ).toBe('not-approved');
+});
