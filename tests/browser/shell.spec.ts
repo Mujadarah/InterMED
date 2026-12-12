@@ -95,21 +95,18 @@ test('shows local diagnostics on status without external requests', async ({
     exact: true,
   });
   await expect(diagnostics).toBeVisible();
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'Runtime mode: mock',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
+  const report = diagnostics.locator('pre.diagnostics-report');
+  await expect(report).toContainText('Runtime mode: mock');
+  await expect(report).toContainText(
     'Interaction provider id: synthetic-ddi-local',
   );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
+  await expect(report).toContainText(
     'Interaction provider synthetic (not for clinical use): true',
   );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
+  await expect(report).toContainText(
     'Interaction provider clinical release approved: false',
   );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'clinically-reviewed',
-  );
+  await expect(report).toContainText('clinically-reviewed');
   await expect(
     diagnostics.getByRole('button', { name: 'Copy diagnostics' }),
   ).toBeEnabled();
