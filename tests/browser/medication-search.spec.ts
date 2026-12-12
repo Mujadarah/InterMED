@@ -44,6 +44,7 @@ async function currentResultRevision(page: Page): Promise<number> {
 async function waitForResultRevision(
   page: Page,
   previous: number,
+  timeout = 10_000,
 ): Promise<void> {
   await page.waitForFunction(
     (revision) => {
@@ -53,7 +54,7 @@ async function waitForResultRevision(
       return Number(page?.dataset['searchRevision'] ?? 0) > revision;
     },
     previous,
-    { polling: 10, timeout: 10_000 },
+    { polling: 10, timeout },
   );
 }
 
@@ -74,6 +75,7 @@ async function stageLargeCatalogue(page: Page, productCount: number) {
 async function measureQuery(
   page: Page,
   query: string,
+  timeout?: number,
 ): Promise<{
   readonly keyToRenderMilliseconds: number;
   readonly searchMilliseconds: number;
@@ -81,7 +83,7 @@ async function measureQuery(
   const previous = await currentResultRevision(page);
   const startedAt = await page.evaluate(() => performance.now());
   await page.getByRole('searchbox').fill(query);
-  await waitForResultRevision(page, previous);
+  await waitForResultRevision(page, previous, timeout);
   const endedAt = await page.evaluate(() => performance.now());
   const searchMilliseconds = Number(
     await page
@@ -109,7 +111,13 @@ type SearchSamples = {
 };
 
 async function measureSearchPerformance(page: Page) {
-  const warmup = await measureQuery(page, 'fict');
+  // Let the cold query report the measured index time even when it takes
+  // longer than normal navigation. The index budget below stays unchanged.
+  const warmup = await measureQuery(
+    page,
+    'fict',
+    SEARCH_PERFORMANCE_BUDGETS.indexMilliseconds + 5_000,
+  );
   const searchPage = page.getByTestId('medication-search-page');
   const indexMilliseconds = Number(
     await searchPage.getAttribute('data-index-duration-ms'),
