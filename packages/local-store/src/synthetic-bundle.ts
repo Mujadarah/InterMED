@@ -134,9 +134,32 @@ function mustId<K extends EntityKind>(
   return result.id;
 }
 
-/** UTF-8 byte length of a bundle text, as reported by a publisher's byteSize. */
+/**
+ * UTF-8 byte length of a bundle text, as reported by a publisher's byteSize.
+ * Computes the exact byte count matching `new TextEncoder().encode(text).length`
+ * in a single pass without allocating a byte buffer.
+ */
 export function bundleByteLength(text: string): number {
-  return new TextEncoder().encode(text).length;
+  let bytes = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
 }
 
 /**
@@ -393,6 +416,9 @@ export async function buildSyntheticCatalogueBundle(
   const text = serializeCatalogue(sealed);
   const version = sealed.datasetVersions[0];
   if (!version) throw new Error('Synthetic bundle has no dataset version');
+  const encodedBytes = new TextEncoder().encode(text);
+  const byteSize = encodedBytes.byteLength;
+  const transportChecksum = await sha256TransportChecksum(encodedBytes);
   const manifest: PublishedDatasetManifest = {
     dataset,
     datasetVersionId: version.id,
@@ -402,7 +428,7 @@ export async function buildSyntheticCatalogueBundle(
     upstreamPublishedAt: null,
     publishedAt: INSTANT,
     importedAt: version.importedAt,
-    checksum: await sha256TransportChecksum(new TextEncoder().encode(text)),
+    checksum: transportChecksum,
     schemaVersion: version.schemaVersion,
     minimumClientVersion: version.minimumClientVersion,
     recordCounts: Object.fromEntries(Object.entries(version.recordCounts)),
@@ -416,7 +442,7 @@ export async function buildSyntheticCatalogueBundle(
     datasetVersionId: version.id,
     fileName: `synthetic-bundle-${label}.json`,
     contentType: 'application/json',
-    byteSize: bundleByteLength(text),
+    byteSize,
     checksum: manifest.checksum,
     url: `https://fixtures.invalid/synthetic-bundle-${label}.json`,
   };
