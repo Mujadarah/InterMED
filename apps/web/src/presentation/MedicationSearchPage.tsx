@@ -186,6 +186,7 @@ export function MedicationSearchPage({
   const generation = generationOf(state);
   const generationId = generation?.generationId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
+  const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
   const setSearchParamsRef = useRef(setSearchParams);
   const queryUrlSyncTimeout = useRef<number | null>(null);
@@ -437,6 +438,16 @@ export function MedicationSearchPage({
         </>
       )}
 
+      {generation && (
+        <label className="search-density">
+          <input
+            type="checkbox"
+            checked={compact}
+            onChange={(event) => setCompact(event.currentTarget.checked)}
+          />
+          Compact results
+        </label>
+      )}
       <div className="search-control">
         <label htmlFor="local-medication-search">
           Search local medications by name, active ingredient, ATC code, CIM
@@ -561,7 +572,11 @@ export function MedicationSearchPage({
       )}
       {result && result.results.length > 0 && (
         <ol
-          className="search-result-list"
+          className={
+            compact
+              ? 'search-result-list search-result-list-compact'
+              : 'search-result-list'
+          }
           aria-label="Medication search results"
         >
           {createDisambiguatedSearchResults(result.results).map((row) => (

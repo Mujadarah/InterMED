@@ -341,6 +341,13 @@ test.describe.serial('medication search browser coverage', () => {
         )
           queryNetworkRequests.push(request.url());
       });
+      await page.keyboard.press('Shift+Tab');
+      const compact = page.getByRole('checkbox', { name: 'Compact results' });
+      await expect(compact).toBeFocused();
+      await page.keyboard.press('Space');
+      await expect(compact).toBeChecked();
+      await page.keyboard.press('Tab');
+      await expect(input).toBeFocused();
       await typeAndWait(page, 'fictivol');
       const status = page
         .getByRole('status')

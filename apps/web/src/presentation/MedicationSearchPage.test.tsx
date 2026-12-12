@@ -401,6 +401,16 @@ it('shows local provenance and keeps duplicate names distinct with complete sour
   );
   expect(input).toHaveFocus();
   expect(search.search).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Compact results' }));
+  expect(list).toHaveClass('search-result-list-compact');
+  const links = screen.getAllByRole('link', { name: /Open Fictivol/ });
+  expect(links[0]).toHaveAccessibleName(/250 mg/);
+  expect(links[1]).toHaveAccessibleName(/500 mg/);
+  expect(links.every((link) => link.parentElement?.tagName === 'H2')).toBe(
+    true,
+  );
+  expect(screen.getByText('Removed from dataset')).toBeVisible();
+  expect(search.search).toHaveBeenCalledOnce();
 });
 
 it('keeps the settled query in the URL for browser back', async () => {
