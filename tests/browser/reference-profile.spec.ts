@@ -36,7 +36,12 @@ test('serves the non-device reference build without /calculators or clinical dia
     await expect(
       page.getByRole('heading', { name: 'Library status' }),
     ).toBeVisible();
-    const report = page.getByLabel('Diagnostics report');
+    const diagnostics = page.getByRole('region', {
+      name: 'Diagnostics',
+      exact: true,
+    });
+    await expect(diagnostics).toBeVisible();
+    const report = diagnostics.locator('pre.diagnostics-report');
     await expect(report).toContainText('Release profile: reference');
     await expect(report).not.toContainText('Calculator');
     await expect(report).not.toContainText('Interaction provider');

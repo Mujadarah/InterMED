@@ -156,9 +156,7 @@ export function DiagnosticsSectionCore({
       <p role="status" aria-live="polite">
         {status}
       </p>
-      <pre className="diagnostics-report" aria-label="Diagnostics report">
-        {text}
-      </pre>
+      <pre className="diagnostics-report">{text}</pre>
     </section>
   );
 }

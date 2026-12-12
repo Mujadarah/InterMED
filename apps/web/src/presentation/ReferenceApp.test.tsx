@@ -106,7 +106,9 @@ describe('ReferenceApp (non-device reference profile)', () => {
     expect(
       await screen.findByRole('heading', { name: 'Library status' }),
     ).toBeVisible();
-    const report = await screen.findByLabelText('Diagnostics report');
+    const region = await screen.findByRole('region', { name: 'Diagnostics' });
+    const report = region.querySelector('pre.diagnostics-report');
+    expect(report).toBeInstanceOf(HTMLPreElement);
     expect(report).toHaveTextContent('Release profile: reference');
     expect(report).not.toHaveTextContent(/Calculator|Interaction provider/i);
   });
