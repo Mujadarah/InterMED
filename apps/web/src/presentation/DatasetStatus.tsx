@@ -1,40 +1,23 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type {
   DatasetStateSource,
-  DatasetUpdateFailureReason,
   DatasetUpdateState,
   LocalDatasetGeneration,
 } from '@intermed/domain';
+import {
+  unavailableDatasetUpdateService,
+  type DatasetUpdateService,
+} from '../application/dataset-update';
 import { datasetAgeText } from './dataset-age';
+import { datasetFailureAlertText } from './dataset-failure';
 
 /**
- * Present the local dataset state on the status page in plain, nonclinical
- * wording. This component reports state only; search lives on `/search`, and
- * this component has no download or favorites action. A synthetic active
- * generation is always labelled "not for clinical use", and storage is
- * described as best-effort because browsers can evict or restrict it.
+ * Present the local dataset state and explicit lifecycle controls on the
+ * status page in plain, nonclinical wording. Downloads and update checks run
+ * only on explicit user action. A synthetic active generation is always
+ * labelled "not for clinical use", and storage is described as best-effort
+ * because browsers can evict or restrict it.
  */
-
-const FAILURE_TEXT: Record<DatasetUpdateFailureReason, string> = {
-  'manifest-unavailable': 'the published version information could not be read',
-  'invalid-manifest': 'the published version information was not valid',
-  'incompatible-schema': 'this app version cannot use the published dataset',
-  'bundle-unavailable': 'the dataset download failed',
-  'invalid-bundle': 'the downloaded dataset was not in the expected shape',
-  'checksum-mismatch': 'the download was corrupted',
-  'integrity-failed': 'the downloaded dataset failed its integrity checks',
-  'count-mismatch': 'the downloaded dataset did not match the published counts',
-  interrupted: 'the update was interrupted',
-  'writer-busy': 'another tab was updating the dataset at the same time',
-  'local-data-cleared':
-    'the local dataset was cleared while the update was running',
-};
-
-function keptText(generation: LocalDatasetGeneration | null): string {
-  return generation
-    ? 'The previously downloaded dataset is kept.'
-    : 'No medication dataset is downloaded yet.';
-}
 
 function candidateVersion(state: DatasetUpdateState): string {
   return 'candidate' in state ? state.candidate.version : '';
@@ -45,7 +28,7 @@ function summary(state: DatasetUpdateState): string | null {
     case 'opening':
       return 'Opening the local dataset in this browser.';
     case 'never-downloaded':
-      return 'No medication dataset has been downloaded into this browser. Local medication search stays unavailable until one is downloaded.';
+      return 'No medication dataset has been downloaded into this browser. Local medication search stays unavailable until a dataset is active.';
     case 'ready':
       return 'A downloaded medication dataset is active.';
     case 'checking':
@@ -69,7 +52,7 @@ function summary(state: DatasetUpdateState): string | null {
         state,
       )}. It becomes active only after validation.`;
     case 'evicted':
-      return 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable, and this build has no re-download control.';
+      return 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Local medication search stays unavailable until data is restored.';
     case 'unsupported-schema':
       return 'The stored data was written by a newer version of this app. Nothing was deleted. Update or reload the app to use it.';
     case 'reload-required':
@@ -84,30 +67,81 @@ function summary(state: DatasetUpdateState): string | null {
   }
 }
 
-function alertText(state: DatasetUpdateState): string | null {
-  if (state.status === 'update-failed')
-    return `The dataset update was not applied: ${
-      FAILURE_TEXT[state.reason]
-    }. ${keptText(state.generation)}`;
-  if (state.status === 'storage-quota')
-    return `Browser storage is full. The update was stopped. ${keptText(
-      state.generation,
-    )}`;
-  return null;
-}
-
 function generationOf(
   state: DatasetUpdateState,
 ): LocalDatasetGeneration | null {
   return 'generation' in state ? state.generation : null;
 }
 
-/** Present the local dataset state and its honest limitations. */
-export function DatasetStatus({ dataset }: { dataset: DatasetStateSource }) {
+type DatasetAction = {
+  readonly label: string;
+  readonly kind: 'download' | 'check';
+} | null;
+
+function primaryActionFor(state: DatasetUpdateState): DatasetAction {
+  switch (state.status) {
+    case 'never-downloaded':
+      return { label: 'Download dataset', kind: 'download' };
+    case 'evicted':
+      return { label: 'Restore dataset', kind: 'download' };
+    case 'ready':
+      return { label: 'Check for updates', kind: 'check' };
+    case 'update-available':
+      return {
+        label: state.generation ? 'Update dataset' : 'Download dataset',
+        kind: 'download',
+      };
+    case 'update-failed':
+    case 'storage-quota':
+      return { label: 'Retry download', kind: 'download' };
+    case 'opening':
+    case 'checking':
+    case 'downloading':
+    case 'staging':
+    case 'unsupported-schema':
+    case 'reload-required':
+    case 'storage-unavailable':
+    case 'storage-restricted':
+      return null;
+  }
+}
+
+/** Present the local dataset state, lifecycle actions, and honest limitations. */
+export function DatasetStatus({
+  dataset,
+  updates = unavailableDatasetUpdateService,
+}: {
+  dataset: DatasetStateSource;
+  updates?: DatasetUpdateService | undefined;
+}) {
   const state = useSyncExternalStore(dataset.subscribe, dataset.getState);
+  const [checkedGenerationId, setCheckedGenerationId] = useState<string | null>(
+    null,
+  );
   const generation = generationOf(state);
   const summaryText = summary(state);
-  const failure = alertText(state);
+  const failure = datasetFailureAlertText(state);
+  const action = updates.available ? primaryActionFor(state) : null;
+  const upToDate =
+    state.status === 'ready' &&
+    checkedGenerationId !== null &&
+    checkedGenerationId === state.generation.generationId;
+
+  function triggerAction(kind: 'download' | 'check') {
+    setCheckedGenerationId(null);
+    if (kind === 'check') {
+      void updates
+        .checkForUpdate()
+        .then((next) => {
+          if (next.status === 'ready')
+            setCheckedGenerationId(next.generation.generationId);
+        })
+        .catch(() => {});
+      return;
+    }
+    void updates.downloadAndActivate().catch(() => {});
+  }
+
   return (
     <section
       className="dataset-status"
@@ -116,8 +150,21 @@ export function DatasetStatus({ dataset }: { dataset: DatasetStateSource }) {
       data-dataset-state={state.status}
     >
       <h2 id="dataset-status-title">Local medication dataset</h2>
-      {summaryText && <p role="status">{summaryText}</p>}
+      {summaryText && (
+        <p role="status">
+          {upToDate
+            ? `${summaryText} The active dataset is already up to date.`
+            : summaryText}
+        </p>
+      )}
       {failure && <p role="alert">{failure}</p>}
+      {action && (
+        <div className="dataset-status-actions">
+          <button type="button" onClick={() => triggerAction(action.kind)}>
+            {action.label}
+          </button>
+        </div>
+      )}
       {generation && (
         <dl className="status-list">
           <div>

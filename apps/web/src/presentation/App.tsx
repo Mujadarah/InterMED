@@ -307,7 +307,10 @@ export function App({
                           <dd>No collection or storage</dd>
                         </div>
                       </dl>
-                      <DatasetStatus dataset={services.dataset} />
+                      <DatasetStatus
+                        dataset={services.dataset}
+                        updates={services.datasetUpdate}
+                      />
                       <DiagnosticsSection
                         dataset={services.dataset}
                         shell={shell}
@@ -358,6 +361,7 @@ export function App({
                   element={
                     <MedicationSearchPage
                       dataset={services.dataset}
+                      updates={services.datasetUpdate}
                       search={services.medicationSearch}
                       preferences={services.preferences}
                     />

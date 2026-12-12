@@ -25,7 +25,7 @@ function activeUpdateNotice(state: DatasetUpdateState): string | null {
     case 'opening':
       return 'Opening local medication data in this browser.';
     case 'never-downloaded':
-      return 'No medication dataset has been downloaded into this browser. Search is unavailable. This build has no dataset download control.';
+      return 'No medication dataset has been downloaded into this browser. Search is unavailable until a dataset is active.';
     case 'ready':
       return null;
     case 'checking':

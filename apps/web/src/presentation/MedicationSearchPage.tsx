@@ -6,11 +6,16 @@ import type {
   LocalDatasetGeneration,
   RecentSearchEntry,
 } from '@intermed/domain';
+import {
+  unavailableDatasetUpdateService,
+  type DatasetUpdateService,
+} from '../application/dataset-update';
 import type {
   MedicationSearchResponse,
   MedicationSearchService,
 } from '../application/medication-search';
 import { datasetAgeText } from './dataset-age';
+import { datasetFailureAlertText } from './dataset-failure';
 import { getSearchStatusMessage } from './search-status';
 import type { SearchStatus } from './search-status';
 import type { PreferencesService } from '../application/preferences';
@@ -50,6 +55,29 @@ function generationOf(
   state: DatasetUpdateState,
 ): LocalDatasetGeneration | null {
   return 'generation' in state ? state.generation : null;
+}
+
+function recoveryActionLabelFor(state: DatasetUpdateState): string | null {
+  switch (state.status) {
+    case 'never-downloaded':
+    case 'update-available':
+      return 'Download dataset';
+    case 'evicted':
+      return 'Restore dataset';
+    case 'update-failed':
+    case 'storage-quota':
+      return 'Retry download';
+    case 'opening':
+    case 'ready':
+    case 'checking':
+    case 'downloading':
+    case 'staging':
+    case 'unsupported-schema':
+    case 'reload-required':
+    case 'storage-unavailable':
+    case 'storage-restricted':
+      return null;
+  }
 }
 
 function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
@@ -175,10 +203,12 @@ function SearchResult({
 /** Local-only nonclinical search through the active, pinned dataset generation. */
 export function MedicationSearchPage({
   dataset,
+  updates = unavailableDatasetUpdateService,
   search,
   preferences,
 }: {
   dataset: DatasetStateSource;
+  updates?: DatasetUpdateService | undefined;
   search: MedicationSearchService;
   preferences: PreferencesService;
 }) {
@@ -197,6 +227,8 @@ export function MedicationSearchPage({
   const [recentNotice, setRecentNotice] = useState('');
   const [recentError, setRecentError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnReady = useRef(false);
   const requestRevision = useRef(0);
   const hasQuery = query.trim().length > 0;
   const currentRecentLoad =
@@ -214,6 +246,14 @@ export function MedicationSearchPage({
   // This route's chunk resolves after the App's pathname effect, so the heading
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
+
+  // When a user-triggered inline download or restore activates a dataset, move
+  // keyboard focus to the newly unlocked search box instead of losing focus.
+  useEffect(() => {
+    if (!generationId || !focusSearchOnReady.current) return;
+    focusSearchOnReady.current = false;
+    searchInputRef.current?.focus();
+  }, [generationId]);
 
   // React Router hands out a new setSearchParams identity on every location
   // change, so the latest one is kept here instead of being a dependency of the
@@ -361,6 +401,16 @@ export function MedicationSearchPage({
     query,
     search: statusSearch,
   });
+  const datasetFailureAlert = datasetFailureAlertText(state);
+  const recoveryActionLabel =
+    !generation && updates.available ? recoveryActionLabelFor(state) : null;
+
+  function triggerDatasetDownload() {
+    focusSearchOnReady.current = !generation;
+    void updates.downloadAndActivate().catch(() => {
+      focusSearchOnReady.current = false;
+    });
+  }
 
   function recordOpenedSearch(datasetVersionId: string) {
     cancelQueryUrlSync();
@@ -444,6 +494,7 @@ export function MedicationSearchPage({
         </label>
         <input
           id="local-medication-search"
+          ref={searchInputRef}
           type="search"
           value={query}
           disabled={!generation}
@@ -464,14 +515,54 @@ export function MedicationSearchPage({
         </p>
       </div>
 
-      <p
-        className="search-status"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {statusMessage}
-      </p>
+      {!generation ? (
+        <div className="search-status-card">
+          <p
+            className="search-status-message"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {statusMessage}
+          </p>
+          {datasetFailureAlert && (
+            <p className="search-error" role="alert">
+              {datasetFailureAlert}
+            </p>
+          )}
+          <div className="search-status-actions">
+            {recoveryActionLabel && (
+              <button type="button" onClick={triggerDatasetDownload}>
+                {recoveryActionLabel}
+              </button>
+            )}
+            <Link to="/status" tabIndex={0}>
+              Dataset status
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p
+            className="search-status"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {statusMessage}
+          </p>
+          {datasetFailureAlert && (
+            <div className="search-error" role="alert">
+              <p>{datasetFailureAlert}</p>
+              {updates.available && (
+                <button type="button" onClick={triggerDatasetDownload}>
+                  Retry download
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {generation && !hasQuery && (
         <section
           className="recent-search-panel"
@@ -551,13 +642,6 @@ export function MedicationSearchPage({
             Retry search
           </button>
         </div>
-      )}
-      {!generation && (
-        <p>
-          <Link to="/status" tabIndex={0}>
-            Dataset status
-          </Link>
-        </p>
       )}
       {result && result.results.length > 0 && (
         <ol

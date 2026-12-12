@@ -1,10 +1,22 @@
 import { mockBootstrapProvider } from '@intermed/data-access';
-import type { DatasetStateSource } from '@intermed/domain';
+import type {
+  DatasetStateSource,
+  PublishedBundleLoader,
+  PublishedDatasetReader,
+} from '@intermed/domain';
 import {
+  buildSyntheticCatalogueBundle,
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
+  SYNTHETIC_DATASET,
   type LocalDatasetStore,
+  type SyntheticBundle,
 } from '@intermed/local-store';
+import {
+  createDatasetUpdateService,
+  type DatasetUpdateService,
+  unavailableDatasetUpdateService,
+} from './application/dataset-update';
 import {
   createMedicationSearchService,
   type MedicationSearchService,
@@ -37,6 +49,11 @@ import { developmentShell } from './application/shell';
  * once per page and never downloads anything by itself.
  */
 let browserDataset: LocalDatasetStore | undefined;
+let syntheticPreviewDataset: LocalDatasetStore | undefined;
+const datasetUpdateServices = new WeakMap<
+  LocalDatasetStore,
+  DatasetUpdateService
+>();
 const medicationSearchServices = new WeakMap<
   LocalDatasetStore,
   MedicationSearchService
@@ -50,9 +67,74 @@ const preferencesServices = new WeakMap<
   PreferencesService
 >();
 
+/**
+ * Contributor-mode synthetic reader and loader. Builds fictional development
+ * data lazily only after an explicit user click, preserving the non-clinical
+ * synthetic banner without making any network requests.
+ */
+function createSyntheticFixtureSource(): {
+  readonly reader: PublishedDatasetReader;
+  readonly loader: PublishedBundleLoader;
+} {
+  let bundlePromise: Promise<SyntheticBundle> | null = null;
+  const getBundle = () =>
+    (bundlePromise ??= buildSyntheticCatalogueBundle({
+      label: 'dataset-controls-preview',
+      dataset: SYNTHETIC_DATASET,
+    }).catch((error: unknown) => {
+      bundlePromise = null;
+      throw error;
+    }));
+
+  const reader: PublishedDatasetReader = {
+    getManifest: async (dataset) => {
+      if (dataset !== SYNTHETIC_DATASET)
+        return { status: 'absent', reason: 'not-published' };
+      const bundle = await getBundle();
+      return { status: 'available', value: bundle.manifest };
+    },
+    getBundleDescriptor: async (datasetVersionId) => {
+      const bundle = await getBundle();
+      return bundle.descriptor.datasetVersionId === datasetVersionId
+        ? { status: 'available', value: bundle.descriptor }
+        : { status: 'absent', reason: 'not-found' };
+    },
+  };
+
+  const loader: PublishedBundleLoader = {
+    loadBundle: async (descriptor) => {
+      const bundle = await getBundle();
+      if (bundle.descriptor.datasetVersionId !== descriptor.datasetVersionId)
+        return { status: 'absent', reason: 'not-found' };
+      return { status: 'available', text: bundle.text };
+    },
+  };
+
+  return { reader, loader };
+}
+
 function browserDatasetStore(): LocalDatasetStore {
+  // The standard build neither includes the fictional catalogue nor changes
+  // its database. The opt-in preview uses a separate IndexedDB namespace.
+  if (import.meta.env.MODE === 'dataset-preview') {
+    syntheticPreviewDataset ??= createLocalDatasetStore({
+      name: 'intermed-dataset-preview',
+      dataset: SYNTHETIC_DATASET,
+      ...createSyntheticFixtureSource(),
+    });
+    return syntheticPreviewDataset;
+  }
   browserDataset ??= createLocalDatasetStore();
   return browserDataset;
+}
+
+function datasetUpdateFor(store: LocalDatasetStore): DatasetUpdateService {
+  let service = datasetUpdateServices.get(store);
+  if (!service) {
+    service = createDatasetUpdateService(store.updates);
+    datasetUpdateServices.set(store, service);
+  }
+  return service;
 }
 
 /** The shared reader closures both medication services need from a store. */
@@ -149,6 +231,12 @@ export function Bootstrap({
   const localStore =
     injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());
   const datasetSource = dataset ?? localStore!;
+  const datasetUpdateService =
+    localStore?.updates &&
+    (injectedLocalStore === localStore ||
+      import.meta.env.MODE === 'dataset-preview')
+      ? datasetUpdateFor(localStore)
+      : unavailableDatasetUpdateService;
   const searchService =
     medicationSearch ??
     (localStore
@@ -172,6 +260,7 @@ export function Bootstrap({
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        datasetUpdateService,
       )}
       shell={shell}
     />

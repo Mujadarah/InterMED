@@ -279,6 +279,52 @@ button {
   border-radius: 0 0.4rem 0.4rem 0;
   background: #fff;
 }
+.search-status-card {
+  max-width: 46rem;
+  margin: 1.5rem 0;
+  padding: 1.25rem 1.5rem;
+  border-left: 4px solid var(--accent);
+  border-radius: 0 0.4rem 0.4rem 0;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(24 54 66 / 6%);
+}
+.search-status-card .search-status-message {
+  margin: 0;
+  max-width: 64ch;
+}
+.search-status-card .search-error {
+  margin: 0.85rem 0 0;
+}
+.search-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  margin-top: 1rem;
+}
+.search-status-actions button {
+  margin: 0;
+  font-weight: 650;
+  padding: 0.55rem 1.15rem;
+}
+.search-status-actions a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-weight: 600;
+}
+.dataset-status-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.85rem 0 1rem;
+}
+.dataset-status-actions button {
+  margin: 0;
+  font-weight: 650;
+  padding: 0.55rem 1.15rem;
+}
 .search-error {
   max-width: none;
   padding: 0.85rem 1rem;

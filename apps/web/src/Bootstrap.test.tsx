@@ -152,3 +152,41 @@ it('reuses the search service and in-memory index across Bootstrap renders', asy
   expect(searchRecordsByIds).toHaveBeenCalledOnce();
   expect(localStore.subscribe).toHaveBeenCalled();
 });
+
+it('wires DatasetUpdateService from localStore without auto-downloading on page load', async () => {
+  const downloadAndActivate = vi.fn(async () => ({
+    status: 'never-downloaded' as const,
+  }));
+  const checkForUpdate = vi.fn(async () => ({
+    status: 'never-downloaded' as const,
+  }));
+  const state = { status: 'never-downloaded' as const };
+  const localStore = {
+    getState: vi.fn(() => state),
+    subscribe: vi.fn(() => () => {}),
+    updates: {
+      checkForUpdate,
+      downloadAndActivate,
+    },
+    preferences: {
+      listRecentSearches: vi.fn(async () => []),
+    },
+    openReader: vi.fn(async () => null),
+  };
+
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={['/search']}>
+      <Bootstrap env={{}} localStore={localStore as never} />
+    </MemoryRouter>,
+  );
+
+  const button = await screen.findByRole('button', {
+    name: 'Download dataset',
+  });
+  expect(downloadAndActivate).not.toHaveBeenCalled();
+  expect(checkForUpdate).not.toHaveBeenCalled();
+
+  await user.click(button);
+  expect(downloadAndActivate).toHaveBeenCalledOnce();
+});
