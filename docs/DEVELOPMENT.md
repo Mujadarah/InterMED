@@ -12,9 +12,12 @@ From the repository root in PowerShell:
 node --version # v24.21.0
 npm --version  # 11.19.0
 npm ci --no-fund
+npm run hooks:install
 npx playwright install --with-deps chromium webkit
 npm run check
 ```
+
+Dependency installation does not change Git configuration. To opt in to the repository hooks, run `npm run hooks:install` once; this sets `core.hooksPath` to `.githooks`. You can also run `npm run hooks:pre-commit` against staged files without installing the hooks or setting up `INTERMED_NODE22_RUNTIME` or Playwright.
 
 The same commands run on both GitHub Actions operating systems. Linux browser installation also installs OS libraries; on Windows it downloads browsers. Internet is required to install packages/browser binaries. The application makes only same-origin public-shell requests, with no external/backend requests. Actions runs on every `pull_request` event without a target-branch/path filter, and main pushes. It uses a read-only token, pinned action SHAs, no saved checkout credentials, no production secrets and no `pull_request_target` execution.
 
@@ -72,6 +75,8 @@ Bootstrap validates configuration with Zod, injects a synthetic `BootstrapInfoPr
 | `npm run build`               | Vite production assets in `apps/web/dist`                                                         |
 | `npm run scan:dist`           | Required post-build credential scan of `apps/web/dist`; fails when the build output is missing    |
 | `npm run test:browser`        | Playwright production shell, offline/cache/failure/update lifecycle, keyboard focus and viewports |
+| `npm run hooks:install`       | Configures local Git `core.hooksPath` to `.githooks` (no-op in CI or without `.git`)              |
+| `npm run hooks:pre-commit`    | Runs staged-file Prettier, ESLint, boundary, and secret-hygiene checks without Node 22/Playwright |
 | `npm run check`               | All quality gates above in order, excluding install/browser download                              |
 
 Use `npm run format` to format supported files. The historical planning corpus and all-branch reviewer configurations are preserved verbatim and excluded from mechanical formatting; this does not exclude them from review or static analysis. No lint/test/analyzer rule is disabled to pass the milestone. Vitest uses threads: the initial Windows fork-pool run completed after a slow 43-second startup; threads completed the same component assertions promptly. Neither startup latency nor the corrected initial Playwright preview-command error counts as a red behavior test.

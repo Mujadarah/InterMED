@@ -70,6 +70,10 @@ async function auditLang(page: Page) {
   await expect(page.locator('html')).toHaveAttribute('lang', /.+/);
 }
 
+async function auditTitle(page: Page, expectedTitle: string) {
+  await expect(page).toHaveTitle(expectedTitle);
+}
+
 async function auditLandmarksAndHeadings(page: Page, h1Name: string) {
   await expect(page.getByRole('main')).toHaveCount(1);
   const h1 = page.getByRole('heading', { level: 1 });
@@ -478,8 +482,10 @@ async function auditRoute(
   testInfo: TestInfo,
   route: string,
   h1Name: string,
+  expectedTitle: string,
 ) {
   await auditLang(page);
+  await auditTitle(page, expectedTitle);
   await auditLandmarksAndHeadings(page, h1Name);
   await auditControlNames(page);
   await auditSkipLink(page);
@@ -497,7 +503,13 @@ test.describe('m12 accessibility audit', () => {
     const server = await productionServer();
     try {
       await gotoRoute(page, server.url, '/');
-      await auditRoute(page, testInfo, 'home', 'A foundation for InterMED');
+      await auditRoute(
+        page,
+        testInfo,
+        'home',
+        'A foundation for InterMED',
+        'Overview · InterMED · Development',
+      );
     } finally {
       await server.close();
     }
@@ -521,7 +533,13 @@ test.describe('m12 accessibility audit', () => {
       await expect(
         page.getByRole('link', { name: /Open Fictivol alpha/ }),
       ).toBeVisible();
-      await auditRoute(page, testInfo, 'search', 'Local medication search');
+      await auditRoute(
+        page,
+        testInfo,
+        'search',
+        'Local medication search',
+        'Medication search · InterMED · Development',
+      );
     } finally {
       await server.close();
     }
@@ -549,7 +567,13 @@ test.describe('m12 accessibility audit', () => {
       await expect(
         page.getByRole('button', { name: /favorites/ }),
       ).toBeVisible();
-      await auditRoute(page, testInfo, 'detail', 'Fictivol alpha');
+      await auditRoute(
+        page,
+        testInfo,
+        'detail',
+        'Fictivol alpha',
+        'Fictivol alpha · InterMED · Development',
+      );
     } finally {
       await server.close();
     }
@@ -587,7 +611,13 @@ test.describe('m12 accessibility audit', () => {
       await expect(
         page.getByRole('link', { name: 'Fictivol alpha' }),
       ).toBeVisible();
-      await auditRoute(page, testInfo, 'favorites', 'Favorites');
+      await auditRoute(
+        page,
+        testInfo,
+        'favorites',
+        'Favorites',
+        'Favorites · InterMED · Development',
+      );
     } finally {
       await server.close();
     }
@@ -620,7 +650,13 @@ test.describe('m12 accessibility audit', () => {
       ).toBeVisible();
       // Unrounded value plus one echo per calculator input (weight/height/age).
       await expect(details.locator('dd')).toHaveCount(4);
-      await auditRoute(page, testInfo, 'calculators', 'Calculators');
+      await auditRoute(
+        page,
+        testInfo,
+        'calculators',
+        'Calculators',
+        'Calculators · InterMED · Development',
+      );
     } finally {
       await server.close();
     }
@@ -646,7 +682,13 @@ test.describe('m12 accessibility audit', () => {
       await expect(
         page.getByRole('heading', { name: 'Local preferences' }),
       ).toBeVisible();
-      await auditRoute(page, testInfo, 'status', 'Development status');
+      await auditRoute(
+        page,
+        testInfo,
+        'status',
+        'Development status',
+        'Development status · InterMED · Development',
+      );
     } finally {
       await server.close();
     }

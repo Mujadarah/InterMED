@@ -4,14 +4,21 @@
  * deletion of one generation's rows (Greptile review fixes G2, G3, G7).
  */
 import type {
+  ActiveIngredient,
   GenerationReader,
   MedicationCatalogueSnapshot,
+  MedicationProduct,
   MedicationProductDetail,
   MedicationProductDetailIngredient,
+  MedicationProductId,
+  MedicationSearchIndexEntry,
   MedicationSearchRecord,
 } from '@intermed/domain';
 import {
+  MAX_MEDICATION_SEARCH_RESULTS,
   MedicationDetailIntegrityError,
+  normalizeFoldedSearchTerm,
+  normalizeMedicationSearchQuery,
   type MedicationDetailEntityKind,
 } from '@intermed/domain';
 import Dexie, { type Transaction } from 'dexie';
@@ -35,6 +42,8 @@ import {
   type EntityRow,
   type GenerationRecord,
   type LocalDatasetDatabase,
+  type ProductIngredientRow,
+  type RowKey,
 } from './schema';
 
 /**
@@ -51,6 +60,46 @@ async function entityOf<T>(
   const stored = await row;
   if (!stored) throw new MedicationDetailIntegrityError(kind);
   return stored.entity;
+}
+
+function assembleSearchRecord(
+  product: MedicationProduct,
+  links: readonly ProductIngredientRow[],
+  ingredientById: ReadonlyMap<string, ActiveIngredient>,
+  atcById: ReadonlyMap<string, string>,
+  dosageFormById: ReadonlyMap<string, string>,
+  manufacturerById: ReadonlyMap<string, string>,
+): MedicationSearchRecord {
+  const ingredientNames = new Set<string>();
+  if (product.originalDciText.status === 'present')
+    ingredientNames.add(product.originalDciText.value);
+  for (const link of links) {
+    if (link.entity.sourceIngredientText.trim())
+      ingredientNames.add(link.entity.sourceIngredientText);
+    if (link.entity.ingredientId.status !== 'present') continue;
+    const ingredient = ingredientById.get(link.entity.ingredientId.value);
+    if (!ingredient) continue;
+    ingredientNames.add(ingredient.preferredName);
+    if (ingredient.dci.status === 'present')
+      ingredientNames.add(ingredient.dci.value);
+  }
+
+  return {
+    product,
+    ingredientNames: [...ingredientNames],
+    atcCodes: product.atcCodeIds.flatMap((id) => {
+      const code = atcById.get(id);
+      return code === undefined ? [] : [code];
+    }),
+    dosageFormName:
+      product.dosageFormId.status === 'present'
+        ? (dosageFormById.get(product.dosageFormId.value) ?? null)
+        : null,
+    manufacturerNames: product.manufacturerIds.flatMap((id) => {
+      const name = manufacturerById.get(id);
+      return name === undefined ? [] : [name];
+    }),
+  };
 }
 
 /** Everything retention needs from the rest of the store. */
@@ -294,79 +343,360 @@ export function createRetention(deps: RetentionDeps): Retention {
       },
       searchRecords: async () => {
         const db = deps.requireDatabase();
-        const [
-          products,
-          ingredients,
-          links,
-          atcCodes,
-          dosageForms,
-          manufacturers,
-        ] = await Promise.all([
-          db.products.where('generationId').equals(generationId).toArray(),
-          db.ingredients.where('generationId').equals(generationId).toArray(),
-          db.productIngredients
-            .where('generationId')
-            .equals(generationId)
-            .toArray(),
-          db.atcCodes.where('generationId').equals(generationId).toArray(),
-          db.dosageForms.where('generationId').equals(generationId).toArray(),
-          db.manufacturers.where('generationId').equals(generationId).toArray(),
-        ]);
-        const ingredientById = new Map(
-          ingredients.map((row) => [row.id, row.entity]),
-        );
-        const linksByProduct = new Map<string, typeof links>();
-        for (const link of links) {
-          const productLinks = linksByProduct.get(link.productId);
-          if (productLinks) productLinks.push(link);
-          else linksByProduct.set(link.productId, [link]);
-        }
-        const atcById = new Map(
-          atcCodes.map((row) => [row.id, row.entity.code]),
-        );
-        const dosageFormById = new Map(
-          dosageForms.map((row) => [row.id, row.entity.displayName]),
-        );
-        const manufacturerById = new Map(
-          manufacturers.map((row) => [row.id, row.entity.name]),
-        );
+        return Dexie.ignoreTransaction(() =>
+          db.transaction(
+            'r',
+            [
+              db.products,
+              db.ingredients,
+              db.productIngredients,
+              db.atcCodes,
+              db.dosageForms,
+              db.manufacturers,
+            ],
+            async () => {
+              const [
+                products,
+                ingredients,
+                links,
+                atcCodes,
+                dosageForms,
+                manufacturers,
+              ] = await Promise.all([
+                db.products
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.ingredients
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.productIngredients
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.atcCodes
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.dosageForms
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.manufacturers
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+              ]);
+              const ingredientById = new Map(
+                ingredients.map((row) => [row.id, row.entity]),
+              );
+              const linksByProduct = new Map<string, ProductIngredientRow[]>();
+              for (const link of links) {
+                const productLinks = linksByProduct.get(link.productId);
+                if (productLinks) productLinks.push(link);
+                else linksByProduct.set(link.productId, [link]);
+              }
+              const atcById = new Map(
+                atcCodes.map((row) => [row.id, row.entity.code]),
+              );
+              const dosageFormById = new Map(
+                dosageForms.map((row) => [row.id, row.entity.displayName]),
+              );
+              const manufacturerById = new Map(
+                manufacturers.map((row) => [row.id, row.entity.name]),
+              );
 
-        const documents: MedicationSearchRecord[] = products.map((row) => {
-          const product = row.entity;
-          const ingredientNames = new Set<string>();
-          if (product.originalDciText.status === 'present')
-            ingredientNames.add(product.originalDciText.value);
-          for (const link of linksByProduct.get(product.id) ?? []) {
-            if (link.entity.sourceIngredientText.trim())
-              ingredientNames.add(link.entity.sourceIngredientText);
-            if (link.entity.ingredientId.status !== 'present') continue;
-            const ingredient = ingredientById.get(
-              link.entity.ingredientId.value,
-            );
-            if (!ingredient) continue;
-            ingredientNames.add(ingredient.preferredName);
-            if (ingredient.dci.status === 'present')
-              ingredientNames.add(ingredient.dci.value);
-          }
+              return products.map((row) =>
+                assembleSearchRecord(
+                  row.entity,
+                  linksByProduct.get(row.entity.id) ?? [],
+                  ingredientById,
+                  atcById,
+                  dosageFormById,
+                  manufacturerById,
+                ),
+              );
+            },
+          ),
+        );
+      },
+      searchIndexEntries: async (): Promise<
+        readonly MedicationSearchIndexEntry[]
+      > => {
+        const db = deps.requireDatabase();
+        return Dexie.ignoreTransaction(() =>
+          db.transaction(
+            'r',
+            [
+              db.products,
+              db.ingredients,
+              db.productIngredients,
+              db.atcCodes,
+              db.manufacturers,
+            ],
+            async () => {
+              const [products, ingredients, links, atcCodes, manufacturers] =
+                await Promise.all([
+                  db.products
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.ingredients
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.productIngredients
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.atcCodes
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.manufacturers
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                ]);
 
-          return {
-            product,
-            ingredientNames: [...ingredientNames],
-            atcCodes: product.atcCodeIds.flatMap((id) => {
-              const code = atcById.get(id);
-              return code === undefined ? [] : [code];
-            }),
-            dosageFormName:
-              product.dosageFormId.status === 'present'
-                ? (dosageFormById.get(product.dosageFormId.value) ?? null)
-                : null,
-            manufacturerNames: product.manufacturerIds.flatMap((id) => {
-              const name = manufacturerById.get(id);
-              return name === undefined ? [] : [name];
-            }),
-          };
-        });
-        return documents;
+              const ingredientTermsById = new Map<string, readonly string[]>();
+              for (const row of ingredients) {
+                const terms: string[] = [];
+                const preferred = normalizeFoldedSearchTerm(row.nameFolded);
+                if (preferred) terms.push(preferred);
+                const dci = normalizeFoldedSearchTerm(row.dciFolded);
+                if (dci && dci !== preferred) terms.push(dci);
+                ingredientTermsById.set(row.id, terms);
+              }
+
+              const linksByProduct = new Map<string, ProductIngredientRow[]>();
+              for (const link of links) {
+                const productLinks = linksByProduct.get(link.productId);
+                if (productLinks) productLinks.push(link);
+                else linksByProduct.set(link.productId, [link]);
+              }
+
+              const atcById = new Map<string, string>();
+              for (const row of atcCodes) {
+                const folded = normalizeMedicationSearchQuery(row.code);
+                if (folded) atcById.set(row.id, folded);
+              }
+
+              const manufacturerById = new Map<string, string>();
+              for (const row of manufacturers) {
+                const folded = normalizeFoldedSearchTerm(row.nameFolded);
+                if (folded) manufacturerById.set(row.id, folded);
+              }
+
+              const foldedSourceTextCache = new Map<string, string>();
+              const foldSourceText = (raw: string): string => {
+                const cached = foldedSourceTextCache.get(raw);
+                if (cached !== undefined) return cached;
+                const folded = normalizeMedicationSearchQuery(raw);
+                foldedSourceTextCache.set(raw, folded);
+                return folded;
+              };
+
+              return products.map((row) => {
+                const product = row.entity;
+                const foldedCommercialName = normalizeFoldedSearchTerm(
+                  row.nameFolded,
+                );
+                const textSeen = new Set<string>();
+                const textTerms: string[] = [];
+                const addTextTerm = (term: string | undefined): void => {
+                  if (!term || textSeen.has(term)) return;
+                  textSeen.add(term);
+                  textTerms.push(term);
+                };
+
+                addTextTerm(foldedCommercialName);
+                addTextTerm(normalizeFoldedSearchTerm(row.dciFolded));
+
+                for (const link of linksByProduct.get(row.id) ?? []) {
+                  const sourceText = link.entity.sourceIngredientText;
+                  if (sourceText) addTextTerm(foldSourceText(sourceText));
+                  if (link.ingredientIdValue !== null) {
+                    const terms = ingredientTermsById.get(
+                      link.ingredientIdValue,
+                    );
+                    if (terms) {
+                      for (const term of terms) addTextTerm(term);
+                    }
+                  }
+                }
+
+                for (const manufacturerId of product.manufacturerIds) {
+                  addTextTerm(manufacturerById.get(manufacturerId));
+                }
+
+                const atcSeen = new Set<string>();
+                const atcTerms: string[] = [];
+                for (const atcId of product.atcCodeIds) {
+                  const code = atcById.get(atcId);
+                  if (code && !atcSeen.has(code)) {
+                    atcSeen.add(code);
+                    atcTerms.push(code);
+                  }
+                }
+
+                const cimTerms: string[] = [];
+                if (product.cim.status === 'present') {
+                  const foldedCim = normalizeMedicationSearchQuery(
+                    product.cim.value,
+                  );
+                  if (foldedCim) cimTerms.push(foldedCim);
+                }
+
+                return {
+                  productId: product.id,
+                  foldedCommercialName,
+                  textTerms,
+                  atcTerms,
+                  cimTerms,
+                };
+              });
+            },
+          ),
+        );
+      },
+      searchRecordsByIds: async (
+        productIds: readonly MedicationProductId[],
+      ): Promise<readonly MedicationSearchRecord[]> => {
+        const requestedIds = productIds.slice(0, MAX_MEDICATION_SEARCH_RESULTS);
+        if (requestedIds.length === 0) return [];
+        const db = deps.requireDatabase();
+        return Dexie.ignoreTransaction(() =>
+          db.transaction(
+            'r',
+            [
+              db.products,
+              db.ingredients,
+              db.productIngredients,
+              db.atcCodes,
+              db.dosageForms,
+              db.manufacturers,
+            ],
+            async () => {
+              const uniqueRequestedIds = [...new Set(requestedIds)];
+              const [productRows, linkArrays] = await Promise.all([
+                db.products.bulkGet(
+                  uniqueRequestedIds.map((id): RowKey => [generationId, id]),
+                ),
+                Promise.all(
+                  uniqueRequestedIds.map((id) =>
+                    db.productIngredients
+                      .where('[generationId+productId]')
+                      .equals([generationId, id])
+                      .toArray(),
+                  ),
+                ),
+              ]);
+              const productById = new Map<
+                MedicationProductId,
+                MedicationProduct
+              >();
+              const linksByProduct = new Map<string, ProductIngredientRow[]>();
+              const ingredientIds = new Set<string>();
+              for (let i = 0; i < uniqueRequestedIds.length; i += 1) {
+                const row = productRows[i];
+                if (!row) continue;
+                const product = row.entity;
+                productById.set(product.id, product);
+                const productLinks = linkArrays[i] ?? [];
+                linksByProduct.set(product.id, productLinks);
+                for (const link of productLinks) {
+                  if (link.ingredientIdValue !== null)
+                    ingredientIds.add(link.ingredientIdValue);
+                }
+              }
+              if (productById.size === 0) return [];
+
+              const atcIds = new Set<string>();
+              const dosageFormIds = new Set<string>();
+              const manufacturerIds = new Set<string>();
+              for (const product of productById.values()) {
+                for (const id of product.atcCodeIds) atcIds.add(id);
+                if (product.dosageFormId.status === 'present')
+                  dosageFormIds.add(product.dosageFormId.value);
+                for (const id of product.manufacturerIds)
+                  manufacturerIds.add(id);
+              }
+
+              const [
+                ingredientRows,
+                atcRows,
+                dosageFormRows,
+                manufacturerRows,
+              ] = await Promise.all([
+                ingredientIds.size > 0
+                  ? db.ingredients.bulkGet(
+                      [...ingredientIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
+                atcIds.size > 0
+                  ? db.atcCodes.bulkGet(
+                      [...atcIds].map((id): RowKey => [generationId, id]),
+                    )
+                  : Promise.resolve([]),
+                dosageFormIds.size > 0
+                  ? db.dosageForms.bulkGet(
+                      [...dosageFormIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
+                manufacturerIds.size > 0
+                  ? db.manufacturers.bulkGet(
+                      [...manufacturerIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
+              ]);
+
+              const ingredientById = new Map<string, ActiveIngredient>();
+              for (const row of ingredientRows) {
+                if (row) ingredientById.set(row.id, row.entity);
+              }
+              const atcById = new Map<string, string>();
+              for (const row of atcRows) {
+                if (row) atcById.set(row.id, row.entity.code);
+              }
+              const dosageFormById = new Map<string, string>();
+              for (const row of dosageFormRows) {
+                if (row) dosageFormById.set(row.id, row.entity.displayName);
+              }
+              const manufacturerById = new Map<string, string>();
+              for (const row of manufacturerRows) {
+                if (row) manufacturerById.set(row.id, row.entity.name);
+              }
+
+              const records: MedicationSearchRecord[] = [];
+              for (const id of requestedIds) {
+                const product = productById.get(id);
+                if (!product) continue;
+                records.push(
+                  assembleSearchRecord(
+                    product,
+                    linksByProduct.get(id) ?? [],
+                    ingredientById,
+                    atcById,
+                    dosageFormById,
+                    manufacturerById,
+                  ),
+                );
+              }
+              return records;
+            },
+          ),
+        );
       },
       ingredients: async () => {
         const rows = await deps

@@ -22,8 +22,6 @@ export const ENTITY_LIST_NAMES = [
   'regulatoryDocuments',
 ] as const;
 
-export type EntityListName = (typeof ENTITY_LIST_NAMES)[number];
-
 /**
  * Typed `anmdmr-synthetic` envelope. Everything is read from `unknown` with
  * explicit narrowing; row payloads stay open records for the domain validator.
