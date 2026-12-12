@@ -118,28 +118,33 @@ export function DatasetStatus({
   const [checkedGenerationId, setCheckedGenerationId] = useState<string | null>(
     null,
   );
+  const [pendingAction, setPendingAction] = useState<DatasetAction>(null);
   const generation = generationOf(state);
   const summaryText = summary(state);
   const failure = datasetFailureAlertText(state);
-  const action = updates.available ? primaryActionFor(state) : null;
+  const action = updates.available
+    ? (pendingAction ?? primaryActionFor(state))
+    : null;
   const upToDate =
     state.status === 'ready' &&
     checkedGenerationId !== null &&
     checkedGenerationId === state.generation.generationId;
 
-  function triggerAction(kind: 'download' | 'check') {
+  function triggerAction() {
+    if (!action || pendingAction) return;
+    setPendingAction(action);
     setCheckedGenerationId(null);
-    if (kind === 'check') {
-      void updates
-        .checkForUpdate()
-        .then((next) => {
-          if (next.status === 'ready')
-            setCheckedGenerationId(next.generation.generationId);
-        })
-        .catch(() => {});
-      return;
-    }
-    void updates.downloadAndActivate().catch(() => {});
+    const operation =
+      action.kind === 'check'
+        ? updates.checkForUpdate()
+        : updates.downloadAndActivate();
+    void operation
+      .then((next) => {
+        if (action.kind === 'check' && next.status === 'ready')
+          setCheckedGenerationId(next.generation.generationId);
+      })
+      .catch(() => {})
+      .finally(() => setPendingAction(null));
   }
 
   return (
@@ -160,7 +165,11 @@ export function DatasetStatus({
       {failure && <p role="alert">{failure}</p>}
       {action && (
         <div className="dataset-status-actions">
-          <button type="button" onClick={() => triggerAction(action.kind)}>
+          <button
+            type="button"
+            onClick={triggerAction}
+            aria-disabled={pendingAction ? true : undefined}
+          >
             {action.label}
           </button>
         </div>

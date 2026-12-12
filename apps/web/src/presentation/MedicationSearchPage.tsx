@@ -228,7 +228,8 @@ export function MedicationSearchPage({
   const [recentError, setRecentError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const focusSearchOnReady = useRef(false);
+  const focusSearchOnReady = useRef<HTMLButtonElement | null>(null);
+  const stopFocusWatch = useRef<(() => void) | null>(null);
   const requestRevision = useRef(0);
   const hasQuery = query.trim().length > 0;
   const currentRecentLoad =
@@ -247,12 +248,19 @@ export function MedicationSearchPage({
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
 
+  useEffect(() => () => stopFocusWatch.current?.(), []);
+
   // When a user-triggered inline download or restore activates a dataset, move
   // keyboard focus to the newly unlocked search box instead of losing focus.
   useEffect(() => {
-    if (!generationId || !focusSearchOnReady.current) return;
-    focusSearchOnReady.current = false;
-    searchInputRef.current?.focus();
+    const origin = focusSearchOnReady.current;
+    if (!generationId || !origin) return;
+    focusSearchOnReady.current = null;
+    stopFocusWatch.current?.();
+    const active = document.activeElement;
+    if (active === origin || active === document.body) {
+      searchInputRef.current?.focus();
+    }
   }, [generationId]);
 
   // React Router hands out a new setSearchParams identity on every location
@@ -405,11 +413,33 @@ export function MedicationSearchPage({
   const recoveryActionLabel =
     !generation && updates.available ? recoveryActionLabelFor(state) : null;
 
-  function triggerDatasetDownload() {
-    focusSearchOnReady.current = !generation;
-    void updates.downloadAndActivate().catch(() => {
-      focusSearchOnReady.current = false;
-    });
+  function triggerDatasetDownload(origin: HTMLButtonElement) {
+    stopFocusWatch.current?.();
+    focusSearchOnReady.current = generation ? null : origin;
+    if (!generation) {
+      function stop() {
+        document.removeEventListener('focusin', cancelIfMoved);
+        if (stopFocusWatch.current === stop) stopFocusWatch.current = null;
+      }
+      function cancelIfMoved(event: FocusEvent) {
+        if (event.target === origin) return;
+        focusSearchOnReady.current = null;
+        stop();
+      }
+      stopFocusWatch.current = stop;
+      document.addEventListener('focusin', cancelIfMoved);
+    }
+    function clearPendingFocus() {
+      if (focusSearchOnReady.current !== origin) return;
+      focusSearchOnReady.current = null;
+      stopFocusWatch.current?.();
+    }
+    void updates
+      .downloadAndActivate()
+      .then((next) => {
+        if (!generationOf(next)) clearPendingFocus();
+      })
+      .catch(clearPendingFocus);
   }
 
   function recordOpenedSearch(datasetVersionId: string) {
@@ -532,7 +562,10 @@ export function MedicationSearchPage({
           )}
           <div className="search-status-actions">
             {recoveryActionLabel && (
-              <button type="button" onClick={triggerDatasetDownload}>
+              <button
+                type="button"
+                onClick={(event) => triggerDatasetDownload(event.currentTarget)}
+              >
                 {recoveryActionLabel}
               </button>
             )}
@@ -555,7 +588,12 @@ export function MedicationSearchPage({
             <div className="search-error" role="alert">
               <p>{datasetFailureAlert}</p>
               {updates.available && (
-                <button type="button" onClick={triggerDatasetDownload}>
+                <button
+                  type="button"
+                  onClick={(event) =>
+                    triggerDatasetDownload(event.currentTarget)
+                  }
+                >
                   Retry download
                 </button>
               )}

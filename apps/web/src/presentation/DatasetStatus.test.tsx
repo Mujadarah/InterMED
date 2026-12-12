@@ -325,6 +325,43 @@ it.each([
   },
 );
 
+it('retains the focused update button across busy and ready states', async () => {
+  const user = userEvent.setup();
+  let active: DatasetUpdateState = { status: 'ready', generation };
+  let listener = () => {};
+  const dataset: DatasetStateSource = {
+    getState: () => active,
+    subscribe: (next) => {
+      listener = next;
+      return () => {};
+    },
+  };
+  let finish!: (value: DatasetUpdateState) => void;
+  const updates = mockUpdates({
+    checkForUpdate: vi.fn(() => {
+      active = { status: 'checking', generation };
+      listener();
+      return new Promise<DatasetUpdateState>((resolve) => {
+        finish = resolve;
+      });
+    }),
+  });
+  render(<DatasetStatus dataset={dataset} updates={updates} />);
+  const button = screen.getByRole('button', { name: 'Check for updates' });
+  await user.click(button);
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Enter}');
+  expect(updates.checkForUpdate).toHaveBeenCalledOnce();
+  await act(async () => {
+    active = { status: 'ready', generation };
+    listener();
+    finish(active);
+  });
+  expect(button).toHaveFocus();
+  expect(button).not.toHaveAttribute('aria-disabled', 'true');
+});
+
 it.each([
   [
     'storage-unavailable',

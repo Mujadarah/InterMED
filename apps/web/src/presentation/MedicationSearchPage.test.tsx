@@ -1121,55 +1121,67 @@ function mockDatasetUpdates(
   };
 }
 
-it('unlocks search and transfers keyboard focus after inline Download dataset succeeds', async () => {
-  const user = userEvent.setup();
-  let state: DatasetUpdateState = { status: 'never-downloaded' };
-  const listeners = new Set<() => void>();
-  const reactiveDataset: DatasetStateSource = {
-    getState: () => state,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-  const updates = mockDatasetUpdates({
-    downloadAndActivate: vi.fn(async () => {
+it.each([false, true])(
+  'transfers inline download focus only if the user did not move it (moved: %s)',
+  async (moved) => {
+    const user = userEvent.setup();
+    let state: DatasetUpdateState = { status: 'never-downloaded' };
+    const listeners = new Set<() => void>();
+    const reactiveDataset: DatasetStateSource = {
+      getState: () => state,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+    let finish!: (value: DatasetUpdateState) => void;
+    const updates = mockDatasetUpdates({
+      downloadAndActivate: vi.fn(
+        () =>
+          new Promise<DatasetUpdateState>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/search']}>
+        <button type="button">Other task</button>
+        <MedicationSearchPage
+          dataset={reactiveDataset}
+          updates={updates}
+          search={{ search: vi.fn(async () => response([])) }}
+          preferences={emptyPreferences()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole('searchbox')).toBeDisabled();
+    const downloadButton = screen.getByRole('button', {
+      name: 'Download dataset',
+    });
+    expect(downloadButton).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: 'Dataset status' }),
+    ).toHaveAttribute('href', '/status');
+
+    await user.click(downloadButton);
+    const otherTask = screen.getByRole('button', { name: 'Other task' });
+    if (moved) otherTask.focus();
+    await act(async () => {
       state = { status: 'ready', generation };
       for (const listener of listeners) listener();
-      return state;
-    }),
-  });
+      finish(state);
+    });
 
-  render(
-    <MemoryRouter initialEntries={['/search']}>
-      <MedicationSearchPage
-        dataset={reactiveDataset}
-        updates={updates}
-        search={{ search: vi.fn(async () => response([])) }}
-        preferences={emptyPreferences()}
-      />
-    </MemoryRouter>,
-  );
-
-  expect(screen.getByRole('searchbox')).toBeDisabled();
-  const downloadButton = screen.getByRole('button', {
-    name: 'Download dataset',
-  });
-  expect(downloadButton).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Dataset status' })).toHaveAttribute(
-    'href',
-    '/status',
-  );
-
-  await user.click(downloadButton);
-
-  expect(updates.downloadAndActivate).toHaveBeenCalledOnce();
-  const input = screen.getByRole('searchbox');
-  expect(input).toBeEnabled();
-  expect(input).toHaveFocus();
-});
+    expect(updates.downloadAndActivate).toHaveBeenCalledOnce();
+    const input = screen.getByRole('searchbox');
+    expect(input).toBeEnabled();
+    expect(moved ? otherTask : input).toHaveFocus();
+  },
+);
 
 it('shows Restore dataset when evicted and Retry download with alert on download failures', async () => {
   const user = userEvent.setup();
