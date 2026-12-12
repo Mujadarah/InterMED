@@ -6,8 +6,6 @@ import type {
 } from '@intermed/domain';
 import { canonicalEncodingName } from './parser';
 
-export type ImportMode = 'stage' | 'publish';
-
 export interface CanonicalImporterConfig {
   sourceKey: string;
   sourceVersion: string;
@@ -371,7 +369,7 @@ export interface PublishResult {
 
 /** Cap issue lists so every private record stays bounded. */
 export const MAX_ISSUES = 20;
-export const MAX_ISSUE_LENGTH = 240;
+const MAX_ISSUE_LENGTH = 240;
 
 /** Cap issue count, collapse whitespace and truncate oversized issue messages. */
 export function boundedIssues(issues: readonly string[]): string[] {
