@@ -404,7 +404,7 @@ it.each([
   [
     'never-downloaded',
     { status: 'never-downloaded' } as const,
-    'No medication dataset has been downloaded into this browser. Search is unavailable. This build has no dataset download control.',
+    'No medication dataset has been downloaded into this browser. Search is unavailable until a dataset is active.',
   ],
   [
     'evicted',

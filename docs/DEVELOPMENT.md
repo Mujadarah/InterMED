@@ -367,3 +367,18 @@ Limitations or unobserved fields:
 | `typescript-eslint`           | `8.71.0`             |
 | `vite`                        | `8.3.2`              |
 | `vitest`                      | `4.1.11`             |
+
+### Dataset controls preview
+
+To try the dataset recovery controls with fictional data, run
+`npm run dev -w @intermed/web -- --mode dataset-preview`. Open **Status** or
+**Medication search** and explicitly select **Download dataset**. The build
+generates the sample locally and does not contact Appwrite or any other remote
+dataset provider. Preview data uses a separate IndexedDB database and is not
+for clinical use. The standard build keeps dataset updates unavailable.
+
+To inspect the preview's production build, use
+`npm run build -w @intermed/web -- --mode dataset-preview --outDir dist-dataset-preview`.
+Keep it separate from the standard `dist` directory and serve it on a separate
+local origin (for example a different port) so it cannot share the public
+shell's service-worker registration or cache. Do not deploy the preview.

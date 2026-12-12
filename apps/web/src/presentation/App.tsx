@@ -341,7 +341,10 @@ export function App({
                           <dd>No collection or storage</dd>
                         </div>
                       </dl>
-                      <DatasetStatus dataset={services.dataset} />
+                      <DatasetStatus
+                        dataset={services.dataset}
+                        updates={services.datasetUpdate}
+                      />
                       {InteractionsPage && (
                         <p>
                           Synthetic interaction preview · Offline · Synthetic
@@ -398,6 +401,7 @@ export function App({
                   element={
                     <MedicationSearchPage
                       dataset={services.dataset}
+                      updates={services.datasetUpdate}
                       search={services.medicationSearch}
                       preferences={services.preferences}
                     />

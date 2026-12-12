@@ -6,11 +6,20 @@ import type {
   LocalDatasetGeneration,
   RecentSearchEntry,
 } from '@intermed/domain';
+import {
+  unavailableDatasetUpdateService,
+  type DatasetUpdateService,
+} from '../application/dataset-update';
 import type {
   MedicationSearchResponse,
   MedicationSearchService,
 } from '../application/medication-search';
 import { datasetAgeText } from './dataset-age';
+import {
+  datasetFailureAlertText,
+  datasetTransferBusy,
+  recoveryActionLabelFor,
+} from './dataset-failure';
 import { getSearchStatusMessage } from './search-status';
 import type { SearchStatus } from './search-status';
 import type { PreferencesService } from '../application/preferences';
@@ -175,10 +184,12 @@ function SearchResult({
 /** Local-only nonclinical search through the active, pinned dataset generation. */
 export function MedicationSearchPage({
   dataset,
+  updates = unavailableDatasetUpdateService,
   search,
   preferences,
 }: {
   dataset: DatasetStateSource;
+  updates?: DatasetUpdateService | undefined;
   search: MedicationSearchService;
   preferences: PreferencesService;
 }) {
@@ -198,6 +209,9 @@ export function MedicationSearchPage({
   const [recentNotice, setRecentNotice] = useState('');
   const [recentError, setRecentError] = useState('');
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearchOnReady = useRef<HTMLButtonElement | null>(null);
+  const stopFocusWatch = useRef<(() => void) | null>(null);
   const requestRevision = useRef(0);
   const hasQuery = query.trim().length > 0;
   const currentRecentLoad =
@@ -215,6 +229,21 @@ export function MedicationSearchPage({
   // This route's chunk resolves after the App's pathname effect, so the heading
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
+
+  useEffect(() => () => stopFocusWatch.current?.(), []);
+
+  // When a user-triggered inline download or restore activates a dataset, move
+  // keyboard focus to the newly unlocked search box instead of losing focus.
+  useEffect(() => {
+    const origin = focusSearchOnReady.current;
+    if (!generationId || !origin) return;
+    focusSearchOnReady.current = null;
+    stopFocusWatch.current?.();
+    const active = document.activeElement;
+    if (active === origin || active === document.body) {
+      searchInputRef.current?.focus();
+    }
+  }, [generationId]);
 
   // React Router hands out a new setSearchParams identity on every location
   // change, so the latest one is kept here instead of being a dependency of the
@@ -362,6 +391,50 @@ export function MedicationSearchPage({
     query,
     search: statusSearch,
   });
+  const datasetFailureAlert = datasetFailureAlertText(state);
+  const recoveryActionLabel =
+    !generation && updates.available ? recoveryActionLabelFor(state) : null;
+
+  const downloadBusy = datasetTransferBusy(state);
+  const liveStatus = (
+    <p
+      className={generation ? 'search-status' : 'search-status-message'}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {statusMessage}
+    </p>
+  );
+
+  function triggerDatasetDownload(origin: HTMLButtonElement) {
+    stopFocusWatch.current?.();
+    focusSearchOnReady.current = generation ? null : origin;
+    if (!generation) {
+      function stop() {
+        document.removeEventListener('focusin', cancelIfMoved);
+        if (stopFocusWatch.current === stop) stopFocusWatch.current = null;
+      }
+      function cancelIfMoved(event: FocusEvent) {
+        if (event.target === origin) return;
+        focusSearchOnReady.current = null;
+        stop();
+      }
+      stopFocusWatch.current = stop;
+      document.addEventListener('focusin', cancelIfMoved);
+    }
+    function clearPendingFocus() {
+      if (focusSearchOnReady.current !== origin) return;
+      focusSearchOnReady.current = null;
+      stopFocusWatch.current?.();
+    }
+    void updates
+      .downloadAndActivate()
+      .then((next) => {
+        if (!generationOf(next)) clearPendingFocus();
+      })
+      .catch(clearPendingFocus);
+  }
 
   function recordOpenedSearch(datasetVersionId: string) {
     cancelQueryUrlSync();
@@ -456,6 +529,7 @@ export function MedicationSearchPage({
         </label>
         <input
           id="local-medication-search"
+          ref={searchInputRef}
           type="search"
           value={query}
           disabled={!generation}
@@ -476,14 +550,52 @@ export function MedicationSearchPage({
         </p>
       </div>
 
-      <p
-        className="search-status"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {statusMessage}
-      </p>
+      {!generation ? (
+        <div className="search-status-card">
+          {liveStatus}
+          {datasetFailureAlert && (
+            <p className="search-error" role="alert">
+              {datasetFailureAlert}
+            </p>
+          )}
+          <div className="search-status-actions">
+            {(recoveryActionLabel || (updates.available && downloadBusy)) && (
+              <button
+                type="button"
+                aria-disabled={downloadBusy}
+                onClick={(event) => {
+                  if (!downloadBusy)
+                    triggerDatasetDownload(event.currentTarget);
+                }}
+              >
+                {recoveryActionLabel ?? 'Download in progress'}
+              </button>
+            )}
+            <Link to="/status" tabIndex={0}>
+              Dataset status
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <>
+          {liveStatus}
+          {datasetFailureAlert && (
+            <div className="search-error" role="alert">
+              <p>{datasetFailureAlert}</p>
+              {updates.available && (
+                <button
+                  type="button"
+                  onClick={(event) =>
+                    triggerDatasetDownload(event.currentTarget)
+                  }
+                >
+                  Retry download
+                </button>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {generation && !hasQuery && (
         <section
           className="recent-search-panel"
@@ -563,13 +675,6 @@ export function MedicationSearchPage({
             Retry search
           </button>
         </div>
-      )}
-      {!generation && (
-        <p>
-          <Link to="/status" tabIndex={0}>
-            Dataset status
-          </Link>
-        </p>
       )}
       {result && result.results.length > 0 && (
         <ol

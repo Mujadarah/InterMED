@@ -6,6 +6,10 @@ import type {
 } from '@intermed/domain';
 import type { AppConfig } from '../config';
 import {
+  unavailableDatasetUpdateService,
+  type DatasetUpdateService,
+} from './dataset-update';
+import {
   unavailableMedicationSearch,
   type MedicationSearchService,
 } from './medication-search';
@@ -28,6 +32,7 @@ export interface AppServices {
   readonly localStoreSchemaVersion?: number | null;
   readonly info: BootstrapInfo;
   readonly dataset: DatasetStateSource;
+  readonly datasetUpdate?: DatasetUpdateService;
   readonly medicationSearch: MedicationSearchService;
   readonly medicationDetail: MedicationDetailService;
   readonly preferences: PreferencesService;
@@ -47,6 +52,7 @@ export function createServices(
   preferences: PreferencesService = unavailablePreferencesService,
   localStoreSchemaVersion: number | null = null,
   preview?: PreviewStore,
+  datasetUpdate: DatasetUpdateService = unavailableDatasetUpdateService,
 ): AppServices {
   if (config.mode !== 'mock') throw new Error('Only mock mode is supported');
   return {
@@ -55,6 +61,7 @@ export function createServices(
     runtimeMode: config.mode,
     localStoreSchemaVersion,
     dataset,
+    datasetUpdate,
     medicationSearch,
     medicationDetail,
     preferences,

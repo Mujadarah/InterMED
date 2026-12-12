@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
 import type {
   DatasetStateSource,
   DatasetUpdateState,
   LocalDatasetGeneration,
 } from '@intermed/domain';
+import type { DatasetUpdateService } from '../application/dataset-update';
 import { DatasetStatus } from './DatasetStatus';
 
 afterEach(cleanup);
@@ -235,4 +237,195 @@ it('reacts to store changes and unsubscribes on unmount', () => {
   );
   view.unmount();
   expect(listeners.size).toBe(0);
+});
+
+function mockUpdates(
+  overrides: Partial<DatasetUpdateService> = {},
+): DatasetUpdateService {
+  return {
+    available: true,
+    checkForUpdate: vi.fn(async (): Promise<DatasetUpdateState> => ({
+      status: 'ready',
+      generation,
+    })),
+    downloadAndActivate: vi.fn(async (): Promise<DatasetUpdateState> => ({
+      status: 'ready',
+      generation,
+    })),
+    ...overrides,
+  };
+}
+
+it.each([
+  [
+    'never-downloaded',
+    { status: 'never-downloaded' } as DatasetUpdateState,
+    'Download dataset',
+    'downloadAndActivate',
+  ],
+  [
+    'evicted',
+    {
+      status: 'evicted',
+      generationId: generation.generationId,
+    } as DatasetUpdateState,
+    'Restore dataset',
+    'downloadAndActivate',
+  ],
+  [
+    'ready',
+    { status: 'ready', generation } as DatasetUpdateState,
+    'Check for updates',
+    'checkForUpdate',
+  ],
+  [
+    'update-available with active generation',
+    {
+      status: 'update-available',
+      generation,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+    'Update dataset',
+    'downloadAndActivate',
+  ],
+  [
+    'update-failed',
+    {
+      status: 'update-failed',
+      reason: 'bundle-unavailable',
+      generation: null,
+    } as DatasetUpdateState,
+    'Retry download',
+    'downloadAndActivate',
+  ],
+  [
+    'storage-quota',
+    {
+      status: 'storage-quota',
+      generation: null,
+    } as DatasetUpdateState,
+    'Retry download',
+    'downloadAndActivate',
+  ],
+] as const)(
+  'renders and invokes %s lifecycle control (%s)',
+  async (_label, state, buttonName, method) => {
+    const user = userEvent.setup();
+    const updates = mockUpdates();
+    render(<DatasetStatus dataset={source(state)} updates={updates} />);
+
+    const button = screen.getByRole('button', { name: buttonName });
+    expect(button).toBeVisible();
+    await user.click(button);
+    expect(updates[method]).toHaveBeenCalledOnce();
+  },
+);
+
+it('retains the focused update button across busy and ready states', async () => {
+  const user = userEvent.setup();
+  let active: DatasetUpdateState = { status: 'ready', generation };
+  let listener = () => {};
+  const dataset: DatasetStateSource = {
+    getState: () => active,
+    subscribe: (next) => {
+      listener = next;
+      return () => {};
+    },
+  };
+  let finish!: (value: DatasetUpdateState) => void;
+  const updates = mockUpdates({
+    checkForUpdate: vi.fn(() => {
+      active = { status: 'checking', generation };
+      listener();
+      return new Promise<DatasetUpdateState>((resolve) => {
+        finish = resolve;
+      });
+    }),
+  });
+  render(<DatasetStatus dataset={dataset} updates={updates} />);
+  const button = screen.getByRole('button', { name: 'Check for updates' });
+  await user.click(button);
+  expect(button).toHaveFocus();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Enter}');
+  expect(updates.checkForUpdate).toHaveBeenCalledOnce();
+  await act(async () => {
+    active = { status: 'ready', generation };
+    listener();
+    finish(active);
+  });
+  expect(button).toHaveFocus();
+  expect(button).not.toHaveAttribute('aria-disabled', 'true');
+});
+
+it.each([
+  [
+    'storage-unavailable',
+    { status: 'storage-unavailable' } as DatasetUpdateState,
+  ],
+  [
+    'storage-restricted',
+    { status: 'storage-restricted' } as DatasetUpdateState,
+  ],
+  [
+    'unsupported-schema',
+    { status: 'unsupported-schema' } as DatasetUpdateState,
+  ],
+  ['reload-required', { status: 'reload-required' } as DatasetUpdateState],
+  ['opening', { status: 'opening' } as DatasetUpdateState],
+  ['checking', { status: 'checking', generation: null } as DatasetUpdateState],
+  [
+    'downloading',
+    {
+      status: 'downloading',
+      generation: null,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+  ],
+  [
+    'staging',
+    {
+      status: 'staging',
+      generation: null,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+  ],
+] as const)(
+  'hides download controls when status is %s even when update service is available',
+  (_label, state) => {
+    render(<DatasetStatus dataset={source(state)} updates={mockUpdates()} />);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  },
+);
+
+it('announces when a manual update check finds the active dataset is up to date', async () => {
+  const user = userEvent.setup();
+  const updates = mockUpdates({
+    checkForUpdate: vi.fn(async (): Promise<DatasetUpdateState> => ({
+      status: 'ready',
+      generation,
+    })),
+  });
+  render(
+    <DatasetStatus
+      dataset={source({ status: 'ready', generation })}
+      updates={updates}
+    />,
+  );
+  await user.click(screen.getByRole('button', { name: 'Check for updates' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    /already up to date/i,
+  );
 });
