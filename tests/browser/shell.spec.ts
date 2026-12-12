@@ -95,15 +95,10 @@ test('shows local diagnostics on status without external requests', async ({
     exact: true,
   });
   await expect(diagnostics).toBeVisible();
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'Runtime mode: mock',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'no approved provider',
-  );
-  await expect(diagnostics.getByLabel('Diagnostics report')).toContainText(
-    'clinically-reviewed',
-  );
+  const report = diagnostics.locator('pre.diagnostics-report');
+  await expect(report).toContainText('Runtime mode: mock');
+  await expect(report).toContainText('no approved provider');
+  await expect(report).toContainText('clinically-reviewed');
   await expect(
     diagnostics.getByRole('button', { name: 'Copy diagnostics' }),
   ).toBeEnabled();
