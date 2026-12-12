@@ -286,11 +286,11 @@ describe('importer function artifact', () => {
             ? {
                 '@intermed/domain': 'file:vendor/@intermed/domain',
                 '@intermed/importer': 'file:vendor/@intermed/importer',
-                zod: '4.6.5',
+                zod: '4.6.7',
               }
             : {
                 '@intermed/importer': 'file:vendor/@intermed/importer',
-                zod: '4.6.5',
+                zod: '4.6.7',
               },
         );
         expect(packageJson.dependencies).not.toHaveProperty('typescript');
@@ -640,7 +640,7 @@ describe('importer function artifact', () => {
           readFileSync(join(artifact, 'package.json'), 'utf8'),
         ) as { main: string; dependencies: Record<string, string> };
         expect(packageJson.main).toBe('./src/main.js');
-        expect(packageJson.dependencies).toEqual({ zod: '4.6.5' });
+        expect(packageJson.dependencies).toEqual({ zod: '4.6.7' });
 
         await installArtifactOffline(artifact);
 
@@ -739,7 +739,7 @@ describe('importer function artifact', () => {
         const packageJson = JSON.parse(
           readFileSync(join(artifact, 'package.json'), 'utf8'),
         ) as { dependencies: Record<string, string> };
-        expect(packageJson.dependencies).toEqual({ zod: '4.6.5' });
+        expect(packageJson.dependencies).toEqual({ zod: '4.6.7' });
 
         await installArtifactOffline(artifact);
         const runner = join(artifact, '.dynamic-smoke-runner.mjs');
@@ -888,7 +888,7 @@ describe('importer function artifact', () => {
         expect(packageJson.dependencies).toEqual({
           '@intermed/domain': 'file:vendor/@intermed/domain',
           '@intermed/importer': 'file:vendor/@intermed/importer',
-          zod: '4.6.5',
+          zod: '4.6.7',
         });
 
         const lockText = readFileSync(
@@ -1005,7 +1005,7 @@ describe('derived runtime lock', () => {
     dependencies: {
       '@intermed/domain': 'file:vendor/@intermed/domain',
       '@intermed/importer': 'file:vendor/@intermed/importer',
-      zod: '4.6.5',
+      zod: '4.6.7',
     },
   };
   const vendorManifests = [
@@ -1026,8 +1026,8 @@ describe('derived runtime lock', () => {
     throw new Error('Test fixtures missing');
   }
   const zodRegistryEntry = {
-    version: '4.6.5',
-    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.5.tgz',
+    version: '4.6.7',
+    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
     integrity: 'sha512-synthetic-zod-digest',
     dependencies: { 'synthetica-core': '1.2.3' },
     optionalDependencies: { 'fictivol-optional': '2.0.0' },
@@ -1088,8 +1088,8 @@ describe('derived runtime lock', () => {
       'vendor/@intermed/importer',
     ]);
     expect(lock.packages['node_modules/zod']).toEqual({
-      version: '4.6.5',
-      resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.5.tgz',
+      version: '4.6.7',
+      resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
       integrity: 'sha512-synthetic-zod-digest',
     });
     expect(lock.packages['node_modules/synthetica-core']).toEqual({
@@ -1158,8 +1158,8 @@ describe('derived runtime lock', () => {
           packages: {
             ...rootLock.packages,
             'node_modules/zod': {
-              version: '4.6.5',
-              resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.5.tgz',
+              version: '4.6.7',
+              resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
             },
           },
         },
