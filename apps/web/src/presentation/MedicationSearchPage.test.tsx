@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter, MemoryRouter, useLocation } from 'react-router';
@@ -401,6 +402,21 @@ it('shows local provenance and keeps duplicate names distinct with complete sour
   );
   expect(input).toHaveFocus();
   expect(search.search).toHaveBeenCalledOnce();
+  const density = screen.getByRole('button', { name: 'Compact results' });
+  expect(density).toHaveAttribute('aria-pressed', 'false');
+  expect(density).toHaveTextContent('Off');
+  fireEvent.click(density);
+  expect(density).toHaveAttribute('aria-pressed', 'true');
+  expect(density).toHaveTextContent('On');
+  expect(list).toHaveClass('search-result-list-compact');
+  const links = screen.getAllByRole('link', { name: /Open Fictivol/ });
+  expect(links[0]).toHaveAccessibleName(/250 mg/);
+  expect(links[1]).toHaveAccessibleName(/500 mg/);
+  expect(links.every((link) => link.parentElement?.tagName === 'H2')).toBe(
+    true,
+  );
+  expect(screen.getByText('Removed from dataset')).toBeVisible();
+  expect(search.search).toHaveBeenCalledOnce();
 });
 
 it('keeps the settled query in the URL for browser back', async () => {
@@ -629,6 +645,31 @@ it('adds source product ids to sibling details lists for fully colliding rows', 
   expect(rows[1]?.querySelector('a')).toHaveAccessibleName(
     /Open Fictivol.*SP-FICTIVOL-COLLISION-B/,
   );
+});
+
+it('keeps both collision identifiers visible when compact rows otherwise match', async () => {
+  const rows = await renderCandidateRows([
+    candidate('SP-FICTIVOL-SHARED-A', {
+      sourceProductId: 'SP-FICTIVOL-SHARED',
+    }),
+    candidate('SP-FICTIVOL-SHARED-B', {
+      sourceProductId: 'SP-FICTIVOL-SHARED',
+    }),
+  ]);
+  const toggle = screen.getByRole('button', { name: 'Compact results' });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(rows).toHaveLength(2);
+  for (const [index, row] of rows.entries()) {
+    expect(within(row).getByText('Source product ID')).toBeVisible();
+    expect(within(row).getByText('Product ID')).toBeVisible();
+    const link = within(row).getByRole('link', { name: /Open Fictivol/ });
+    expect(link).toHaveAccessibleName(/Source product ID: SP-FICTIVOL-SHARED/);
+    const suffix = index === 0 ? 'A' : 'B';
+    expect(link).toHaveAccessibleName(
+      new RegExp(`Product ID: .*SP-FICTIVOL-SHARED-${suffix}`),
+    );
+  }
 });
 
 it('renders the result link inside a heading with the details list as a sibling', async () => {
