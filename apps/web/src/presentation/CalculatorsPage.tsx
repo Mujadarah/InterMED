@@ -14,6 +14,7 @@ import type {
   FormulaDefinition,
   FormulaInputDefinition,
 } from '@intermed/domain';
+import { reviewForVersion } from '../application/diagnostic-formulas';
 import { useRouteHeadingFocus } from './route-focus';
 
 const DEFINITIONS = {
@@ -36,16 +37,23 @@ const CALCULATOR_CHOICES: readonly {
   },
   {
     id: 'egfr-ckd-epi-2021-cr',
-    label: 'eGFR, CKD-EPI 2021 creatinine (adult, unreviewed)',
+    label: 'eGFR, CKD-EPI 2021 creatinine (adult)',
   },
   {
     id: 'crcl-cockcroft-gault',
-    label: 'Creatinine clearance, Cockcroft–Gault (adult, unreviewed)',
+    label: 'Creatinine clearance, Cockcroft–Gault (adult)',
   },
 ];
 
+function choiceLabelFor(label: string, definition: FormulaDefinition): string {
+  if (reviewForVersion(definition) !== 'unreviewed') return label;
+  return label.endsWith(')')
+    ? `${label.slice(0, -1)}, unreviewed)`
+    : `${label} (unreviewed)`;
+}
+
 function reviewMarkerOf(definition: FormulaDefinition): string {
-  return definition.reviewStatus === 'unreviewed'
+  return reviewForVersion(definition) === 'unreviewed'
     ? 'UNREVIEWED'
     : 'CLINICALLY REVIEWED';
 }
@@ -160,10 +168,10 @@ function echoDescription(echo: CalculationInputEcho) {
 }
 
 /**
- * Development-only calculators for BMI, Mosteller BSA and the unreviewed
- * renal candidates. Inputs are ephemeral component state: never persisted,
- * never pre-filled, cleared on unmount. Results are display-only and never
- * reused.
+ * Development-only calculators for BMI, Mosteller BSA, CKD-EPI 2021 eGFR and
+ * Cockcroft–Gault creatinine clearance. Inputs are ephemeral component state:
+ * never persisted, never pre-filled, cleared on unmount. Results are
+ * display-only and never reused.
  */
 export function CalculatorsPage() {
   const [calculatorId, setCalculatorId] = useState<CalculatorId>('bmi');
@@ -303,7 +311,7 @@ export function CalculatorsPage() {
                 checked={calculatorId === choice.id}
                 onChange={() => selectCalculator(choice.id)}
               />{' '}
-              {choice.label}
+              {choiceLabelFor(choice.label, DEFINITIONS[choice.id])}
             </label>
           ))}
         </fieldset>
@@ -547,7 +555,11 @@ export function CalculatorsPage() {
 
       <section className="calculator-meta" aria-label="Formula information">
         <p className="review-badge">Review status: {reviewBadge}</p>
-        <h2>{definition.title}</h2>
+        <h2>
+          {reviewForVersion(definition) === 'unreviewed'
+            ? definition.title
+            : definition.title.replace(' candidate)', ')')}
+        </h2>
         <p>Formula version: {definition.formulaVersion}</p>
         <p>
           Primary reference: {definition.primaryReference.citation}{' '}
