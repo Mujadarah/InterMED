@@ -201,6 +201,13 @@ export function createSlimMedicationSearchIndex(
     atcTerms: uniquePreFolded(entry.atcTerms),
     cimTerms: uniquePreFolded(entry.cimTerms),
   }));
+  // The tie-break order is independent of the query. Establish it once
+  // so even broad matches need only the first page of each rank.
+  normalized.sort(
+    (left, right) =>
+      compareStable(left.foldedCommercialName, right.foldedCommercialName) ||
+      compareStable(left.productId, right.productId),
+  );
   return { size: normalized.length, entries: normalized };
 }
 
@@ -272,7 +279,7 @@ function clampSearchLimit(limit: number): number {
 
 function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
   entries: readonly T[],
-  idOf: (entry: T) => string,
+  idOf: ((entry: T) => string) | null,
   foldedQuery: string,
   resultLimit: number,
   matchRank: (entry: T, query: string) => MedicationSearchMatchRank | null,
@@ -288,21 +295,19 @@ function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
   const prefix: T[] = [];
   const partial: T[] = [];
 
+  let total = 0;
   for (const entry of entries) {
     const rank = matchRank(entry, foldedQuery);
-    if (rank === 'exact') exact.push(entry);
-    else if (rank === 'prefix') prefix.push(entry);
-    else if (rank === 'partial') partial.push(entry);
+    if (!rank) continue;
+    total++;
+    const bucket =
+      rank === 'exact' ? exact : rank === 'prefix' ? prefix : partial;
+    if (idOf || bucket.length < resultLimit) bucket.push(entry);
   }
 
-  const total = exact.length + prefix.length + partial.length;
   if (total === 0 || resultLimit === 0) {
     return { matches: [], total, truncated: total > resultLimit };
   }
-
-  const compareEntries = (left: T, right: T): number =>
-    compareStable(left.foldedCommercialName, right.foldedCommercialName) ||
-    compareStable(idOf(left), idOf(right));
 
   const selected: {
     readonly entry: T;
@@ -319,7 +324,14 @@ function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
     if (bucket.length === 0) continue;
     const remaining = resultLimit - selected.length;
     if (remaining <= 0) break;
-    bucket.sort(compareEntries);
+    if (idOf)
+      bucket.sort(
+        (left, right) =>
+          compareStable(
+            left.foldedCommercialName,
+            right.foldedCommercialName,
+          ) || compareStable(idOf(left), idOf(right)),
+      );
     const take = Math.min(remaining, bucket.length);
     for (let i = 0; i < take; i += 1) {
       selected.push({ entry: bucket[i]!, rank });
@@ -374,7 +386,7 @@ export function searchSlimMedicationIndex(
   const resultLimit = clampSearchLimit(limit);
   const { matches, total, truncated } = selectTopRanked(
     index.entries,
-    (entry) => entry.productId,
+    null,
     foldedQuery,
     resultLimit,
     matchEntryRank,
