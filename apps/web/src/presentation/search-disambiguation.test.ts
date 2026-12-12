@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { presentField } from '@intermed/domain';
+import { MISSING, unknownField, presentField } from '@intermed/domain';
 import { product as makeProduct } from '../../../../tests/domain/builders';
 import type { MedicationSearchMatch } from '@intermed/domain';
 import { createDisambiguatedSearchResults } from './search-disambiguation';
@@ -79,4 +79,20 @@ it('adds product ids when source product ids also collide', () => {
     makeProduct('PRODUCT-A', 'Fictivol').id,
     makeProduct('PRODUCT-B', 'Fictivol').id,
   ]);
+});
+
+it('keeps catalogue presence separate from uncertain authorization', () => {
+  for (const authorizationStatus of [
+    MISSING,
+    unknownField('source-marked-unknown'),
+    presentField('  '),
+  ]) {
+    const rows = createDisambiguatedSearchResults([
+      candidate('SP-UNKNOWN', { status: 'active', authorizationStatus }),
+    ]);
+    expect(rows[0]).toMatchObject({
+      catalogueStatus: 'Present in local dataset',
+      authorization: 'Not provided by source',
+    });
+  }
 });
