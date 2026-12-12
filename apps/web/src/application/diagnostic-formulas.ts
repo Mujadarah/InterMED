@@ -4,19 +4,10 @@ import {
   COCKCROFT_GAULT_FORMULA,
   MOSTELLER_BSA_FORMULA,
   FormulaRegistry,
-  type FormulaDefinition,
-  getFormulaVersionId,
-  hasFormulaApproval,
   pendingApprovals,
 } from '@intermed/domain';
 
-export function reviewForVersion(definition: FormulaDefinition) {
-  return definition.formulaVersion ===
-    getFormulaVersionId(definition.componentVersions) &&
-    hasFormulaApproval(definition.formulaId, definition.componentVersions)
-    ? definition.reviewStatus
-    : 'unreviewed';
-}
+import { reviewForVersion } from './formula-review';
 
 // Report the bundled calculators and their exact component approvals.
 // Registering metadata here does not evaluate a formula or grant approval.
