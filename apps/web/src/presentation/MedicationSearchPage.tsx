@@ -126,30 +126,26 @@ function SearchResult({
         search: `?${new URLSearchParams({ q: query }).toString()}`,
       }
     : path;
-  const sourceProductId = row.sourceProductIdSuffix
-    ? `. Source product ID: ${row.sourceProductIdSuffix}`
-    : '';
-  const productId = row.productIdSuffix
-    ? `. Product ID: ${row.productIdSuffix}`
-    : '';
-
   return (
     <li className="search-result">
-      <Link
-        to={href}
-        tabIndex={0}
-        aria-label={`Open ${product.commercialName}. Active ingredient(s): ${row.ingredients}. Strength: ${row.strength}. Dosage form: ${row.dosageForm}. Route: ${row.route}. Authorization status: ${row.authorization}. Manufacturer: ${row.manufacturer}. Pack/presentation: ${row.pack}. CIM: ${row.cim}. Catalogue record status: ${row.catalogueStatus}${sourceProductId}${productId}.`}
-        onClick={onActivate}
-        onKeyDown={(event) => {
-          // Enter on a focused link also fires a click, which records the
-          // search. Cancel the pending URL write here so navigation still
-          // wins on the keyboard path, without recording twice.
-          if (event.key === 'Enter') onCancelPendingWrite();
-        }}
-      >
-        <span className="search-result-name">{product.commercialName}</span>
-        <SearchResultDetails row={row} />
-      </Link>
+      <h2 className="search-result-name">
+        <Link
+          className="search-result-link"
+          to={href}
+          tabIndex={0}
+          aria-label={`Open ${product.commercialName}`}
+          onClick={onActivate}
+          onKeyDown={(event) => {
+            // Enter on a focused link also fires a click, which records the
+            // search. Cancel the pending URL write here so navigation still
+            // wins on the keyboard path, without recording twice.
+            if (event.key === 'Enter') onCancelPendingWrite();
+          }}
+        >
+          {product.commercialName}
+        </Link>
+      </h2>
+      <SearchResultDetails row={row} />
     </li>
   );
 }

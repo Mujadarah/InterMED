@@ -344,7 +344,10 @@ test.describe.serial('medication search browser coverage', () => {
       await expect(results).toBeVisible();
       const candidate = page.getByRole('link', { name: /Open Fictivol alpha/ });
       await expect(candidate).toBeVisible();
-      await expect(candidate).toContainText('Not provided by source');
+      const candidateItem = results
+        .getByRole('listitem')
+        .filter({ has: candidate });
+      await expect(candidateItem).toContainText('Not provided by source');
       expect(
         (await candidate.boundingBox())?.height ?? 0,
       ).toBeGreaterThanOrEqual(44);
@@ -426,7 +429,7 @@ test.describe.serial('medication search browser coverage', () => {
       await waitForResultRevision(page, beforeExactCim);
       await expect(status).toHaveText('1 medication candidate found.');
       await expect(candidate).toBeVisible();
-      await expect(candidate).toContainText('FICT-CIM-0001');
+      await expect(candidateItem).toContainText('FICT-CIM-0001');
 
       const beforePrefixCim = await currentResultRevision(page);
       await input.fill('fict-cim');

@@ -102,7 +102,7 @@ async function renderCandidateRows(matches: readonly MedicationSearchMatch[]) {
   return Array.from(
     screen
       .getByRole('list', { name: 'Medication search results' })
-      .querySelectorAll('a'),
+      .querySelectorAll('li'),
   );
 }
 
@@ -201,7 +201,7 @@ it('offers recent searches only for an empty search with an active dataset', asy
     screen.getByRole('heading', { name: 'Local medication search' }),
   ).toBeVisible();
   expect(
-    screen.queryByRole('heading', { name: 'Fictivol' }),
+    screen.queryByRole('heading', { name: 'Fictivol', level: 1 }),
   ).not.toBeInTheDocument();
   expect(search.search).toHaveBeenCalledWith(
     'fictivol',
@@ -555,11 +555,14 @@ it('visibly and accessibly distinguishes same-name tablets by active ingredient'
 
   expect(rows).toHaveLength(2);
   expect(new Set(rows.map((row) => row.textContent)).size).toBe(2);
-  expect(new Set(rows.map((row) => row.getAttribute('aria-label'))).size).toBe(
-    2,
+  const detailsLists = rows.map((row) =>
+    row.querySelector('dl.search-result-details'),
   );
-  expect(rows[0]?.textContent).toContain('Fictivolinum');
-  expect(rows[1]?.textContent).toContain('Placebexium');
+  expect(new Set(detailsLists.map((dl) => dl?.textContent)).size).toBe(2);
+  expect(detailsLists[0]?.textContent).toContain('Active ingredient(s)');
+  expect(detailsLists[0]?.textContent).toContain('Fictivolinum');
+  expect(detailsLists[1]?.textContent).toContain('Active ingredient(s)');
+  expect(detailsLists[1]?.textContent).toContain('Placebexium');
 });
 
 it('visibly and accessibly distinguishes same-name tablets by pack and CIM', async () => {
@@ -578,16 +581,21 @@ it('visibly and accessibly distinguishes same-name tablets by pack and CIM', asy
 
   expect(rows).toHaveLength(2);
   expect(new Set(rows.map((row) => row.textContent)).size).toBe(2);
-  expect(new Set(rows.map((row) => row.getAttribute('aria-label'))).size).toBe(
-    2,
+  const detailsLists = rows.map((row) =>
+    row.querySelector('dl.search-result-details'),
   );
-  expect(rows[0]?.textContent).toContain('10 tablets');
-  expect(rows[0]?.textContent).toContain('CIM-10');
-  expect(rows[1]?.textContent).toContain('100 tablets');
-  expect(rows[1]?.textContent).toContain('CIM-100');
+  expect(new Set(detailsLists.map((dl) => dl?.textContent)).size).toBe(2);
+  expect(detailsLists[0]?.textContent).toContain('Pack/presentation');
+  expect(detailsLists[0]?.textContent).toContain('10 tablets');
+  expect(detailsLists[0]?.textContent).toContain('CIM');
+  expect(detailsLists[0]?.textContent).toContain('CIM-10');
+  expect(detailsLists[1]?.textContent).toContain('Pack/presentation');
+  expect(detailsLists[1]?.textContent).toContain('100 tablets');
+  expect(detailsLists[1]?.textContent).toContain('CIM');
+  expect(detailsLists[1]?.textContent).toContain('CIM-100');
 });
 
-it('adds source product ids to visible and accessible names for fully colliding rows', async () => {
+it('adds source product ids to sibling details lists for fully colliding rows', async () => {
   const rows = await renderCandidateRows([
     candidate('SP-FICTIVOL-COLLISION-A'),
     candidate('SP-FICTIVOL-COLLISION-B'),
@@ -595,17 +603,42 @@ it('adds source product ids to visible and accessible names for fully colliding 
 
   expect(rows).toHaveLength(2);
   expect(new Set(rows.map((row) => row.textContent)).size).toBe(2);
-  expect(new Set(rows.map((row) => row.getAttribute('aria-label'))).size).toBe(
-    2,
+  const detailsLists = rows.map((row) =>
+    row.querySelector('dl.search-result-details'),
   );
-  expect(rows[0]?.textContent).toContain('SP-FICTIVOL-COLLISION-A');
-  expect(rows[1]?.textContent).toContain('SP-FICTIVOL-COLLISION-B');
-  expect(rows[0]?.getAttribute('aria-label')).toContain(
-    'SP-FICTIVOL-COLLISION-A',
+  expect(new Set(detailsLists.map((dl) => dl?.textContent)).size).toBe(2);
+  expect(detailsLists[0]?.textContent).toContain('Source product ID');
+  expect(detailsLists[0]?.textContent).toContain('SP-FICTIVOL-COLLISION-A');
+  expect(detailsLists[1]?.textContent).toContain('Source product ID');
+  expect(detailsLists[1]?.textContent).toContain('SP-FICTIVOL-COLLISION-B');
+});
+
+it('renders the result link inside a heading with the details list as a sibling', async () => {
+  const rows = await renderCandidateRows([
+    candidate('SP-FICTIVOL-SIBLING', {
+      strengthText: presentField('250 mg'),
+      cim: presentField('CIM-250'),
+    }),
+  ]);
+
+  expect(rows).toHaveLength(1);
+  const row = rows[0]!;
+  const heading = row.querySelector('h2.search-result-name');
+  const link = heading?.querySelector('a.search-result-link');
+  const details = row.querySelector('dl.search-result-details');
+
+  expect(heading).not.toBeNull();
+  expect(link).not.toBeNull();
+  expect(details).not.toBeNull();
+  expect(link?.contains(details!)).toBe(false);
+  expect(details?.parentElement).toBe(row);
+  expect(link).toHaveAccessibleName('Open Fictivol');
+  expect(link?.getAttribute('aria-label')).toBe('Open Fictivol');
+  expect(link?.getAttribute('aria-label')).not.toContain(
+    'Active ingredient(s)',
   );
-  expect(rows[1]?.getAttribute('aria-label')).toContain(
-    'SP-FICTIVOL-COLLISION-B',
-  );
+  expect(link?.getAttribute('aria-label')).not.toContain('Strength');
+  expect(link?.getAttribute('aria-label')).not.toContain('CIM');
 });
 
 it('announces a truncated result count and caps the rendered list at 50', async () => {
@@ -1049,5 +1082,5 @@ it('advertises CIM code in the search label and displays results matched by CIM 
   );
   const link = screen.getByRole('link', { name: /Open Fictivol/ });
   expect(link).toBeVisible();
-  expect(link).toHaveTextContent('FICT-CIM-0001');
+  expect(link.closest('li')).toHaveTextContent('FICT-CIM-0001');
 });
