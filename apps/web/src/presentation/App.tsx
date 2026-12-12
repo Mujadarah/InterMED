@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { MedicationProductId } from '@intermed/domain';
 import type { AppServices } from '../application/services';
 import {
   Link,
@@ -65,10 +67,21 @@ function RouteLoading() {
   );
 }
 
-function MedicationDetailRoute({ services }: { services: AppServices }) {
+const InteractionsPage =
+  import.meta.env.MODE === 'clinical-preview'
+    ? lazy(() => import('./InteractionsPage'))
+    : null;
+function MedicationDetailRoute({
+  services,
+  add,
+}: {
+  services: AppServices;
+  add: ((id: MedicationProductId) => void) | undefined;
+}) {
   const { productId } = useParams();
   return (
     <MedicationDetailPage
+      onPreview={add}
       productId={productId ?? ''}
       dataset={services.dataset}
       detail={services.medicationDetail}
@@ -183,6 +196,7 @@ export function App({
   shell?: ShellController;
 }) {
   const { pathname } = useLocation();
+  const [selected, setSelected] = useState<readonly MedicationProductId[]>([]);
   const main = useRef<HTMLElement>(null);
   const previousPath = useRef(pathname);
   // A lazy route renders its heading only after its chunk resolves, which is
@@ -229,6 +243,11 @@ export function App({
           <NavLink to="/favorites" tabIndex={0}>
             Favorites
           </NavLink>
+          {InteractionsPage && (
+            <NavLink to="/interactions" tabIndex={0}>
+              Interaction preview
+            </NavLink>
+          )}
           {CalculatorsPage && (
             <NavLink to="/calculators" tabIndex={0}>
               Calculators
@@ -265,8 +284,10 @@ export function App({
                         <p>
                           Local medication search reads candidates only from a
                           dataset already stored in this browser. It does not
-                          provide clinical guidance. Interaction checking is
-                          unavailable.{' '}
+                          provide clinical guidance.{' '}
+                          {InteractionsPage
+                            ? 'Only fictional interaction checks are available.'
+                            : 'Interaction checking is unavailable.'}{' '}
                           {CalculatorsPage &&
                             'The development calculators run the versioned domain engine on values you enter.'}
                         </p>
@@ -300,8 +321,11 @@ export function App({
                       <p className="lead">Development PWA shell</p>
                       <p>
                         Local medication search uses only an active dataset
-                        stored in this browser. Interaction checking is
-                        unavailable. No clinical capability has been validated.
+                        stored in this browser.{' '}
+                        {InteractionsPage
+                          ? 'Only fictional interaction checks are available.'
+                          : 'Interaction checking is unavailable.'}{' '}
+                        No clinical capability has been validated.
                       </p>
                       <dl className="status-list">
                         <div>
@@ -318,6 +342,12 @@ export function App({
                         </div>
                       </dl>
                       <DatasetStatus dataset={services.dataset} />
+                      {InteractionsPage && (
+                        <p>
+                          Synthetic interaction preview · Offline · Synthetic
+                          DDI Fixture v1.0 · No clinical approval
+                        </p>
+                      )}
                       <DiagnosticsSection
                         dataset={services.dataset}
                         shell={shell}
@@ -385,9 +415,36 @@ export function App({
                 {CalculatorsPage && (
                   <Route path="/calculators" element={<CalculatorsPage />} />
                 )}
+                {InteractionsPage && services.preview && (
+                  <Route
+                    path="/interactions"
+                    element={
+                      <InteractionsPage
+                        dataset={services.dataset}
+                        preview={services.preview}
+                        selection={selected}
+                        setSelection={setSelected}
+                      />
+                    }
+                  />
+                )}
                 <Route
                   path="/medication/:productId"
-                  element={<MedicationDetailRoute services={services} />}
+                  element={
+                    <MedicationDetailRoute
+                      services={services}
+                      add={
+                        InteractionsPage
+                          ? (id) =>
+                              setSelected((current) =>
+                                current.includes(id)
+                                  ? current
+                                  : [...current, id],
+                              )
+                          : undefined
+                      }
+                    />
+                  }
                 />
                 <Route
                   path="*"
