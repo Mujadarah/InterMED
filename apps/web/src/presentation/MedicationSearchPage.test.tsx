@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BrowserRouter, MemoryRouter, useLocation } from 'react-router';
@@ -644,6 +645,31 @@ it('adds source product ids to sibling details lists for fully colliding rows', 
   expect(rows[1]?.querySelector('a')).toHaveAccessibleName(
     /Open Fictivol.*SP-FICTIVOL-COLLISION-B/,
   );
+});
+
+it('keeps both collision identifiers visible when compact rows otherwise match', async () => {
+  const rows = await renderCandidateRows([
+    candidate('SP-FICTIVOL-SHARED-A', {
+      sourceProductId: 'SP-FICTIVOL-SHARED',
+    }),
+    candidate('SP-FICTIVOL-SHARED-B', {
+      sourceProductId: 'SP-FICTIVOL-SHARED',
+    }),
+  ]);
+  const toggle = screen.getByRole('button', { name: 'Compact results' });
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(rows).toHaveLength(2);
+  for (const [index, row] of rows.entries()) {
+    expect(within(row).getByText('Source product ID')).toBeVisible();
+    expect(within(row).getByText('Product ID')).toBeVisible();
+    const link = within(row).getByRole('link', { name: /Open Fictivol/ });
+    expect(link).toHaveAccessibleName(/Source product ID: SP-FICTIVOL-SHARED/);
+    const suffix = index === 0 ? 'A' : 'B';
+    expect(link).toHaveAccessibleName(
+      new RegExp(`Product ID: .*SP-FICTIVOL-SHARED-${suffix}`),
+    );
+  }
 });
 
 it('renders the result link inside a heading with the details list as a sibling', async () => {
