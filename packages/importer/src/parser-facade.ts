@@ -124,31 +124,103 @@ function isPresentTextField(value: unknown): value is { value: string } {
   );
 }
 
+/** Maximum allowed JSON nesting depth in a raw snapshot document. */
+export const MAX_SNAPSHOT_DEPTH = 32;
+
+const MAX_NODES_PER_ROW = 256;
+const MIN_SNAPSHOT_NODES = 100_000;
+
+type StructureBoundFailure = 'max-depth-exceeded' | 'max-nodes-exceeded';
+
+interface RowTraversalBudget {
+  visitedRows: number;
+  maxRows: number;
+}
+
+type NormalizeRowListResult =
+  | { ok: true; rows: RawRow[] }
+  | {
+      ok: false;
+      reason:
+        'conflicting-duplicate' | 'row-bound-exceeded' | 'invalid-envelope';
+      issue: string;
+    };
+
+/**
+ * Iteratively verify that a parsed JSON value stays within the maximum nesting
+ * depth and total visited node budget.
+ */
+function checkSnapshotBounds(
+  root: unknown,
+  maxDepth: number,
+  maxNodes: number,
+): StructureBoundFailure | null {
+  const stack: Array<{ value: unknown; depth: number }> = [
+    { value: root, depth: 0 },
+  ];
+  let visited = 0;
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) break;
+    if (entry.depth > maxDepth) return 'max-depth-exceeded';
+    visited += 1;
+    if (visited > maxNodes) return 'max-nodes-exceeded';
+    const { value, depth } = entry;
+    if (Array.isArray(value)) {
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        stack.push({ value: value[index], depth: depth + 1 });
+      }
+    } else if (isRecord(value)) {
+      for (const child of Object.values(value)) {
+        stack.push({ value: child, depth: depth + 1 });
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Key material is normalized wherever it appears, including inside field-state
  * wrappers such as `dosageFormKey` and `ingredientKey`. Display text is never
- * touched: source text, diacritics and padding stay verbatim.
+ * touched: source text, diacritics and padding stay verbatim. Uses an explicit
+ * stack with a depth cap so deeply nested inputs cannot overflow the call stack.
  */
-function normalizeKeys(value: unknown): void {
-  if (Array.isArray(value)) {
-    for (const item of value) normalizeKeys(item);
-    return;
-  }
-  if (!isRecord(value)) return;
-  for (const [key, child] of Object.entries(value)) {
-    if (typeof child === 'string' && keyFields.has(key)) {
-      value[key] = normalizeKey(child);
-    } else if (isPresentTextField(child) && keyFields.has(key)) {
-      child.value = normalizeKey(child.value);
-    } else if (Array.isArray(child) && keyArrayFields.has(key)) {
-      for (let index = 0; index < child.length; index += 1) {
-        const item = child[index];
-        if (typeof item === 'string') child[index] = normalizeKey(item);
+function normalizeKeys(root: unknown, maxDepth: number): boolean {
+  const stack: Array<{ value: unknown; depth: number }> = [
+    { value: root, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const entry = stack.pop();
+    if (!entry) break;
+    const { value, depth } = entry;
+    if (depth > maxDepth) return false;
+    if (Array.isArray(value)) {
+      for (let index = value.length - 1; index >= 0; index -= 1) {
+        const item = value[index];
+        if (typeof item === 'object' && item !== null) {
+          stack.push({ value: item, depth: depth + 1 });
+        }
       }
-    } else {
-      normalizeKeys(child);
+      continue;
+    }
+    if (!isRecord(value)) continue;
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === 'string' && keyFields.has(key)) {
+        value[key] = normalizeKey(child);
+      } else if (isPresentTextField(child) && keyFields.has(key)) {
+        child.value = normalizeKey(child.value);
+      } else if (Array.isArray(child) && keyArrayFields.has(key)) {
+        if (depth + 1 > maxDepth) return false;
+        for (let index = 0; index < child.length; index += 1) {
+          const item = child[index];
+          if (typeof item === 'string') child[index] = normalizeKey(item);
+        }
+      } else if (typeof child === 'object' && child !== null) {
+        stack.push({ value: child, depth: depth + 1 });
+      }
     }
   }
+  return true;
 }
 
 /** Return the first nonempty supported row key, or null when none exists. */
@@ -162,13 +234,31 @@ function rowIdentity(row: RawRow): string | null {
 
 /**
  * Collapse identical duplicate rows and sort every row collection by its
- * stable key. Conflicting rows under one key fail closed.
+ * stable key. Conflicting rows under one key fail closed, and nested row
+ * collections are bounded by both remaining depth and total visited rows.
  */
 function normalizeRowList(
   rows: RawRow[],
   label: string,
   issues: string[],
-): RawRow[] | null {
+  budget: RowTraversalBudget,
+  remainingDepth: number,
+): NormalizeRowListResult {
+  if (remainingDepth < 0) {
+    return {
+      ok: false,
+      reason: 'invalid-envelope',
+      issue: 'envelope:max-depth-exceeded',
+    };
+  }
+  budget.visitedRows += rows.length;
+  if (budget.visitedRows > budget.maxRows) {
+    return {
+      ok: false,
+      reason: 'row-bound-exceeded',
+      issue: 'rows-over-limit',
+    };
+  }
   const seen = new Map<string, RawRow>();
   const deduped: RawRow[] = [];
   for (const row of rows) {
@@ -178,16 +268,27 @@ function normalizeRowList(
       if (existing) {
         if (deepEqual(existing, row))
           issues.push(`duplicate-identical-row:${label}`);
-        else return null;
+        else
+          return {
+            ok: false,
+            reason: 'conflicting-duplicate',
+            issue: `conflicting-duplicate:${label}`,
+          };
         continue;
       }
       seen.set(id, row);
     }
     for (const [key, child] of Object.entries(row)) {
       if (isRowArray(child)) {
-        const nested = normalizeRowList(child, label, issues);
-        if (nested === null) return null;
-        row[key] = nested;
+        const nested = normalizeRowList(
+          child,
+          label,
+          issues,
+          budget,
+          remainingDepth - 1,
+        );
+        if (!nested.ok) return nested;
+        row[key] = nested.rows;
       }
     }
     deduped.push(row);
@@ -195,7 +296,7 @@ function normalizeRowList(
   deduped.sort((a, b) =>
     compareKeys(rowIdentity(a) ?? '', rowIdentity(b) ?? ''),
   );
-  return deduped;
+  return { ok: true, rows: deduped };
 }
 
 /** Collect structural envelope and declared-count issue codes before domain validation. */
@@ -335,19 +436,52 @@ export function parseRawSnapshot(
     };
   }
 
-  normalizeKeys(parsed);
+  const maxNodes = Math.max(
+    MIN_SNAPSHOT_NODES,
+    config.maxRows * MAX_NODES_PER_ROW,
+  );
+  const structureFailure = checkSnapshotBounds(
+    parsed,
+    MAX_SNAPSHOT_DEPTH,
+    maxNodes,
+  );
+  if (structureFailure !== null) {
+    return {
+      status: 'quarantined',
+      reason: 'invalid-envelope',
+      issues: [`envelope:${structureFailure}`],
+    };
+  }
+
+  if (!normalizeKeys(parsed, MAX_SNAPSHOT_DEPTH)) {
+    return {
+      status: 'quarantined',
+      reason: 'invalid-envelope',
+      issues: ['envelope:max-depth-exceeded'],
+    };
+  }
 
   const issues: string[] = [];
+  const rowBudget: RowTraversalBudget = {
+    visitedRows: 0,
+    maxRows: config.maxRows,
+  };
   for (const name of ENTITY_LIST_NAMES) {
-    const rows = normalizeRowList(parsed[name] as RawRow[], name, issues);
-    if (rows === null) {
+    const normalized = normalizeRowList(
+      parsed[name] as RawRow[],
+      name,
+      issues,
+      rowBudget,
+      MAX_SNAPSHOT_DEPTH,
+    );
+    if (!normalized.ok) {
       return {
         status: 'quarantined',
-        reason: 'conflicting-duplicate',
-        issues: boundedIssues([...issues, `conflicting-duplicate:${name}`]),
+        reason: normalized.reason,
+        issues: boundedIssues([...issues, normalized.issue]),
       };
     }
-    parsed[name] = rows;
+    parsed[name] = normalized.rows;
   }
 
   // Declared counts describe the unique rows after identical deduplication.
