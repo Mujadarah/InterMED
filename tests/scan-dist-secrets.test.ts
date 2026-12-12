@@ -58,6 +58,30 @@ describe('post-build bundle secret scan', () => {
     expect(result.stderr).not.toContain(syntheticKey);
   });
 
+  it('reports slash-containing base64 secrets without echoing the value', async () => {
+    const directory = await fakeBundleDirectory();
+    const syntheticSlashBase64 = [
+      'G'.repeat(20),
+      '+',
+      'H'.repeat(20),
+      '/',
+      'J'.repeat(21),
+      '=',
+    ].join('');
+    await writeFile(
+      join(directory, 'app.js'),
+      `export const placeholder = "${syntheticSlashBase64}";`,
+    );
+    const result = runScan(directory);
+    expect(
+      result.status,
+      'slash-containing base64 output must fail the scan',
+    ).toBe(1);
+    expect(result.stderr).toContain('app.js');
+    expect(result.stderr).toContain('long base64 secret');
+    expect(result.stderr).not.toContain(syntheticSlashBase64);
+  });
+
   it('passes clean build output', async () => {
     const directory = await fakeBundleDirectory();
     await writeFile(

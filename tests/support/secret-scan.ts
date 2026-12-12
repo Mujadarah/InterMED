@@ -32,7 +32,7 @@ export const secretPatterns: readonly SecretPattern[] = [
   },
   {
     label: 'long base64 secret',
-    pattern: /(?<![A-Za-z0-9+/=])[A-Za-z0-9+]{56,}={0,2}(?![A-Za-z0-9+/=])/,
+    pattern: /(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{56,}={0,2}(?![A-Za-z0-9+/=])/,
     allowPublicValueContext: true,
   },
 ];
@@ -84,7 +84,10 @@ function isPublicChecksumValue(source: string, start: number): boolean {
  * anywhere.
  * @returns The pattern label of the finding, or null when the text is clean.
  */
-export function findCredentialShape(source: string): string | null {
+export function findCredentialShape(
+  source: string,
+  { npmLockfile = false }: { npmLockfile?: boolean } = {},
+): string | null {
   for (const { label, pattern, allowPublicValueContext } of secretPatterns) {
     // Rebuilding the matcher must keep every existing flag (notably `i`):
     // dropping it would miss `"x-appwrite-key": "…"` and other case variants.
@@ -95,6 +98,19 @@ export function findCredentialShape(source: string): string | null {
       const start = match.index ?? 0;
       if (allowPublicValueContext && isPublicChecksumValue(source, start))
         continue;
+      // npm registry tarballs use a 64-byte SHA-512 SRI value. Accept that
+      // exact field shape only in the separately validated bootstrap locks.
+      if (
+        npmLockfile &&
+        label === 'long base64 secret' &&
+        /^[A-Za-z0-9+/]{86}==$/.test(match[0]) &&
+        /"integrity"\s*:\s*"sha512-$/.test(
+          source.slice(Math.max(0, start - publicValueWindow), start),
+        ) &&
+        source[start + match[0].length] === '"'
+      ) {
+        continue;
+      }
       return label;
     }
   }
