@@ -75,3 +75,12 @@ it('does not accept an equal or older sequence, or an invalid checkpoint', async
     verifyPreviewManifest(input, trustedKeys, -1, subtle),
   ).resolves.toBe('invalid-sequence');
 });
+
+it('includes the release sequence in the bytes protected by the signature', async () => {
+  const { input } = await fixture();
+  expect(
+    previewManifestBytes(input.manifest, input.sequence + 1, input.keyId),
+  ).not.toEqual(
+    previewManifestBytes(input.manifest, input.sequence, input.keyId),
+  );
+});
