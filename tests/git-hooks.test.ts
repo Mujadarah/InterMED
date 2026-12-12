@@ -27,6 +27,20 @@ describe('native .githooks entry script', () => {
 });
 
 describe('install-git-hooks', () => {
+  it('keeps hook installation out of automatic npm lifecycle scripts', () => {
+    const manifest = JSON.parse(
+      readFileSync(resolve(repositoryRoot, 'package.json'), 'utf8'),
+    ) as { scripts: Record<string, string> };
+    expect(manifest.scripts['hooks:install']).toBe(
+      'node scripts/install-git-hooks.mjs',
+    );
+    for (const script of ['preinstall', 'install', 'postinstall', 'prepare']) {
+      expect(manifest.scripts[script] ?? '').not.toMatch(
+        /hooks:install|install-git-hooks/,
+      );
+    }
+  });
+
   it('detects CI environments accurately', () => {
     expect(isCiEnvironment({})).toBe(false);
     expect(isCiEnvironment({ CI: '' })).toBe(false);

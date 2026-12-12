@@ -17,7 +17,7 @@ npx playwright install --with-deps chromium webkit
 npm run check
 ```
 
-Running `npm install` configures `core.hooksPath` to `.githooks` automatically via the `prepare` script (skipped automatically when `CI` is set or `.git` is absent). Contributors who bootstrap with `npm ci --no-fund` should run `npm run hooks:install` once to enable local pre-commit checks, and can run `npm run hooks:pre-commit` manually against staged files at any time without `INTERMED_NODE22_RUNTIME` or Playwright.
+Dependency installation does not change Git configuration. To opt in to the repository hooks, run `npm run hooks:install` once; this sets `core.hooksPath` to `.githooks`. You can also run `npm run hooks:pre-commit` against staged files without installing the hooks or setting up `INTERMED_NODE22_RUNTIME` or Playwright.
 
 The same commands run on both GitHub Actions operating systems. Linux browser installation also installs OS libraries; on Windows it downloads browsers. Internet is required to install packages/browser binaries. The application makes only same-origin public-shell requests, with no external/backend requests. Actions runs on every `pull_request` event without a target-branch/path filter, and main pushes. It uses a read-only token, pinned action SHAs, no saved checkout credentials, no production secrets and no `pull_request_target` execution.
 
