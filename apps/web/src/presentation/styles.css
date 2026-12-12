@@ -692,3 +692,30 @@ dialog.confirmation-dialog::backdrop {
   padding: 1rem;
   border: 1px solid var(--border);
 }
+
+.search-density {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+.search-result-list-compact {
+  gap: 0.4rem;
+}
+.search-result-list-compact .search-result {
+  padding: 0.25rem 0.75rem 0.625rem;
+}
+.search-result-list-compact .search-result-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1rem;
+  margin-top: 0;
+}
+.search-result-list-compact .search-result-details :is(dt, dd) {
+  display: inline;
+  margin: 0;
+}
+.search-result-list-compact .search-result-details dt::after {
+  content: ': ';
+}

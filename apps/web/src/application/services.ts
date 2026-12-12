@@ -1,4 +1,5 @@
 import type {
+  GenerationReader,
   BootstrapInfo,
   BootstrapInfoProvider,
   DatasetStateSource,
@@ -21,7 +22,12 @@ import {
   type PreferencesService,
 } from './preferences';
 
+export interface PreviewStore {
+  openReader(): Promise<GenerationReader | null>;
+  load(): Promise<void>;
+}
 export interface AppServices {
+  readonly preview?: PreviewStore | undefined;
   readonly runtimeMode?: AppConfig['mode'];
   readonly localStoreSchemaVersion?: number | null;
   readonly info: BootstrapInfo;
@@ -45,10 +51,12 @@ export function createServices(
   medicationDetail: MedicationDetailService = unavailableMedicationDetail,
   preferences: PreferencesService = unavailablePreferencesService,
   localStoreSchemaVersion: number | null = null,
+  preview?: PreviewStore,
   datasetUpdate: DatasetUpdateService = unavailableDatasetUpdateService,
 ): AppServices {
   if (config.mode !== 'mock') throw new Error('Only mock mode is supported');
   return {
+    preview,
     info: provider.getInfo(),
     runtimeMode: config.mode,
     localStoreSchemaVersion,

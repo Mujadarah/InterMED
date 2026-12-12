@@ -70,6 +70,28 @@ it('calculates a normal BMI and always shows the review badge and limitations', 
   expect(screen.getByText(/Normal range/, { exact: false })).toBeVisible();
 });
 
+it('uses an unambiguous decimal comma without changing the displayed input', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await useCentimetres(user);
+  await calculate(user, { weight: '70,5', height: '175', age: '30' });
+  expect(screen.getByLabelText('Weight')).toHaveValue('70,5');
+  expect(screen.getByText('Result: 23.0 kg/m²')).toBeVisible();
+});
+
+it('does not silently interpret an ambiguous comma as a decimal or thousands separator', async () => {
+  const user = userEvent.setup();
+  renderPage();
+  await useCentimetres(user);
+  await calculate(user, { weight: '70,125', height: '175', age: '30' });
+  expect(screen.getByLabelText('Weight')).toHaveAttribute(
+    'aria-invalid',
+    'true',
+  );
+  expect(screen.getByLabelText('Weight')).toHaveFocus();
+  expect(screen.queryByText(/^Result: .*kg/)).not.toBeInTheDocument();
+});
+
 it('shows the boundary note when the display crosses a WHO cutoff', async () => {
   const user = userEvent.setup();
   renderPage();

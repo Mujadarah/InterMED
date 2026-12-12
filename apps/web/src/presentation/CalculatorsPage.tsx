@@ -75,6 +75,9 @@ function weightConventionEcho(
   return result.inputEcho.find((echo) => echo.inputId === 'weightConvention');
 }
 
+const DECIMAL_ENTRY_HINT =
+  'Use a dot or comma for decimals. Use a dot before three fractional digits.';
+
 const WEIGHT_CONVENTION_NOTE =
   'InterMED has not calculated or validated the ideal or adjusted body weight entered, or the method used to derive it.';
 
@@ -92,16 +95,25 @@ function helpText(input: FormulaInputDefinition): string {
   if (input.kind === 'category') return 'Choose one option.';
   switch (input.id) {
     case 'weight':
-      return 'Enter the weight as a number, without patient identifiers.';
+      return `Enter the weight as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
     case 'height':
-      return 'Enter the height as a number, without patient identifiers.';
+      return `Enter the height as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
     case 'age':
       return 'Whole years, 18 or older for this release. No patient identifiers.';
     case 'creatinine':
-      return 'Enter the serum creatinine as a number, without patient identifiers.';
+      return `Enter the serum creatinine as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
     default:
       return `Enter the ${input.label} as a number, without patient identifiers.`;
   }
+}
+
+/** Preserve existing numeric input, and only accept unambiguous comma decimals. */
+function readCalculatorNumber(raw: string): number {
+  const token = raw.trim();
+  if (!token.includes(',')) return Number(token);
+  if (!/^\d+,\d+$/.test(token) || /^\d{1,3},\d{3}$/.test(token))
+    return Number.NaN;
+  return Number(token.replace(',', '.'));
 }
 
 function runCalculation(
@@ -129,7 +141,7 @@ function runCalculation(
       continue;
     }
     inputs[input.id] = {
-      value: Number(raw),
+      value: readCalculatorNumber(raw),
       unit: units[input.id] ?? input.canonicalUnit,
     };
   }

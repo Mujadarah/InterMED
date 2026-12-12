@@ -107,6 +107,7 @@ export async function productionServer(
         path === '/search' ||
         path === '/favorites' ||
         path === '/calculators' ||
+        (revision === 'clinical-preview' && path === '/interactions') ||
         path.startsWith('/medication/')
           ? 'index.html'
           : path.slice(1);
@@ -212,7 +213,7 @@ self.addEventListener('message', event => {
     url: `http://127.0.0.1:${address.port}`,
     requests,
     transfers,
-    revision: (value: 'a' | 'b' | 'c' | 'harness') => {
+    revision: (value: 'a' | 'b' | 'c' | 'harness' | 'clinical-preview') => {
       revision = value;
     },
     failure: (value: typeof failure) => {

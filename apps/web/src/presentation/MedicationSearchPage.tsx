@@ -67,15 +67,7 @@ function recoveryActionLabelFor(state: DatasetUpdateState): string | null {
     case 'update-failed':
     case 'storage-quota':
       return 'Retry download';
-    case 'opening':
-    case 'ready':
-    case 'checking':
-    case 'downloading':
-    case 'staging':
-    case 'unsupported-schema':
-    case 'reload-required':
-    case 'storage-unavailable':
-    case 'storage-restricted':
+    default:
       return null;
   }
 }
@@ -216,6 +208,7 @@ export function MedicationSearchPage({
   const generation = generationOf(state);
   const generationId = generation?.generationId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
+  const [compact, setCompact] = useState(false);
   const [query, setQuery] = useState(() => searchParams.get('q') ?? '');
   const setSearchParamsRef = useRef(setSearchParams);
   const queryUrlSyncTimeout = useRef<number | null>(null);
@@ -517,6 +510,17 @@ export function MedicationSearchPage({
         </>
       )}
 
+      {generation && (
+        <button
+          type="button"
+          className="search-density"
+          aria-pressed={compact}
+          onClick={() => setCompact((current) => !current)}
+        >
+          Compact results
+          <span aria-hidden="true">{compact ? 'On' : 'Off'}</span>
+        </button>
+      )}
       <div className="search-control">
         <label htmlFor="local-medication-search">
           Search local medications by name, active ingredient, ATC code, CIM
@@ -683,7 +687,11 @@ export function MedicationSearchPage({
       )}
       {result && result.results.length > 0 && (
         <ol
-          className="search-result-list"
+          className={
+            compact
+              ? 'search-result-list search-result-list-compact'
+              : 'search-result-list'
+          }
           aria-label="Medication search results"
         >
           {createDisambiguatedSearchResults(result.results).map((row) => (
