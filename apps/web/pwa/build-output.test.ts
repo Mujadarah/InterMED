@@ -215,7 +215,7 @@ it('precaches every emitted JavaScript and CSS asset', async () => {
     );
 });
 
-it('keeps the built index.html meta CSP byte-identical to the source policy', async () => {
+it('keeps the built index.html meta CSP byte-identical to the source policy and includes meta referrer', async () => {
   await buildShell();
   const html = await readFile(join(buildDirectory, 'index.html'), 'utf8');
   const match = html.match(
@@ -228,6 +228,9 @@ it('keeps the built index.html meta CSP byte-identical to the source policy', as
     .replaceAll('&#39;', "'")
     .replaceAll('&quot;', '"');
   expect(emitted).toBe(metaContentSecurityPolicy);
+  expect(html).toMatch(
+    /<meta[^>]*name="referrer"[^>]*content="no-referrer"[^>]*>/,
+  );
 });
 
 it('emits _headers and security-headers.json agreeing with buildSecurityHeaders()', async () => {
@@ -251,24 +254,41 @@ it('emits _headers and security-headers.json agreeing with buildSecurityHeaders(
   expect(headersFile).toContain(
     `  Content-Security-Policy: ${headerContentSecurityPolicy}`,
   );
+  expect(headersFile).toContain(
+    '  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload',
+  );
+  expect(headersFile).toContain('  X-Frame-Options: DENY');
   expect(headersFile).toContain('  Cache-Control: no-cache');
   // Overlapping rules must resolve to exactly the intended set per route:
   // `/sw.js` also matches `/*`, so every shared header must be identical.
   expect(effectiveHeaders(headersFile, '/')).toEqual(headers);
+  expect(effectiveHeaders(headersFile, '/status')).toEqual(headers);
+  expect(effectiveHeaders(headersFile, '/manifest.webmanifest')).toEqual(
+    headers,
+  );
   expect(effectiveHeaders(headersFile, '/medications/SP-1')).toEqual(headers);
   expect(effectiveHeaders(headersFile, '/sw.js')).toEqual(swHeaders);
   const rawSwValues = headersFile
     .split('\n')
     .filter((line) => line.startsWith('  Content-Security-Policy:'));
   expect(new Set(rawSwValues).size).toBe(1);
+  // Unmatched paths use the Pages-native SPA fallback. A catch-all proxy
+  // would also match the worker, the manifest and static asset requests.
+  const paths = await readdir(buildDirectory);
+  expect(paths).toContain('index.html');
+  expect(paths).not.toContain('404.html');
+  expect(paths).not.toContain('_redirects');
 });
 
-it('excludes the generated host files from the precache list', async () => {
+it('excludes the generated host files from the precache list and emits no source maps', async () => {
   const { release } = await buildShell();
   const urls = release.assets.map((asset) => asset.url);
   expect(urls).not.toContain('/_headers');
   expect(urls).not.toContain('/security-headers.json');
   expect(urls).toContain('/index.html');
+  const distEntries = await readdir(buildDirectory, { recursive: true });
+  const sourceMaps = distEntries.filter((entry) => entry.endsWith('.map'));
+  expect(sourceMaps).toEqual([]);
 });
 
 it('reports headroom within the 24-asset / 2 MiB public-shell precache budget', async () => {

@@ -1,0 +1,8 @@
+# Cloudflare Pages static hosting configuration for InterMED web PWA.
+#
+# Zero-cost static hosting only: no analytics, tracking scripts, runtime
+# cookies, or server-side bindings. Response headers are emitted at build time.
+# Use the Pages-native SPA fallback instead of a catch-all proxy.
+# Appwrite backend databases, storage buckets, and functions remain unchanged.
+name = "intermed-web"
+pages_build_output_dir = "apps/web/dist"

@@ -58,7 +58,9 @@ it.each([metaContentSecurityPolicy, headerContentSecurityPolicy])(
 
 it('returns the full hardening header set', () => {
   expect(buildSecurityHeaders()).toEqual({
+    'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'Content-Security-Policy': headerContentSecurityPolicy,
+    'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': permissionsPolicy,
     'X-Content-Type-Options': 'nosniff',
@@ -75,9 +77,13 @@ it('returns the full hardening header set', () => {
     expect(permissionsPolicy).toContain(`${feature}=()`);
 });
 
-it('carries the CSP on /sw.js with no-cache', () => {
+it('carries the CSP, HSTS, and X-Frame-Options on /sw.js with no-cache', () => {
   const sw = buildSwSecurityHeaders();
+  expect(sw['Strict-Transport-Security']).toBe(
+    'max-age=63072000; includeSubDomains; preload',
+  );
   expect(sw['Content-Security-Policy']).toBe(headerContentSecurityPolicy);
+  expect(sw['X-Frame-Options']).toBe('DENY');
   expect(sw['Cache-Control']).toBe('no-cache');
 });
 

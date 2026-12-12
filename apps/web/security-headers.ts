@@ -78,7 +78,9 @@ export const permissionsPolicy: string = deniedFeatures
  */
 export function buildSecurityHeaders(): Record<string, string> {
   return {
+    'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
     'Content-Security-Policy': headerContentSecurityPolicy,
+    'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': permissionsPolicy,
     'X-Content-Type-Options': 'nosniff',

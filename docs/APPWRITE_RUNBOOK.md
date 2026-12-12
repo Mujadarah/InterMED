@@ -237,7 +237,59 @@ attempt exited 0 without records due to Windows argument loss and is not proof.
 
 ## 6. Deploy the web shell
 
-Intended flow: reviewed `main` revision → Appwrite Sites → HTTPS PWA, with the
+### 6.1 Production static PWA hosting (Cloudflare Pages — Milestone 12 header gate)
+
+Because static Appwrite Sites cannot apply `dist/_headers` (see
+[infra/appwrite/SITES.md](../infra/appwrite/SITES.md)), production static PWA
+hosting moves to **Cloudflare Pages** (zero-cost tier; Web Analytics, third-party
+scripts, and runtime cookies disabled). Appwrite backend databases, storage
+buckets, and functions in `infra/appwrite/appwrite.config.production.json`
+remain unchanged.
+
+Build settings for the Git-connected Cloudflare Pages project (`wrangler.toml`):
+
+- Repository: `Mujadarah/InterMED`, production branch `main`
+- Build command: `npm ci --no-fund && npm run build` (pinned Node `24.21.0` /
+  npm `11.19.0`)
+- Build output directory: `apps/web/dist`
+- Emitted host files (excluded from the service worker precache manifest):
+  `dist/_headers` (`/*` full security header set; `/sw.js` adds
+  `Cache-Control: no-cache`) and `dist/security-headers.json`.
+- Use [Cloudflare Pages' native SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering).
+  Do not add a root `404.html` or catch-all proxy; existing static assets must
+  be served unchanged.
+
+> **NOT YET EXECUTED IN PRODUCTION — requires owner authorization and live Cloudflare Pages deployment**
+
+Post-deploy live verification (run against the deployed HTTPS origin before
+clinical sign-off):
+
+```bash
+ORIGIN="https://<deployed-origin>"
+for path in / /status /manifest.webmanifest /sw.js; do
+  echo "=== $path ==="
+  curl -sI "$ORIGIN$path"
+done
+npm run verify:headers -- "$ORIGIN"
+```
+
+Confirm:
+
+1. `/`, `/status`, `/manifest.webmanifest`, and `/sw.js` return HTTP 200 with
+   every header from `buildSecurityHeaders()` (`Strict-Transport-Security`,
+   `Content-Security-Policy` with `frame-ancestors 'none'`,
+   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+   `Permissions-Policy`, `X-Content-Type-Options: nosniff`,
+   `Cross-Origin-Opener-Policy: same-origin`), plus `Cache-Control: no-cache`
+   on `/sw.js`.
+2. `npm run verify:headers -- "$ORIGIN"` passes both header/meta/source-map
+   checks and the Playwright Chromium `<iframe>` framing-refusal probe.
+3. Offline restart checks confirm `/`, `/status`, and deep links load from the
+   service worker with zero network access and intact local storage.
+
+### 6.2 Historical Appwrite Sites development deployment
+
+Historical intended flow: reviewed `main` revision → Appwrite Sites → HTTPS PWA, with the
 settings in [infra/appwrite/SITES.md](../infra/appwrite/SITES.md) (root
 `apps/web`, install/build/output, `index.html` SPA fallback). Build locally with
 the pinned runtime before any manual upload, and never upload source, dependency
