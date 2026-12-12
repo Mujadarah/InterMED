@@ -16,7 +16,19 @@ async function startFixtureServer(options: {
   exposeSourceMap?: boolean;
 }) {
   const includeReferrerMeta = options.includeReferrerMeta ?? true;
-  const html = `<!doctype html><html lang="en"><head><meta http-equiv="Content-Security-Policy" content="${metaContentSecurityPolicy.replaceAll("'", '&#39;')}" />${includeReferrerMeta ? '<meta name="referrer" content="no-referrer" />' : ''}<script type="module" src="/assets/index-fixture.js"></script></head><body><h1>A foundation for InterMED</h1></body></html>`;
+  const encodedCsp = metaContentSecurityPolicy.replaceAll("'", '&#39;');
+  const referrerTag = includeReferrerMeta
+    ? '<meta name="referrer" content="no-referrer" />'
+    : '';
+  const html = [
+    '<!doctype html><html lang="en"><head>',
+    '<meta http-equiv="Content-Security-Policy" content="',
+    encodedCsp,
+    '" />',
+    referrerTag,
+    '<script type="module" src="/assets/index-fixture.js"></script>',
+    '</head><body><h1>A foundation for InterMED</h1></body></html>',
+  ].join('');
   const server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
     if (options.includeHeaders) {

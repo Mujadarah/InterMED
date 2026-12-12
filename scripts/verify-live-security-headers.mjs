@@ -123,8 +123,12 @@ export async function verifyOriginHeaders(
     /<meta[^>]*name=["']referrer["'][^>]*content=["']([^"']*)["'][^>]*>/i,
   );
   if (referrerMatch?.[1] !== 'no-referrer') {
+    const observedReferrer = referrerMatch
+      ? `"${referrerMatch[1]}"`
+      : 'missing';
     failures.push(
-      `/: expected <meta name="referrer" content="no-referrer">, got ${referrerMatch ? `"${referrerMatch[1]}"` : 'missing'}`,
+      '/: expected <meta name="referrer" content="no-referrer">, got ' +
+        observedReferrer,
     );
   }
 
