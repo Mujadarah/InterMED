@@ -518,6 +518,60 @@ it('builds search records only from the reader’s pinned generation', async () 
   current.release();
 });
 
+it('reads slim pre-folded search entries and hydrates top-50 records from the pinned generation only', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha', {
+    products: Array.from({ length: 55 }, (_, index) => ({
+      key: `SP-SLIM-${index.toString().padStart(2, '0')}`,
+      name:
+        index === 0
+          ? 'Fictăşî Alpha'
+          : `Fictivol ${index.toString().padStart(2, '0')}`,
+      ingredientKeys: ['AI-FICTIVOLINUM'],
+    })),
+  });
+  const beta = await bundle('beta');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const pinned = (await store.openReader())!;
+
+  // Activating beta must never leak into the pinned alpha reader.
+  await store.updates.stageAndActivate(beta.manifest, beta.text);
+
+  const entries = await pinned.searchIndexEntries();
+  expect(entries).toHaveLength(55);
+  const diacriticEntry = entries.find(
+    (entry) => entry.productId === alpha.productIds['SP-SLIM-00'],
+  );
+  expect(diacriticEntry).toBeDefined();
+  expect(diacriticEntry?.foldedCommercialName).toBe('fictasi alpha alpha');
+  expect(diacriticEntry?.textTerms).toContain('fictivolinum alpha');
+  expect(diacriticEntry).not.toHaveProperty('product');
+
+  // Hydrate specific IDs in reverse order and verify order preservation and absent-id omission.
+  const idA = alpha.productIds['SP-SLIM-02']!;
+  const idB = alpha.productIds['SP-SLIM-00']!;
+  const absent = deriveStableId(
+    'MedicationProduct',
+    SYNTHETIC_SOURCE_KEY,
+    'SP-ABSENT-HYDRATE',
+  );
+  if (!absent.ok) throw new Error('Failed to derive absent id');
+
+  const hydrated = await pinned.searchRecordsByIds([idA, absent.id, idB]);
+  expect(hydrated.map((record) => record.product.id)).toEqual([idA, idB]);
+  expect(hydrated[0]?.product.commercialName).toBe('Fictivol 02 alpha');
+  expect(hydrated[1]?.product.commercialName).toBe('Fictăşî Alpha alpha');
+  expect(hydrated[1]?.dosageFormName).toBe('fictional tablet alpha');
+  expect(hydrated[1]?.manufacturerNames).toEqual(['Synthetica Laboratories']);
+
+  // Caps hydration to at most MAX_MEDICATION_SEARCH_RESULTS (50).
+  const all55Ids = entries.map((entry) => entry.productId);
+  const capped = await pinned.searchRecordsByIds(all55Ids);
+  expect(capped).toHaveLength(50);
+
+  pinned.release();
+});
+
 it('assembles a product detail from its pinned generation', async () => {
   const store = testStore();
   const alpha = await bundle('alpha');

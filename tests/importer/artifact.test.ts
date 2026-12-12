@@ -393,11 +393,11 @@ describe('importer function artifact', () => {
         const { default: handler } = await import('./src/main.js');
         const { serializeCatalogue, deserializeCatalogue } = await import('@intermed/domain');
         const { validateSyntheticSource } = await import('@intermed/data-access');
-        const { generateCandidate } = await import('@intermed/importer');
+        const { stage } = await import('@intermed/importer');
         if (typeof serializeCatalogue !== 'function' ||
             typeof deserializeCatalogue !== 'function' ||
             typeof validateSyntheticSource !== 'function' ||
-            typeof generateCandidate !== 'function') throw new Error('public package import failed');
+            typeof stage !== 'function') throw new Error('public package import failed');
         const rejected = deserializeCatalogue('{"not":"a-catalogue"}');
         if (rejected.ok) throw new Error('expected fail-closed deserialize');
         const fictionalSnapshot = {
@@ -516,7 +516,7 @@ describe('importer function artifact', () => {
     writeFileSync(
       join(functionSourceDir, 'main.js'),
       [
-        "import { generateCandidate } from '@intermed/importer';",
+        "import { stage } from '@intermed/importer';",
         "import { readStoreDocument } from './appwrite-store.js';",
         '',
         'export default async ({ req, res }) => {',
@@ -524,7 +524,7 @@ describe('importer function artifact', () => {
         "    return res.json({ error: 'Method not allowed' }, 405);",
         '  }',
         '  const stored = readStoreDocument();',
-        '  return res.json({ stored, staged: generateCandidate() }, 200);',
+        '  return res.json({ stored, staged: typeof stage }, 200);',
         '};',
         '',
       ].join('\n'),

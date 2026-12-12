@@ -118,6 +118,16 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
 
     const p50Milliseconds = percentile(samples, 0.5);
     const p95Milliseconds = percentile(samples, 0.95);
+    const reader = await store.openReader();
+    const slimEntries = reader ? await reader.searchIndexEntries() : [];
+    reader?.release();
+    const slimIndexSerializedBytes = Buffer.byteLength(
+      JSON.stringify(slimEntries),
+      'utf8',
+    );
+    const slimIndexSerializedMb = Number(
+      (slimIndexSerializedBytes / (1024 * 1024)).toFixed(2),
+    );
     const measurement = {
       dataset: 'synthetic only',
       indexedProductCount: warmup.indexedProductCount,
@@ -130,6 +140,7 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
       indexBuildMilliseconds: roundedMilliseconds(
         warmup.indexDurationMilliseconds,
       ),
+      slimIndexSerializedMb,
       cachedSearchP50Milliseconds: roundedMilliseconds(p50Milliseconds),
       cachedSearchP95Milliseconds: roundedMilliseconds(p95Milliseconds),
       cachedSearchP95BudgetMilliseconds: searchP95BudgetMilliseconds,
@@ -138,6 +149,7 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
     console.info(`M12_SEARCH_PERFORMANCE ${JSON.stringify(measurement)}`);
 
     expect(samples).toHaveLength(queryCount);
+    expect(slimIndexSerializedMb).toBeLessThan(15);
     expect(p95Milliseconds).toBeLessThanOrEqual(searchP95BudgetMilliseconds);
   } finally {
     store.close();
