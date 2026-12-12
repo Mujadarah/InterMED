@@ -39,7 +39,7 @@ async function directoryText(root: string): Promise<string> {
   return chunks.join('\n');
 }
 
-test('shows never-downloaded in default mode and downloads nothing', async ({
+test('shows the download control without auto-downloading', async ({
   page,
 }) => {
   await page.goto('/status');
@@ -54,9 +54,7 @@ test('shows never-downloaded in default mode and downloads nothing', async ({
   await expect(
     page.getByText('Synthetic development data — not for clinical use.'),
   ).toHaveCount(0);
-  await expect(
-    page.getByTestId('dataset-section').getByRole('button'),
-  ).toHaveCount(0);
+  const downloadButton = page.getByRole('button', { name: 'Download dataset' });
   await page.waitForLoadState('networkidle');
   const stored = await page.evaluate(async () => {
     const database = await new Promise<IDBDatabase | null>((resolveOpen) => {
@@ -94,6 +92,11 @@ test('shows never-downloaded in default mode and downloads nothing', async ({
     'data-dataset-state',
     'never-downloaded',
   );
+  await downloadButton.click();
+  await expect(section).toHaveAttribute('data-dataset-state', 'ready');
+  await expect(
+    page.getByText('Synthetic development data — not for clinical use.'),
+  ).toBeVisible();
 });
 
 test('reads a staged generation after a restart and while offline', async ({
@@ -290,7 +293,6 @@ test('the production bundle contains no test-only harness code', async () => {
   const production = await directoryText(resolve('apps/web/dist'));
   expect(production).toContain('intermed-local');
   expect(production).not.toContain('__intermedLocalStoreHarness');
-  expect(production).not.toContain('Synthetic development catalogue');
   const harnessBuild = await directoryText(resolve('artifacts/pwa-harness'));
   expect(harnessBuild).toContain('__intermedLocalStoreHarness');
 });
