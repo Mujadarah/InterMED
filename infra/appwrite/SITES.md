@@ -82,13 +82,10 @@ Git-connected build path, which is the intended flow
   `infra/appwrite/appwrite.config.production.json` remain unchanged — only
   static frontend hosting moves off Appwrite Sites.
   - At build time, `apps/web/pwa/security-headers-build.ts` emits
-    `dist/_headers`, `dist/_redirects`, and `dist/security-headers.json` from
-    `apps/web/security-headers.ts` (all excluded from the service worker
-    precache list). Cloudflare Pages natively applies `dist/_headers` (`/*` and
-    `/sw.js`) and `dist/_redirects` (`/* /index.html 200` non-forced SPA
-    fallback so deep links such as `/status`, `/search`, `/calculators`,
-    `/favorites`, and `/medication/*` serve `/index.html` while `/sw.js` and
-    `/manifest.webmanifest` serve their exact files).
+    `dist/_headers` and `dist/security-headers.json` outside the precache list.
+    Cloudflare Pages applies `dist/_headers` and uses its native SPA fallback
+    for unmatched paths. The build leaves existing files unchanged and does
+    not emit a catch-all proxy or root `404.html`.
   - `apps/web/index.html` also carries `<meta name="referrer" content="no-referrer" />`
     as a document-level fallback alongside the production meta CSP derived from
     `cspDirectives`.

@@ -233,13 +233,9 @@ it('keeps the built index.html meta CSP byte-identical to the source policy and 
   );
 });
 
-it('emits _headers, _redirects, and security-headers.json agreeing with buildSecurityHeaders()', async () => {
+it('emits _headers and security-headers.json agreeing with buildSecurityHeaders()', async () => {
   await buildShell();
   const headersFile = await readFile(join(buildDirectory, '_headers'), 'utf8');
-  const redirectsFile = await readFile(
-    join(buildDirectory, '_redirects'),
-    'utf8',
-  );
   const manifest = JSON.parse(
     await readFile(join(buildDirectory, 'security-headers.json'), 'utf8'),
   );
@@ -276,17 +272,18 @@ it('emits _headers, _redirects, and security-headers.json agreeing with buildSec
     .split('\n')
     .filter((line) => line.startsWith('  Content-Security-Policy:'));
   expect(new Set(rawSwValues).size).toBe(1);
-  // Non-forced SPA fallback: deep links resolve to /index.html while existing
-  // static files (/sw.js, /manifest.webmanifest) serve their exact files.
-  expect(redirectsFile).toBe('/* /index.html 200\n');
-  expect(redirectsFile).not.toContain('200!');
+  // Unmatched paths use the Pages-native SPA fallback. A catch-all proxy
+  // would also match the worker, the manifest and static asset requests.
+  const paths = await readdir(buildDirectory);
+  expect(paths).toContain('index.html');
+  expect(paths).not.toContain('404.html');
+  expect(paths).not.toContain('_redirects');
 });
 
 it('excludes the generated host files from the precache list and emits no source maps', async () => {
   const { release } = await buildShell();
   const urls = release.assets.map((asset) => asset.url);
   expect(urls).not.toContain('/_headers');
-  expect(urls).not.toContain('/_redirects');
   expect(urls).not.toContain('/security-headers.json');
   expect(urls).toContain('/index.html');
   const distEntries = await readdir(buildDirectory, { recursive: true });

@@ -53,11 +53,10 @@ here.
 `dist/_headers` (Netlify / Cloudflare Pages format): `/*` carries every
 header; `/sw.js` carries the same set plus `Cache-Control: no-cache`.
 
-`dist/_redirects` (Netlify / Cloudflare Pages format): `/* /index.html 200`
-provides non-forced SPA fallback so deep links (`/status`, `/search`,
-`/calculators`, `/favorites`, `/medication/*`) serve `/index.html` while
-`/sw.js`, `/manifest.webmanifest`, `/assets/*`, and `/icons/*` serve their
-exact files.
+[Cloudflare Pages' native SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering)
+serves `index.html` for unmatched paths without a top-level `404.html`.
+The build emits no catch-all proxy, so the worker, manifest, and built assets
+retain their original static responses.
 
 Live-origin verification: run `npm run verify:headers -- https://<deployed-origin>`
 (`scripts/verify-live-security-headers.mjs`) after deployment to verify all

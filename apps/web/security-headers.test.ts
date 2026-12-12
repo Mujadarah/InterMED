@@ -8,7 +8,6 @@ import {
   metaContentSecurityPolicy,
   permissionsPolicy,
   renderHeadersFile,
-  renderRedirectsFile,
 } from './security-headers';
 
 /** The meta CSP shipped before M12; the header work must not change it. */
@@ -98,12 +97,6 @@ it('renders _headers with every header on /* and the CSP on /sw.js', () => {
     expect(file).toContain(`  ${name}: ${value}`);
   for (const [name, value] of Object.entries(sw))
     expect(file).toContain(`  ${name}: ${value}`);
-});
-
-it('renders _redirects with non-forced SPA fallback to /index.html', () => {
-  const redirects = renderRedirectsFile();
-  expect(redirects).toBe('/* /index.html 200\n');
-  expect(redirects).not.toContain('!');
 });
 
 it('exposes a neutral manifest agreeing with buildSecurityHeaders()', () => {

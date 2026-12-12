@@ -254,10 +254,10 @@ Build settings for the Git-connected Cloudflare Pages project (`wrangler.toml`):
 - Build output directory: `apps/web/dist`
 - Emitted host files (excluded from the service worker precache manifest):
   `dist/_headers` (`/*` full security header set; `/sw.js` adds
-  `Cache-Control: no-cache`), `dist/_redirects` (`/* /index.html 200`
-  non-forced SPA fallback so deep links serve `/index.html` while `/sw.js` and
-  `/manifest.webmanifest` serve their exact files), and
-  `dist/security-headers.json`.
+  `Cache-Control: no-cache`) and `dist/security-headers.json`.
+- Use [Cloudflare Pages' native SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering).
+  Do not add a root `404.html` or catch-all proxy; existing static assets must
+  be served unchanged.
 
 > **NOT YET EXECUTED IN PRODUCTION — requires owner authorization and live Cloudflare Pages deployment**
 
