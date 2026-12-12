@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { FORMULA_APPROVALS, getFormulaVersionId } from '@intermed/domain';
-import { diagnosticFormulas, reviewForVersion } from './diagnostic-formulas';
+import { diagnosticFormulas } from './diagnostic-formulas';
+import { reviewForVersion } from './formula-review';
 
 it.each(diagnosticFormulas)(
   'checks the exact approval records for $formulaId',

@@ -14,7 +14,7 @@ import type {
   FormulaDefinition,
   FormulaInputDefinition,
 } from '@intermed/domain';
-import { reviewForVersion } from '../application/diagnostic-formulas';
+import { reviewForVersion } from '../application/formula-review';
 import { useRouteHeadingFocus } from './route-focus';
 
 const DEFINITIONS = {
