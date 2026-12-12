@@ -1224,6 +1224,66 @@ it.each([false, true])(
   },
 );
 
+it('keeps focus on the recovery button through a failed download', async () => {
+  const user = userEvent.setup();
+  let state: DatasetUpdateState = { status: 'never-downloaded' };
+  const listeners = new Set<() => void>();
+  const updateState = (next: DatasetUpdateState) => {
+    state = next;
+    for (const listener of listeners) listener();
+  };
+  let fail!: () => void;
+  const updates = mockDatasetUpdates({
+    downloadAndActivate: vi.fn(
+      () =>
+        new Promise<DatasetUpdateState>((resolve) => {
+          fail = () => {
+            const failed = {
+              status: 'update-failed',
+              reason: 'bundle-unavailable',
+              generation: null,
+            } as const;
+            updateState(failed);
+            resolve(failed);
+          };
+          updateState({ status: 'checking', generation: null });
+        }),
+    ),
+  });
+  render(
+    <MemoryRouter initialEntries={['/search']}>
+      <MedicationSearchPage
+        dataset={{
+          getState: () => state,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        }}
+        updates={updates}
+        search={{ search: vi.fn(async () => response([])) }}
+        preferences={emptyPreferences()}
+      />
+    </MemoryRouter>,
+  );
+
+  const recovery = screen.getByRole('button', { name: 'Download dataset' });
+  recovery.focus();
+  await user.keyboard('{Enter}');
+  expect(recovery).toHaveFocus();
+  expect(recovery).toHaveAttribute('aria-disabled', 'true');
+  await user.keyboard('{Enter}');
+  expect(updates.downloadAndActivate).toHaveBeenCalledOnce();
+
+  await act(async () => fail());
+  const retry = screen.getByRole('button', { name: 'Retry download' });
+  expect(retry).toBe(recovery);
+  expect(retry).toHaveFocus();
+  expect(retry).not.toHaveAttribute('aria-disabled', 'true');
+});
+
 it('shows Restore dataset when evicted and Retry download with alert on download failures', async () => {
   const user = userEvent.setup();
   const evictedUpdates = mockDatasetUpdates();

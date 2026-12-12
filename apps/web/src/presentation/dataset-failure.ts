@@ -39,3 +39,28 @@ export function datasetFailureAlertText(
     )}`;
   return null;
 }
+
+export function recoveryActionLabelFor(
+  state: DatasetUpdateState,
+): string | null {
+  switch (state.status) {
+    case 'never-downloaded':
+    case 'update-available':
+      return 'Download dataset';
+    case 'evicted':
+      return 'Restore dataset';
+    case 'update-failed':
+    case 'storage-quota':
+      return 'Retry download';
+    default:
+      return null;
+  }
+}
+
+export function datasetTransferBusy(state: DatasetUpdateState): boolean {
+  return (
+    state.status === 'checking' ||
+    state.status === 'downloading' ||
+    state.status === 'staging'
+  );
+}

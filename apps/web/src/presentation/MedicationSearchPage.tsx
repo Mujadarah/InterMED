@@ -15,7 +15,11 @@ import type {
   MedicationSearchService,
 } from '../application/medication-search';
 import { datasetAgeText } from './dataset-age';
-import { datasetFailureAlertText } from './dataset-failure';
+import {
+  datasetFailureAlertText,
+  datasetTransferBusy,
+  recoveryActionLabelFor,
+} from './dataset-failure';
 import { getSearchStatusMessage } from './search-status';
 import type { SearchStatus } from './search-status';
 import type { PreferencesService } from '../application/preferences';
@@ -55,21 +59,6 @@ function generationOf(
   state: DatasetUpdateState,
 ): LocalDatasetGeneration | null {
   return 'generation' in state ? state.generation : null;
-}
-
-function recoveryActionLabelFor(state: DatasetUpdateState): string | null {
-  switch (state.status) {
-    case 'never-downloaded':
-    case 'update-available':
-      return 'Download dataset';
-    case 'evicted':
-      return 'Restore dataset';
-    case 'update-failed':
-    case 'storage-quota':
-      return 'Retry download';
-    default:
-      return null;
-  }
 }
 
 function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
@@ -406,6 +395,18 @@ export function MedicationSearchPage({
   const recoveryActionLabel =
     !generation && updates.available ? recoveryActionLabelFor(state) : null;
 
+  const downloadBusy = datasetTransferBusy(state);
+  const liveStatus = (
+    <p
+      className={generation ? 'search-status' : 'search-status-message'}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      {statusMessage}
+    </p>
+  );
+
   function triggerDatasetDownload(origin: HTMLButtonElement) {
     stopFocusWatch.current?.();
     focusSearchOnReady.current = generation ? null : origin;
@@ -551,26 +552,23 @@ export function MedicationSearchPage({
 
       {!generation ? (
         <div className="search-status-card">
-          <p
-            className="search-status-message"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {statusMessage}
-          </p>
+          {liveStatus}
           {datasetFailureAlert && (
             <p className="search-error" role="alert">
               {datasetFailureAlert}
             </p>
           )}
           <div className="search-status-actions">
-            {recoveryActionLabel && (
+            {(recoveryActionLabel || (updates.available && downloadBusy)) && (
               <button
                 type="button"
-                onClick={(event) => triggerDatasetDownload(event.currentTarget)}
+                aria-disabled={downloadBusy}
+                onClick={(event) => {
+                  if (!downloadBusy)
+                    triggerDatasetDownload(event.currentTarget);
+                }}
               >
-                {recoveryActionLabel}
+                {recoveryActionLabel ?? 'Download in progress'}
               </button>
             )}
             <Link to="/status" tabIndex={0}>
@@ -580,14 +578,7 @@ export function MedicationSearchPage({
         </div>
       ) : (
         <>
-          <p
-            className="search-status"
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {statusMessage}
-          </p>
+          {liveStatus}
           {datasetFailureAlert && (
             <div className="search-error" role="alert">
               <p>{datasetFailureAlert}</p>
