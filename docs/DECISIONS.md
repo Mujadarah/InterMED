@@ -19,10 +19,15 @@ stays pending until the relevant owner records approval and scope.
 
 ## Pending review as of 2026-12-12
 
-- A separate reference build must demonstrate that preview code is absent
-  from its distribution and offline cache before any change to the default.
-- Numeric input conventions need review for comma decimals and ambiguous
-  thousands separators. Accessibility changes can proceed independently.
+- **Reference build:** [PR #118](https://github.com/Mujadarah/InterMED/pull/118)
+  tracks an opt-in build that excludes the clinical preview from its
+  distribution and offline cache. The existing build and release commands
+  stay unchanged unless the project owner approves a separate change to the
+  public default after reviewing the isolation evidence.
+- **Calculator input:** [PR #122](https://github.com/Mujadarah/InterMED/pull/122)
+  tracks unambiguous comma decimals and explicit handling of ambiguous
+  separators. The clinical reviewer owns the numeric interpretation decision;
+  accessibility changes can proceed independently.
 - [Clinical safety](../plan/CLINICAL_SAFETY.md) and
   [source requirements](../plan/REQUIREMENTS.md) remain in effect during
   synthetic testing. No new provider, redistribution or clinical release
