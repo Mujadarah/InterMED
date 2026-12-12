@@ -53,7 +53,7 @@ npm run check
 
 `INTERMED_NODE22_RUNTIME` must point at the actual executable — `<node22-install>\node.exe` on Windows and `<node22-install>/bin/node` on POSIX — never at a directory, a shell wrapper or a version-manager alias. In the same shell, confirm the secondary `--version` is exactly `v22.23.2` and the primary `node --version`/`npm --version` are `v24.21.0`/`11.19.0` before every `npm run test` and `npm run check`.
 
-GitHub Actions already performs this for the runner: `.github/workflows/web-checks.yml` installs Node 22.23.2, writes its `process.execPath` to `INTERMED_NODE22_RUNTIME`, then restores the repository runtime from `.node-version` before `npm ci` and `npm run check`. That job provisions and restores the CI runner only; it does **not** set up a developer computer, so the steps above are required locally.
+GitHub Actions already performs this for the runner: in `.github/workflows/web-checks.yml`, the `Fast checks` job installs Node 22.23.2, writes its `process.execPath` to `INTERMED_NODE22_RUNTIME`, and restores the repository runtime from `.node-version` before `npm ci` and `npm run check:fast`, while `Browser tests` runs `npm run build` and `npm run test:browser` on the pinned `.node-version` runtime. That workflow provisions and restores the CI runner only; it does **not** set up a developer computer, so the steps above are required locally. For a condensed local CI parity and browser CI triage checklist, see [AGENTS.md](../AGENTS.md).
 
 ## Public configuration and mock mode
 
@@ -63,21 +63,22 @@ Bootstrap validates configuration with Zod, injects a synthetic `BootstrapInfoPr
 
 ## Exact quality commands
 
-| Command                       | Evidence produced                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------- |
-| `npm ci --no-fund`            | Lockfile-only reproducible workspace installation                                                 |
-| `npm run format:check`        | Prettier formatting of application/tooling/current contributor docs                               |
-| `npm run lint`                | ESLint, React hooks/refresh and JSX accessibility rules; zero warnings allowed                    |
-| `npm run typecheck`           | Strict app/tests/tooling types plus DOM-free domain compilation                                   |
-| `npm run test`                | Vitest unit/component and negative boundary fixtures                                              |
-| `npm run check:boundaries`    | Actual-source AST checks plus dependency-free domain manifest                                     |
-| `npm audit --audit-level=low` | Dependency vulnerability gate                                                                     |
-| `npm run build`               | Vite production assets in `apps/web/dist`                                                         |
-| `npm run scan:dist`           | Required post-build credential scan of `apps/web/dist`; fails when the build output is missing    |
-| `npm run test:browser`        | Playwright production shell, offline/cache/failure/update lifecycle, keyboard focus and viewports |
-| `npm run hooks:install`       | Configures local Git `core.hooksPath` to `.githooks` (no-op in CI or without `.git`)              |
-| `npm run hooks:pre-commit`    | Runs staged-file Prettier, ESLint, boundary, and secret-hygiene checks without Node 22/Playwright |
-| `npm run check`               | All quality gates above in order, excluding install/browser download                              |
+| Command                       | Evidence produced                                                                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `npm ci --no-fund`            | Lockfile-only reproducible workspace installation                                                                   |
+| `npm run format:check`        | Prettier formatting of application/tooling/current contributor docs                                                 |
+| `npm run lint`                | ESLint, React hooks/refresh and JSX accessibility rules; zero warnings allowed                                      |
+| `npm run typecheck`           | Strict app/tests/tooling types plus DOM-free domain compilation                                                     |
+| `npm run test`                | Vitest unit/component and negative boundary fixtures                                                                |
+| `npm run check:boundaries`    | Actual-source AST checks plus dependency-free domain manifest                                                       |
+| `npm audit --audit-level=low` | Dependency vulnerability gate                                                                                       |
+| `npm run build`               | Vite production assets in `apps/web/dist`                                                                           |
+| `npm run scan:dist`           | Required post-build credential scan of `apps/web/dist`; fails when the build output is missing                      |
+| `npm run test:browser`        | Playwright production shell, offline/cache/failure/update lifecycle, keyboard focus and viewports                   |
+| `npm run hooks:install`       | Configures local Git `core.hooksPath` to `.githooks` (no-op in CI or without `.git`)                                |
+| `npm run hooks:pre-commit`    | Runs staged-file Prettier, ESLint, boundary, and secret-hygiene checks without Node 22/Playwright                   |
+| `npm run check:fast`          | Fast quality gates (`format:check`, `lint`, `typecheck`, `test`, `check:boundaries`, `audit`, `build`, `scan:dist`) |
+| `npm run check`               | All quality gates above in order (`check:fast` then `test:browser`), excluding install/browser download             |
 
 Use `npm run format` to format supported files. The historical planning corpus and all-branch reviewer configurations are preserved verbatim and excluded from mechanical formatting; this does not exclude them from review or static analysis. No lint/test/analyzer rule is disabled to pass the milestone. Vitest uses threads: the initial Windows fork-pool run completed after a slow 43-second startup; threads completed the same component assertions promptly. Neither startup latency nor the corrected initial Playwright preview-command error counts as a red behavior test.
 
