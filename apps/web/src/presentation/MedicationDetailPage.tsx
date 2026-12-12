@@ -7,6 +7,10 @@ import type {
   MedicationProductDetail,
   RegulatoryDocument,
 } from '@intermed/domain';
+import {
+  unavailableInteractionCheck,
+  type InteractionCheckService,
+} from '../application/interactions';
 import type { MedicationDetailService } from '../application/medication-detail';
 import type { PreferencesService } from '../application/preferences';
 import { datasetAgeText } from './dataset-age';
@@ -471,6 +475,9 @@ function ProductDetail({
   favoriteError,
   favoriteNotice,
   onToggleFavorite,
+  inInteractionCheck,
+  interactionNotice,
+  onAddToInteractionCheck,
 }: {
   detail: MedicationProductDetail;
   online: boolean;
@@ -479,6 +486,9 @@ function ProductDetail({
   favoriteError: string;
   favoriteNotice: string;
   onToggleFavorite: () => void;
+  inInteractionCheck: boolean;
+  interactionNotice: string;
+  onAddToInteractionCheck: () => void;
 }) {
   const { product } = detail;
   return (
@@ -486,21 +496,46 @@ function ProductDetail({
       <h1 id="medication-detail-title" tabIndex={-1}>
         {sourceText(product.commercialName)}
       </h1>
-      {isFavorite !== null && (
+      <div className="detail-actions">
+        {isFavorite !== null && (
+          <button
+            className="favorite-toggle"
+            type="button"
+            aria-pressed={isFavorite}
+            disabled={favoriteBusy}
+            onClick={onToggleFavorite}
+          >
+            {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          </button>
+        )}
         <button
-          className="favorite-toggle"
+          className="interaction-add-button"
           type="button"
-          aria-pressed={isFavorite}
-          disabled={favoriteBusy}
-          onClick={onToggleFavorite}
+          onClick={onAddToInteractionCheck}
         >
-          {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          {inInteractionCheck
+            ? 'In interaction check'
+            : 'Add to interaction check'}
         </button>
-      )}
+        {(inInteractionCheck || interactionNotice) && (
+          <Link
+            className="detail-interaction-link"
+            to="/interactions"
+            tabIndex={0}
+          >
+            Open interaction check
+          </Link>
+        )}
+      </div>
       {favoriteError && <p role="alert">{favoriteError}</p>}
       {favoriteNotice && (
         <p role="status" aria-live="polite">
           {favoriteNotice}
+        </p>
+      )}
+      {interactionNotice && (
+        <p role="status" aria-live="polite">
+          {interactionNotice}
         </p>
       )}
       <p className="lead">
@@ -562,11 +597,13 @@ export function MedicationDetailPage({
   dataset,
   detail,
   preferences,
+  interactions = unavailableInteractionCheck,
 }: {
   productId: string;
   dataset: DatasetStateSource;
   detail: MedicationDetailService;
   preferences: PreferencesService;
+  interactions?: InteractionCheckService;
 }) {
   const [searchParams] = useSearchParams();
   const returnQuery = searchParams.get('q');
@@ -576,9 +613,26 @@ export function MedicationDetailPage({
   // This route's chunk resolves after the App's pathname effect, so the heading
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
+  const interactionSelection = useSyncExternalStore(
+    interactions.subscribeSelection,
+    interactions.getSelection,
+  );
+  const [interactionNoticeState, setInteractionNoticeState] = useState<{
+    readonly productId: string;
+    readonly message: string;
+  } | null>(null);
   const favoriteProduct =
     pageState.status === 'success' ? pageState.detail.product : null;
   const favoriteProductId = favoriteProduct?.id ?? null;
+  const inInteractionCheck =
+    favoriteProductId !== null &&
+    interactionSelection.some(
+      (item) => item.kind === 'product' && item.productId === favoriteProductId,
+    );
+  const interactionNotice =
+    interactionNoticeState?.productId === favoriteProductId
+      ? interactionNoticeState.message
+      : '';
   const [favoriteState, setFavoriteState] = useState<FavoriteViewState | null>(
     null,
   );
@@ -682,6 +736,36 @@ export function MedicationDetailPage({
     }
   }
 
+  function addToInteractionCheck() {
+    if (!favoriteProduct) return;
+    const result = interactions.addProduct({
+      productId: favoriteProduct.id,
+      label: favoriteProduct.commercialName,
+      datasetVersionId: favoriteProduct.datasetVersionId,
+    });
+    if (result.status === 'added') {
+      setInteractionNoticeState({
+        productId: favoriteProduct.id,
+        message: `Added ${favoriteProduct.commercialName} to the active interaction check (${result.count} selected).`,
+      });
+    } else if (result.status === 'already-selected') {
+      setInteractionNoticeState({
+        productId: favoriteProduct.id,
+        message: `${favoriteProduct.commercialName} is already in the active interaction check (${result.count} selected).`,
+      });
+    } else if (result.status === 'limit-reached') {
+      setInteractionNoticeState({
+        productId: favoriteProduct.id,
+        message: `Interaction check limit of ${interactions.maxItems} items reached.`,
+      });
+    } else {
+      setInteractionNoticeState({
+        productId: favoriteProduct.id,
+        message: 'Interaction checking is unavailable in this view.',
+      });
+    }
+  }
+
   return (
     <section
       ref={page}
@@ -748,6 +832,9 @@ export function MedicationDetailPage({
           favoriteError={favoriteError}
           favoriteNotice={favoriteNotice}
           onToggleFavorite={() => void toggleFavorite()}
+          inInteractionCheck={inInteractionCheck}
+          interactionNotice={interactionNotice}
+          onAddToInteractionCheck={addToInteractionCheck}
         />
       )}
     </section>

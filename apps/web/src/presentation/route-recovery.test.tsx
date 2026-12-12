@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { DatasetStateSource, DatasetUpdateState } from '@intermed/domain';
+import { unavailableInteractionCheck } from '../application/interactions';
 import { unavailablePreferencesService } from '../application/preferences';
 import { App, RouteErrorBoundary } from './App';
 
@@ -46,6 +47,7 @@ const services = {
     productDetail: async () => null,
   },
   preferences: unavailablePreferencesService,
+  interactions: unavailableInteractionCheck,
 };
 
 it('recovers accessibly and keeps the shell usable when a route chunk fails to load', async () => {

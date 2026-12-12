@@ -30,3 +30,13 @@ export type {
   FetchLikeOptions,
   FetchLikeResponse,
 } from './appwrite-published-dataset-reader';
+export {
+  createSyntheticInteractionProvider,
+  SYNTHETIC_INTERACTION_PROVIDER_ID,
+  SYNTHETIC_INTERACTION_PROVIDER_NAME,
+  SYNTHETIC_INTERACTION_SOURCE_ID,
+  SYNTHETIC_INTERACTION_SOURCE_KEY,
+  SYNTHETIC_INTERACTION_SOURCE_VERSION,
+  syntheticInteractionProvider,
+} from './synthetic-interaction-provider';
+export type { SyntheticInteractionProviderOptions } from './synthetic-interaction-provider';

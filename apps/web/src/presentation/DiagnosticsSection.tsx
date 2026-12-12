@@ -4,6 +4,7 @@ import {
   buildDiagnosticsReport,
   diagnosticsText,
   type DiagnosticsStorage,
+  type InteractionProviderDiagnostics,
 } from '../application/diagnostics';
 import {
   diagnosticFormulas,
@@ -27,6 +28,7 @@ export function DiagnosticsSection({
   shell,
   schemaVersion,
   runtimeMode,
+  interactionProvider = null,
   shellRevision = import.meta.env['INTERMED_SHELL_REVISION'] ?? 'development',
   generatedAt = timestamp,
 }: {
@@ -34,6 +36,7 @@ export function DiagnosticsSection({
   readonly shell: ShellController;
   readonly schemaVersion: number | null;
   readonly runtimeMode: string;
+  readonly interactionProvider?: InteractionProviderDiagnostics | null;
   readonly shellRevision?: string;
   readonly generatedAt?: () => string;
 }) {
@@ -66,6 +69,7 @@ export function DiagnosticsSection({
         userAgent: navigator.userAgent,
         formulas: diagnosticFormulas,
         pendingApprovals: diagnosticPendingApprovals,
+        interactionProvider,
       }),
     [
       datasetState,
@@ -73,6 +77,7 @@ export function DiagnosticsSection({
       storage,
       schemaVersion,
       runtimeMode,
+      interactionProvider,
       shellRevision,
       generatedAt,
     ],

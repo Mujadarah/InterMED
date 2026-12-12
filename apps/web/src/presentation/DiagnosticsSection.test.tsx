@@ -222,3 +222,31 @@ it('shows storage estimate and persisted status from browser APIs', async () => 
     await screen.findByText(/Storage usage \(bytes, origin estimate\): 2048/),
   ).toHaveTextContent('Storage persisted: true');
 });
+
+it('reports the active interaction provider descriptor when supplied', async () => {
+  const state: DatasetUpdateState = { status: 'never-downloaded' };
+  render(
+    <DiagnosticsSection
+      dataset={{
+        getState: () => state,
+        subscribe: () => () => {},
+      }}
+      shell={developmentShell}
+      schemaVersion={1}
+      runtimeMode="mock"
+      interactionProvider={{
+        providerId: 'synthetic-nonclinical-provider',
+        sourceId: 'ds\u001fintermed\u001fsource.synthetic.interactions',
+        sourceVersion: 'synthetic-1.0',
+        availability: 'offline-licensed',
+        rightsStatus: 'permitted',
+        synthetic: true,
+        clinicallyApproved: false,
+      }}
+    />,
+  );
+  const report = await screen.findByLabelText('Diagnostics report');
+  expect(report).toHaveTextContent('synthetic-nonclinical-provider');
+  expect(report).toHaveTextContent('"synthetic":true');
+  expect(report).toHaveTextContent('"clinicallyApproved":false');
+});

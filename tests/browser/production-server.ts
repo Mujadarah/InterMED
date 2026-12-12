@@ -107,6 +107,7 @@ export async function productionServer(
         path === '/search' ||
         path === '/favorites' ||
         path === '/calculators' ||
+        path === '/interactions' ||
         path.startsWith('/medication/')
           ? 'index.html'
           : path.slice(1);

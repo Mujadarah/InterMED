@@ -11,6 +11,7 @@ import type {
 } from '@intermed/domain';
 import { presentField } from '@intermed/domain';
 import { product as makeProduct } from '../../../../tests/domain/builders';
+import { unavailableInteractionCheck } from '../application/interactions';
 import type { PreferencesService } from '../application/preferences';
 import { App } from './App';
 
@@ -89,6 +90,7 @@ const services = {
     productDetail: async () => null,
   },
   preferences,
+  interactions: unavailableInteractionCheck,
 };
 
 it('labels the shell as development and keeps clinical capabilities unavailable', () => {
@@ -171,6 +173,26 @@ it('registers calculators as a route in navigation', async () => {
   ).toBeVisible();
   expect(
     screen.getByText('Development preview — not for clinical use.'),
+  ).toBeVisible();
+});
+
+it('registers interactions in navigation and focuses its heading after the lazy chunk loads', async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter>
+      <App services={services} />
+    </MemoryRouter>,
+  );
+  await user.click(screen.getByRole('link', { name: 'Interactions' }));
+  const heading = await screen.findByRole('heading', {
+    name: 'Drug interaction checker',
+  });
+  expect(heading).toBeVisible();
+  await waitFor(() => expect(heading).toHaveFocus());
+  expect(
+    screen.getByText(
+      /Nonclinical development provider: results are synthetic and must not guide patient care/,
+    ),
   ).toBeVisible();
 });
 

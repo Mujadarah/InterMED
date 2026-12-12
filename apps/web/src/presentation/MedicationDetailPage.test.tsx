@@ -744,3 +744,87 @@ it('focuses the heading when the read settles and focus was never moved', async 
     screen.getByRole('heading', { name: 'Fictivol detail' }),
   ).toHaveFocus();
 });
+
+it('adds the product to the active interaction check session and links to /interactions', async () => {
+  const user = userEvent.setup();
+  const listeners = new Set<() => void>();
+  let selection: {
+    readonly kind: 'product';
+    readonly productId: MedicationProductDetail['product']['id'];
+    readonly label: string;
+    readonly datasetVersionId: MedicationProductDetail['product']['datasetVersionId'];
+  }[] = [];
+  const interactions = {
+    maxItems: 40,
+    maxPairs: 780,
+    providerInfo: () => null,
+    getSelection: () => selection,
+    subscribeSelection: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    addProduct: (input: {
+      readonly productId: MedicationProductDetail['product']['id'];
+      readonly label: string;
+      readonly datasetVersionId: MedicationProductDetail['product']['datasetVersionId'];
+    }) => {
+      selection = [...selection, { kind: 'product', ...input }];
+      for (const listener of listeners) listener();
+      return { status: 'added' as const, count: selection.length };
+    },
+    addIngredient: () => ({ status: 'unavailable' as const, count: 0 }),
+    removeItem: () => {},
+    clearSelection: () => {},
+    searchIngredients: async () => [],
+    evaluate: async () => ({ kind: 'no-dataset' as const }),
+  };
+
+  const record = detail();
+  const productDetail = vi.fn(async () => record);
+  render(
+    <MemoryRouter initialEntries={[`/medication/${record.product.id}`]}>
+      <MedicationDetailPage
+        productId={record.product.id}
+        dataset={{
+          getState: () => ready,
+          subscribe: () => () => {},
+        }}
+        detail={{ productDetail }}
+        preferences={{
+          listFavorites: async () => [],
+          isFavorite: async () => false,
+          addFavorite: async () => {
+            throw new Error('unused');
+          },
+          removeFavorite: async () => {},
+          listRecentSearches: async () => [],
+          recordOpenedSearch: async () => {
+            throw new Error('unused');
+          },
+          clearRecentSearches: async () => {},
+          exportPreferences: async () => {
+            throw new Error('unused');
+          },
+          clearAllLocalData: async () => ({ status: 'cleared' }),
+        }}
+        interactions={interactions}
+      />
+    </MemoryRouter>,
+  );
+
+  await screen.findByRole('heading', { name: 'Fictivol detail' });
+  await user.click(
+    screen.getByRole('button', { name: 'Add to interaction check' }),
+  );
+  expect(
+    screen.getByText(/Added Fictivol detail to the active interaction check/),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'In interaction check' }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole('link', { name: 'Open interaction check' }),
+  ).toHaveAttribute('href', '/interactions');
+});

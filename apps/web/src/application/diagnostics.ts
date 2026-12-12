@@ -2,8 +2,20 @@ import type {
   DatasetUpdateState,
   FormulaMetadata,
   PendingFormulaApproval,
+  ProviderAvailability,
+  ProviderRightsStatus,
 } from '@intermed/domain';
 import type { ShellState } from './shell';
+
+export interface InteractionProviderDiagnostics {
+  readonly providerId: string;
+  readonly sourceId: string;
+  readonly sourceVersion: string;
+  readonly availability: ProviderAvailability;
+  readonly rightsStatus: ProviderRightsStatus;
+  readonly synthetic: boolean;
+  readonly clinicallyApproved: boolean;
+}
 
 export interface DiagnosticsStorage {
   readonly usageBytes: number | null;
@@ -22,6 +34,7 @@ export interface DiagnosticsSources {
     'formulaId' | 'formulaVersion' | 'reviewStatus'
   >[];
   readonly pendingApprovals: readonly PendingFormulaApproval[];
+  readonly interactionProvider?: InteractionProviderDiagnostics | null;
   readonly storage: DiagnosticsStorage;
   readonly userAgent: string;
   readonly generatedAt: string;
@@ -93,7 +106,17 @@ export function buildDiagnosticsReport(sources: DiagnosticsSources) {
         0,
       ),
     },
-    interactionProvider: 'no approved provider' as const,
+    interactionProvider: sources.interactionProvider
+      ? {
+          providerId: sources.interactionProvider.providerId,
+          sourceId: sources.interactionProvider.sourceId,
+          sourceVersion: sources.interactionProvider.sourceVersion,
+          availability: sources.interactionProvider.availability,
+          rightsStatus: sources.interactionProvider.rightsStatus,
+          synthetic: sources.interactionProvider.synthetic,
+          clinicallyApproved: sources.interactionProvider.clinicallyApproved,
+        }
+      : ('no approved provider' as const),
     storage: {
       usageBytes: finiteBytes(sources.storage.usageBytes),
       quotaBytes: finiteBytes(sources.storage.quotaBytes),

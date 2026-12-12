@@ -466,6 +466,7 @@ it.each([
   '/search',
   '/favorites',
   '/calculators',
+  '/interactions',
   '/medication/synthetic-product',
   '/search?q=fictivol',
   '/status?q=',

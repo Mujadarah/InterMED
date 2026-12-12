@@ -125,6 +125,32 @@ it('builds version, age, update, formula review and storage diagnostics from inj
   expect(buildDiagnosticsReport(input)).toEqual(report);
 });
 
+it('reports the active synthetic nonclinical interaction provider descriptor when wired', () => {
+  const report = buildDiagnosticsReport({
+    ...sources(),
+    interactionProvider: {
+      providerId: 'synthetic-nonclinical-provider',
+      sourceId: 'ds\u001fintermed\u001fsource.synthetic.interactions',
+      sourceVersion: 'synthetic-1.0',
+      availability: 'offline-licensed',
+      rightsStatus: 'permitted',
+      synthetic: true,
+      clinicallyApproved: false,
+    },
+  });
+  expect(report.interactionProvider).toEqual({
+    providerId: 'synthetic-nonclinical-provider',
+    sourceId: 'ds\u001fintermed\u001fsource.synthetic.interactions',
+    sourceVersion: 'synthetic-1.0',
+    availability: 'offline-licensed',
+    rightsStatus: 'permitted',
+    synthetic: true,
+    clinicallyApproved: false,
+  });
+  expect(diagnosticsText(report)).toContain('synthetic-nonclinical-provider');
+  expect(diagnosticsText(report)).toContain('"synthetic":true');
+});
+
 it.each([
   'never-downloaded',
   'storage-restricted',

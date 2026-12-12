@@ -817,3 +817,190 @@ dialog.confirmation-dialog::backdrop {
   padding: 1rem;
   border: 1px solid var(--border);
 }
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0 0 1rem;
+}
+.detail-actions .favorite-toggle,
+.detail-actions .interaction-add-button {
+  margin: 0;
+}
+.detail-interaction-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.interactions-page {
+  max-width: 50rem;
+}
+.interactions-notice {
+  max-width: none;
+  margin: 1.25rem 0 1.75rem;
+  padding: 0.85rem 1rem;
+  color: #633a09;
+  background: #fffbeb;
+  border: 1px solid #f5d08a;
+  border-left: 4px solid #b45309;
+  border-radius: 0 0.4rem 0.4rem 0;
+  font-size: 0.95rem;
+}
+.interactions-selector {
+  margin-bottom: 2rem;
+}
+.interactions-suggestions {
+  margin: 0.75rem 0 1.25rem;
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+}
+.interactions-subheading {
+  font-size: 0.9rem;
+  color: var(--muted);
+  margin: 0 0 0.5rem;
+}
+.interactions-suggestion-list,
+.interactions-selected-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.interactions-suggestion-list li,
+.interactions-selected-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.interactions-suggestion-list li:last-child,
+.interactions-selected-item:last-child {
+  border-bottom: 0;
+}
+.interactions-suggestion-meta,
+.interactions-resolved,
+.interactions-count,
+.interactions-empty,
+.interactions-hint {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.interactions-card {
+  margin-top: 1rem;
+  padding: 1.25rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+}
+.interactions-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.interactions-link-button {
+  color: var(--muted);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  padding: 0.35rem 0.5rem;
+  margin: 0;
+}
+.interactions-link-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.interactions-results {
+  margin-top: 2rem;
+}
+.interactions-results h2 {
+  font-size: 1.5rem;
+  margin-bottom: 0.75rem;
+}
+.interactions-summary {
+  max-width: none;
+  padding: 0.85rem 1rem;
+  background: #eaf0f3;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  color: var(--ink);
+  font-size: 0.95rem;
+}
+.interactions-callout,
+.interactions-duplicate-notice,
+.interactions-expansion {
+  margin: 1rem 0;
+  padding: 0.9rem 1rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+}
+.interactions-duplicate-notice {
+  border-left: 4px solid #b45309;
+  background: #fff8eb;
+}
+.interactions-callout h3,
+.interactions-duplicate-notice h3,
+.interactions-expansion h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+.interactions-findings-list {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.interactions-finding {
+  padding: 1.25rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: 0 0.55rem 0.55rem 0;
+}
+.interactions-finding h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+.interactions-finding-details {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0 0 0.85rem;
+  font-size: 0.95rem;
+}
+.interactions-finding-details div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.interactions-finding-details dt::after {
+  content: ':';
+}
+.interactions-evidence h4 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.9rem;
+}
+.interactions-evidence ul {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+  font-size: 0.9rem;
+}
+.interactions-finding-footer {
+  border-top: 1px solid var(--border);
+  padding: 0.65rem 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.interactions-note {
+  color: var(--muted);
+}

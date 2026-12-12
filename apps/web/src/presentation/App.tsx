@@ -32,12 +32,16 @@ const MedicationDetailPage = lazy(() =>
   })),
 );
 // The calculators page runs the versioned M11 domain engine for BMI and
-// Mosteller BSA on ephemeral inputs. It loads lazily like the other route
-// pages and takes the last precache slot: the shell is now at its
-// sixteen-asset cap, so no further lazy chunk fits without raising it.
+// Mosteller BSA on ephemeral inputs. Each lazy route chunk stays within the
+// 24-asset, 2 MiB public shell precache cap defined in apps/web/pwa/shell-budget.ts.
 const CalculatorsPage = lazy(() =>
   import('./CalculatorsPage').then((module) => ({
     default: module.CalculatorsPage,
+  })),
+);
+const InteractionsPage = lazy(() =>
+  import('./InteractionsPage').then((module) => ({
+    default: module.InteractionsPage,
   })),
 );
 // The favorites page and the local preferences settings stay eager imports.
@@ -65,6 +69,7 @@ function MedicationDetailRoute({ services }: { services: AppServices }) {
       dataset={services.dataset}
       detail={services.medicationDetail}
       preferences={services.preferences}
+      interactions={services.interactions}
     />
   );
 }
@@ -214,6 +219,9 @@ export function App({
           <NavLink to="/calculators" tabIndex={0}>
             Calculators
           </NavLink>
+          <NavLink to="/interactions" tabIndex={0}>
+            Interactions
+          </NavLink>
           <NavLink to="/status" tabIndex={0}>
             Development status
           </NavLink>
@@ -244,12 +252,18 @@ export function App({
                         <p>
                           Local medication search reads candidates only from a
                           dataset already stored in this browser. It does not
-                          provide clinical guidance. Interaction checking is
-                          unavailable. The development calculators run the
-                          versioned domain engine on values you enter.
+                          provide clinical guidance. The development interaction
+                          checker evaluates 2 to 40 local medications or active
+                          ingredients using a synthetic nonclinical provider.
+                          The development calculators run the versioned domain
+                          engine on values you enter.
                         </p>
                         <Link to="/search" tabIndex={0}>
                           Search local medication data
+                        </Link>
+                        <br />
+                        <Link to="/interactions" tabIndex={0}>
+                          Open development interaction checker
                         </Link>
                         <br />
                         <Link to="/calculators" tabIndex={0}>
@@ -274,8 +288,10 @@ export function App({
                       <p className="lead">Development PWA shell</p>
                       <p>
                         Local medication search uses only an active dataset
-                        stored in this browser. Interaction checking is
-                        unavailable. No clinical capability has been validated.
+                        stored in this browser. Interaction checking uses a
+                        synthetic nonclinical development provider and is not
+                        validated for patient care. No clinical capability has
+                        been validated.
                       </p>
                       <dl className="status-list">
                         <div>
@@ -297,6 +313,19 @@ export function App({
                         shell={shell}
                         schemaVersion={services.localStoreSchemaVersion ?? null}
                         runtimeMode={services.runtimeMode ?? 'mock'}
+                        interactionProvider={(() => {
+                          const info = services.interactions.providerInfo();
+                          if (!info) return null;
+                          return {
+                            providerId: info.descriptor.providerId,
+                            sourceId: info.descriptor.sourceId,
+                            sourceVersion: info.descriptor.sourceVersion,
+                            availability: info.descriptor.availability,
+                            rightsStatus: info.descriptor.rightsStatus,
+                            synthetic: info.synthetic,
+                            clinicallyApproved: info.clinicallyApproved,
+                          };
+                        })()}
                       />
                       <p>
                         This build uses contributor mock mode without accounts
@@ -357,6 +386,16 @@ export function App({
                   }
                 />
                 <Route path="/calculators" element={<CalculatorsPage />} />
+                <Route
+                  path="/interactions"
+                  element={
+                    <InteractionsPage
+                      dataset={services.dataset}
+                      search={services.medicationSearch}
+                      interactions={services.interactions}
+                    />
+                  }
+                />
                 <Route
                   path="/medication/:productId"
                   element={<MedicationDetailRoute services={services} />}

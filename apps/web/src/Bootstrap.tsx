@@ -1,10 +1,19 @@
-import { mockBootstrapProvider } from '@intermed/data-access';
+import {
+  mockBootstrapProvider,
+  SYNTHETIC_INTERACTION_PROVIDER_NAME,
+  syntheticInteractionProvider,
+} from '@intermed/data-access';
 import type { DatasetStateSource } from '@intermed/domain';
 import {
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
   type LocalDatasetStore,
 } from '@intermed/local-store';
+import {
+  createInteractionCheckService,
+  type InteractionCheckService,
+  unavailableInteractionCheck,
+} from './application/interactions';
 import {
   createMedicationSearchService,
   type MedicationSearchService,
@@ -44,6 +53,10 @@ const medicationDetailServices = new WeakMap<
 const preferencesServices = new WeakMap<
   LocalDatasetStore,
   PreferencesService
+>();
+const interactionCheckServices = new WeakMap<
+  LocalDatasetStore,
+  InteractionCheckService
 >();
 
 function browserDatasetStore(): LocalDatasetStore {
@@ -95,6 +108,21 @@ function preferencesFor(store: LocalDatasetStore): PreferencesService {
   return service;
 }
 
+function interactionsFor(store: LocalDatasetStore): InteractionCheckService {
+  let service = interactionCheckServices.get(store);
+  if (!service) {
+    service = createInteractionCheckService({
+      ...readerDependencies(store),
+      provider: syntheticInteractionProvider,
+      providerDisplayName: SYNTHETIC_INTERACTION_PROVIDER_NAME,
+      synthetic: true,
+      clinicallyApproved: false,
+    });
+    interactionCheckServices.set(store, service);
+  }
+  return service;
+}
+
 /**
  * Validate the public environment and render the shell with mock services.
  * Render a configuration alert when validation fails.
@@ -107,6 +135,7 @@ export function Bootstrap({
   localStore: injectedLocalStore,
   medicationSearch,
   medicationDetail,
+  interactions,
 }: {
   env: Record<string, unknown>;
   shell?: ShellController;
@@ -114,6 +143,7 @@ export function Bootstrap({
   localStore?: LocalDatasetStore;
   medicationSearch?: MedicationSearchService;
   medicationDetail?: MedicationDetailService;
+  interactions?: InteractionCheckService;
 }) {
   let config: AppConfig;
   try {
@@ -150,6 +180,9 @@ export function Bootstrap({
   const preferencesService = localStore
     ? preferencesFor(localStore)
     : unavailablePreferencesService;
+  const interactionsService =
+    interactions ??
+    (localStore ? interactionsFor(localStore) : unavailableInteractionCheck);
   return (
     <App
       services={createServices(
@@ -160,6 +193,7 @@ export function Bootstrap({
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        interactionsService,
       )}
       shell={shell}
     />
