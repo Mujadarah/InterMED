@@ -396,12 +396,12 @@ it.each([
   [
     'never-downloaded',
     { status: 'never-downloaded' } as const,
-    'No medication dataset has been downloaded into this browser. Search is unavailable. This build has no dataset download control.',
+    'No medication dataset has been downloaded into this browser. Download the dataset to enable offline local medication search.',
   ],
   [
     'evicted',
     { status: 'evicted', generationId: 'generation-evicted' } as const,
-    'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable until data is restored.',
+    'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Restore the dataset to resume offline local medication search.',
   ],
   [
     'storage-restricted',

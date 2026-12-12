@@ -19,6 +19,7 @@ import type {
 } from '@intermed/domain';
 import { presentField } from '@intermed/domain';
 import { product as makeProduct } from '../../../../tests/domain/builders';
+import type { DatasetUpdateService } from '../application/dataset-update';
 import type {
   MedicationSearchResponse,
   MedicationSearchService,
@@ -1051,3 +1052,151 @@ it('advertises CIM code in the search label and displays results matched by CIM 
   expect(link).toBeVisible();
   expect(link).toHaveTextContent('FICT-CIM-0001');
 });
+
+function mockDatasetUpdates(
+  overrides: Partial<DatasetUpdateService> = {},
+): DatasetUpdateService {
+  return {
+    available: true,
+    checkForUpdate: vi.fn(async (): Promise<DatasetUpdateState> => ({
+      status: 'ready',
+      generation,
+    })),
+    downloadAndActivate: vi.fn(async (): Promise<DatasetUpdateState> => ({
+      status: 'ready',
+      generation,
+    })),
+    ...overrides,
+  };
+}
+
+it('unlocks search and transfers keyboard focus after inline Download dataset succeeds', async () => {
+  const user = userEvent.setup();
+  let state: DatasetUpdateState = { status: 'never-downloaded' };
+  const listeners = new Set<() => void>();
+  const reactiveDataset: DatasetStateSource = {
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  const updates = mockDatasetUpdates({
+    downloadAndActivate: vi.fn(async () => {
+      state = { status: 'ready', generation };
+      for (const listener of listeners) listener();
+      return state;
+    }),
+  });
+
+  render(
+    <MemoryRouter initialEntries={['/search']}>
+      <MedicationSearchPage
+        dataset={reactiveDataset}
+        updates={updates}
+        search={{ search: vi.fn(async () => response([])) }}
+        preferences={emptyPreferences()}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole('searchbox')).toBeDisabled();
+  const downloadButton = screen.getByRole('button', {
+    name: 'Download dataset',
+  });
+  expect(downloadButton).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Dataset status' })).toHaveAttribute(
+    'href',
+    '/status',
+  );
+
+  await user.click(downloadButton);
+
+  expect(updates.downloadAndActivate).toHaveBeenCalledOnce();
+  const input = screen.getByRole('searchbox');
+  expect(input).toBeEnabled();
+  expect(input).toHaveFocus();
+});
+
+it('shows Restore dataset when evicted and Retry download with alert on download failures', async () => {
+  const user = userEvent.setup();
+  const evictedUpdates = mockDatasetUpdates();
+  const view = render(
+    <MemoryRouter initialEntries={['/search']}>
+      <MedicationSearchPage
+        dataset={dataset({
+          status: 'evicted',
+          generationId: generation.generationId,
+        })}
+        updates={evictedUpdates}
+        search={{ search: vi.fn(async () => response([])) }}
+        preferences={emptyPreferences()}
+      />
+    </MemoryRouter>,
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Restore dataset' }));
+  expect(evictedUpdates.downloadAndActivate).toHaveBeenCalledOnce();
+  view.unmount();
+
+  for (const failedState of [
+    {
+      status: 'update-failed',
+      reason: 'bundle-unavailable',
+      generation: null,
+    } as DatasetUpdateState,
+    {
+      status: 'storage-quota',
+      generation: null,
+    } as DatasetUpdateState,
+  ]) {
+    const retryUpdates = mockDatasetUpdates();
+    const failedView = render(
+      <MemoryRouter initialEntries={['/search']}>
+        <MedicationSearchPage
+          dataset={dataset(failedState)}
+          updates={retryUpdates}
+          search={{ search: vi.fn(async () => response([])) }}
+          preferences={emptyPreferences()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('alert')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Retry download' }));
+    expect(retryUpdates.downloadAndActivate).toHaveBeenCalledOnce();
+    failedView.unmount();
+  }
+});
+
+it.each([
+  [
+    'storage-unavailable',
+    { status: 'storage-unavailable' } as DatasetUpdateState,
+  ],
+  [
+    'storage-restricted',
+    { status: 'storage-restricted' } as DatasetUpdateState,
+  ],
+  [
+    'unsupported-schema',
+    { status: 'unsupported-schema' } as DatasetUpdateState,
+  ],
+] as const)(
+  'hides inline download button on /search when storage is %s',
+  (_label, state) => {
+    render(
+      <MemoryRouter initialEntries={['/search']}>
+        <MedicationSearchPage
+          dataset={dataset(state)}
+          updates={mockDatasetUpdates()}
+          search={{ search: vi.fn(async () => response([])) }}
+          preferences={emptyPreferences()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Dataset status' })).toBeVisible();
+  },
+);

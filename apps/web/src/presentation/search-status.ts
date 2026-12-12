@@ -25,7 +25,7 @@ function activeUpdateNotice(state: DatasetUpdateState): string | null {
     case 'opening':
       return 'Opening local medication data in this browser.';
     case 'never-downloaded':
-      return 'No medication dataset has been downloaded into this browser. Search is unavailable. This build has no dataset download control.';
+      return 'No medication dataset has been downloaded into this browser. Download the dataset to enable offline local medication search.';
     case 'ready':
       return null;
     case 'checking':
@@ -45,7 +45,7 @@ function activeUpdateNotice(state: DatasetUpdateState): string | null {
         ? 'A dataset update is being prepared. Search uses the currently active dataset.'
         : 'A dataset is being prepared and is not active yet.';
     case 'evicted':
-      return 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable until data is restored.';
+      return 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Restore the dataset to resume offline local medication search.';
     case 'unsupported-schema':
       return 'The stored data was written by a newer version of this app. Nothing was deleted. Update or reload the app to use it.';
     case 'reload-required':
