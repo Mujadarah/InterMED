@@ -56,6 +56,7 @@ const NODE22_VERSION = (() => {
       `INTERMED_NODE22_RUNTIME (${NODE22}) is not runnable: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      { cause: error },
     );
   }
 })();

@@ -51,7 +51,7 @@ async function scanDirectory(directory) {
   return { count: files.length, findings };
 }
 
-let isDirectory = false;
+let isDirectory;
 try {
   isDirectory = (await stat(target)).isDirectory();
 } catch {

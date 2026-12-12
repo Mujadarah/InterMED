@@ -41,6 +41,8 @@ export function decodeBytes(bytes: Uint8Array, encoding: string): string {
     }
     return foldLegacyCedilla(text).normalize('NFC');
   } catch (error) {
-    throw new Error(`Failed to decode bytes as ${enc}: ${error}`);
+    throw new Error(`Failed to decode bytes as ${enc}: ${error}`, {
+      cause: error,
+    });
   }
 }

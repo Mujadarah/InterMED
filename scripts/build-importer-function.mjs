@@ -1207,6 +1207,7 @@ export function deriveRuntimeLock({ rootLock, rootManifest, vendorManifests }) {
       if (!label) throw error;
       throw new Error(
         `Root package-lock.json has no registry entry for runtime dependency '${name}' (required by ${label})`,
+        { cause: error },
       );
     }
     const { key, entry } = resolved;

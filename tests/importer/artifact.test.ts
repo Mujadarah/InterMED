@@ -859,8 +859,8 @@ describe('importer function artifact', () => {
       process.env.npm_config_offline = 'true';
       process.env.npm_config_registry = 'http://127.0.0.1:9/unreachable';
 
-      let artifact = '';
-      let secondArtifact = '';
+      let artifact: string;
+      let secondArtifact: string;
       try {
         artifact = buildImporterFunctionArtifact({
           outputParent: parent,
