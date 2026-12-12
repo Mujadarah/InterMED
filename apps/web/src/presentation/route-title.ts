@@ -8,7 +8,9 @@ const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
   ['/status', 'Development status'],
   ['/search', 'Medication search'],
   ['/favorites', 'Favorites'],
-  ['/calculators', 'Calculators'],
+  ...(import.meta.env.MODE === 'reference'
+    ? []
+    : [['/calculators', 'Calculators'] as const]),
   ['/medication/:productId', 'Medication detail'],
 ];
 
