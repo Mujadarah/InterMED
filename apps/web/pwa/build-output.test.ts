@@ -63,8 +63,9 @@ const gzipBudgets = {
   'dexie-vendor-[hash].js': 35_700,
   'framework-vendor-[hash].js': 93_500,
   'index-[hash].css': 3_200,
-  // Split the original 45,500-byte entry allowance across shared chunks.
-  'index-[hash].js': 29_400,
+  // Split the original 45,500-byte entry allowance across shared chunks,
+  // plus local backup validation/restore in LocalPreferencesSettings.
+  'index-[hash].js': 31_000,
   'src-[hash].js': 15_300,
   'route-focus-[hash].js': 500,
   'dataset-age-[hash].js': 300,

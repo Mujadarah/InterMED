@@ -269,5 +269,7 @@ export type {
   PublishedBundleLoader,
   PublishedBundleRead,
   RecentSearchEntry,
+  RestoreFavoriteInput,
+  RestoreFavoritesResult,
   RollbackResult,
 } from './local-store';

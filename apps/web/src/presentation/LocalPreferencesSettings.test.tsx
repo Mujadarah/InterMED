@@ -3,7 +3,11 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { PreferencesService } from '../application/preferences';
+import {
+  MAX_PREFERENCES_BACKUP_BYTES,
+  type PreferencesService,
+} from '../application/preferences';
+import { deriveStableId } from '@intermed/domain';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 
 afterEach(() => {
@@ -34,6 +38,23 @@ function preferences(
       exportedAt,
       favorites: [],
       recentSearches: [],
+    }),
+    previewFavoritesRestore: async () => ({
+      ok: true,
+      preview: {
+        exportedAt: '2026-10-09T00:00:00.000Z',
+        totalInBackup: 0,
+        duplicateInBackup: 0,
+        newCount: 0,
+        existingCount: 0,
+        ignoredRecentSearchesCount: 0,
+        favorites: [],
+      },
+    }),
+    restoreFavorites: async () => ({
+      status: 'restored',
+      addedCount: 0,
+      existingCount: 0,
     }),
     clearAllLocalData: async () => ({ status: 'cleared' }),
     ...overrides,
@@ -160,5 +181,158 @@ it('explains writer-busy when another tab prevents clear-all', async () => {
   expect(clearAllLocalData).toHaveBeenCalledOnce();
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Another tab is updating local data, so this browser’s data was not cleared.',
+  );
+});
+
+it('previews backup counts, requires explicit confirmation, and announces restore success', async () => {
+  const user = userEvent.setup();
+  const productId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-FICTIVOL',
+  );
+  if (!productId.ok) throw new Error('Could not derive synthetic id');
+
+  const previewFavoritesRestore = vi.fn(async () => ({
+    ok: true as const,
+    preview: {
+      exportedAt: '2026-10-09T00:00:00.000Z',
+      totalInBackup: 2,
+      duplicateInBackup: 0,
+      newCount: 1,
+      existingCount: 1,
+      ignoredRecentSearchesCount: 3,
+      favorites: [
+        {
+          productId: productId.id,
+          createdAt: '2026-10-01T00:00:00.000Z',
+        },
+      ],
+    },
+  }));
+  const restoreFavorites = vi.fn(async () => ({
+    status: 'restored' as const,
+    addedCount: 1,
+    existingCount: 1,
+  }));
+
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ previewFavoritesRestore, restoreFavorites })}
+    />,
+  );
+
+  const file = new File(
+    [JSON.stringify({ format: 'intermed-preferences', version: 1 })],
+    'intermed-preferences-2026-10-09.json',
+    { type: 'application/json' },
+  );
+  const input = screen.getByLabelText(
+    'Choose InterMED preferences backup file',
+  );
+
+  await user.upload(input, file);
+
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Restore medication favorites?',
+  });
+  expect(dialog).toHaveTextContent(
+    'This backup contains 2 medication favorites: 1 new will be added and 1 already saved will be kept unchanged. Recent searches are not imported.',
+  );
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+
+  await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(restoreFavorites).not.toHaveBeenCalled();
+
+  await user.upload(input, file);
+  const reopened = await screen.findByRole('alertdialog', {
+    name: 'Restore medication favorites?',
+  });
+  await user.click(
+    within(reopened).getByRole('button', { name: 'Restore favorites' }),
+  );
+
+  expect(restoreFavorites).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Restored 1 medication favorite (1 already saved kept unchanged).',
+  );
+});
+
+it('rejects malformed and oversized backup files with accessible alerts without writing', async () => {
+  const user = userEvent.setup();
+  const previewFavoritesRestore = vi.fn(async () => ({
+    ok: false as const,
+    code: 'invalid-json' as const,
+    message: 'Selected file is not valid JSON.',
+  }));
+  const restoreFavorites = vi.fn(async () => ({
+    status: 'restored' as const,
+    addedCount: 0,
+    existingCount: 0,
+  }));
+
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ previewFavoritesRestore, restoreFavorites })}
+    />,
+  );
+
+  const input = screen.getByLabelText(
+    'Choose InterMED preferences backup file',
+  );
+  const malformed = new File(['{bad json'], 'bad.json', {
+    type: 'application/json',
+  });
+  await user.upload(input, malformed);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Selected file is not valid JSON. No favorites were changed.',
+  );
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(restoreFavorites).not.toHaveBeenCalled();
+
+  previewFavoritesRestore.mockClear();
+  const oversized = new File(
+    [new Uint8Array(MAX_PREFERENCES_BACKUP_BYTES + 1)],
+    'huge.json',
+    { type: 'application/json' },
+  );
+  await user.upload(input, oversized);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Backup file exceeds the 1 MB size limit. No favorites were changed.',
+  );
+  expect(previewFavoritesRestore).not.toHaveBeenCalled();
+  expect(restoreFavorites).not.toHaveBeenCalled();
+});
+
+it('explains writer-busy when another tab prevents restoring favorites', async () => {
+  const user = userEvent.setup();
+  const restoreFavorites = vi.fn(async () => ({
+    status: 'refused' as const,
+    reason: 'writer-busy' as const,
+  }));
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ restoreFavorites })}
+    />,
+  );
+
+  const input = screen.getByLabelText(
+    'Choose InterMED preferences backup file',
+  );
+  const file = new File(['{}'], 'backup.json', { type: 'application/json' });
+  await user.upload(input, file);
+
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Restore medication favorites?',
+  });
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Restore favorites' }),
+  );
+
+  expect(restoreFavorites).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Another tab is updating local data, so favorites were not restored.',
   );
 });

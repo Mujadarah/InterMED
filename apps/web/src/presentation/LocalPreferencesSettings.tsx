@@ -1,17 +1,51 @@
-import { useRef, useState } from 'react';
-import type { PreferencesService } from '../application/preferences';
+import { useRef, useState, type ChangeEvent } from 'react';
+import {
+  MAX_PREFERENCES_BACKUP_BYTES,
+  type FavoritesRestorePreview,
+  type PreferencesService,
+} from '../application/preferences';
 import { ConfirmationDialog } from './ConfirmationDialog';
 
-type Confirmation = 'clear-recent' | 'clear-all' | null;
+type Confirmation = 'clear-recent' | 'clear-all' | 'restore-favorites' | null;
 
-/** Local privacy, export and removal controls for browser-stored data. */
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatRestorePreviewMessage(preview: FavoritesRestorePreview): string {
+  const duplicateNote =
+    preview.duplicateInBackup > 0
+      ? ` (${pluralize(preview.duplicateInBackup, 'duplicate entry', 'duplicate entries')} in the file ignored)`
+      : '';
+  return `This backup contains ${pluralize(preview.totalInBackup, 'medication favorite', 'medication favorites')}${duplicateNote}: ${preview.newCount} new will be added and ${preview.existingCount} already saved will be kept unchanged. Recent searches are not imported.`;
+}
+
+function formatRestoreSuccessMessage(
+  addedCount: number,
+  existingCount: number,
+): string {
+  if (addedCount === 0 && existingCount === 0) {
+    return 'Backup contained 0 favorites. No favorites were changed.';
+  }
+  return `Restored ${pluralize(addedCount, 'medication favorite', 'medication favorites')} (${existingCount} already saved kept unchanged).`;
+}
+
+async function readBackupFileText(file: File): Promise<string> {
+  if (typeof file.text === 'function') return file.text();
+  return new Response(file).text();
+}
+
+/** Local privacy, export, restore and removal controls for browser-stored data. */
 export function LocalPreferencesSettings({
   preferences,
 }: {
   readonly preferences: PreferencesService;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
+  const [restorePreview, setRestorePreview] =
+    useState<FavoritesRestorePreview | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
 
@@ -39,6 +73,66 @@ export function LocalPreferencesSettings({
       setStatus('Preferences downloaded.');
     } catch {
       setError('Preferences could not be exported from this browser.');
+    }
+  }
+
+  async function handleBackupFileSelected(
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    setError('');
+    setStatus('');
+    setRestorePreview(null);
+    if (file.size > MAX_PREFERENCES_BACKUP_BYTES) {
+      setError(
+        'Backup file exceeds the 1 MB size limit. No favorites were changed.',
+      );
+      return;
+    }
+    try {
+      const text = await readBackupFileText(file);
+      const result = await preferences.previewFavoritesRestore(text, file.size);
+      if (!result.ok) {
+        setError(`${result.message} No favorites were changed.`);
+        return;
+      }
+      setRestorePreview(result.preview);
+      setConfirmation('restore-favorites');
+    } catch {
+      setError(
+        'Backup file could not be read in this browser. No favorites were changed.',
+      );
+    }
+  }
+
+  async function confirmRestoreFavorites() {
+    if (!restorePreview) return;
+    setError('');
+    setStatus('');
+    try {
+      const result = await preferences.restoreFavorites(
+        restorePreview.favorites,
+      );
+      setConfirmation(null);
+      setRestorePreview(null);
+      if (result.status === 'refused') {
+        setError(
+          'Another tab is updating local data, so favorites were not restored.',
+        );
+        return;
+      }
+      setStatus(
+        formatRestoreSuccessMessage(result.addedCount, result.existingCount),
+      );
+    } catch {
+      setConfirmation(null);
+      setRestorePreview(null);
+      setError(
+        'Favorites could not be restored in this browser. Existing favorites were not changed.',
+      );
     }
   }
 
@@ -95,6 +189,24 @@ export function LocalPreferencesSettings({
           onClick={() => {
             setError('');
             setStatus('');
+            fileInputRef.current?.click();
+          }}
+        >
+          Restore favorites
+        </button>
+        <input
+          ref={fileInputRef}
+          hidden
+          type="file"
+          accept="application/json,.json"
+          aria-label="Choose InterMED preferences backup file"
+          onChange={(event) => void handleBackupFileSelected(event)}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            setError('');
+            setStatus('');
             setConfirmation('clear-recent');
           }}
         >
@@ -115,6 +227,19 @@ export function LocalPreferencesSettings({
         {status}
       </p>
       {error && <p role="alert">{error}</p>}
+      {confirmation === 'restore-favorites' && restorePreview && (
+        <ConfirmationDialog
+          title="Restore medication favorites?"
+          message={formatRestorePreviewMessage(restorePreview)}
+          confirmLabel="Restore favorites"
+          fallbackFocusRef={headingRef}
+          onCancel={() => {
+            setConfirmation(null);
+            setRestorePreview(null);
+          }}
+          onConfirm={confirmRestoreFavorites}
+        />
+      )}
       {confirmation === 'clear-recent' && (
         <ConfirmationDialog
           title="Clear recent searches?"
