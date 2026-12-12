@@ -11,8 +11,12 @@ import {
 import type { MedicationDetailService } from '../application/medication-detail';
 import type { PreferencesService } from '../application/preferences';
 import { datasetAgeText } from './dataset-age';
-import { useMedicationDetail } from './use-medication-detail';
+import {
+  useMedicationDetail,
+  type MedicationDetailPageState,
+} from './use-medication-detail';
 import { useRouteHeadingFocus } from './route-focus';
+import { formatDocumentTitle, useDocumentTitle } from './route-title';
 
 const NOT_PROVIDED = 'Not provided by source';
 
@@ -564,6 +568,22 @@ function focusWasMoved(active: Element | null, page: HTMLElement | null) {
   return true;
 }
 
+function detailDocumentTitle(pageState: MedicationDetailPageState): string {
+  switch (pageState.status) {
+    case 'loading':
+      return formatDocumentTitle('Loading medication detail');
+    case 'success': {
+      const commercialName = pageState.detail.product.commercialName.trim();
+      return formatDocumentTitle(commercialName || 'Medication detail');
+    }
+    case 'not-found':
+      return formatDocumentTitle('Product not found');
+    case 'no-data':
+    case 'error':
+      return formatDocumentTitle('Medication detail unavailable');
+  }
+}
+
 /** Accessible, local-only view of one product in the active generation. */
 export function MedicationDetailPage({
   productId,
@@ -584,6 +604,7 @@ export function MedicationDetailPage({
   // This route's chunk resolves after the App's pathname effect, so the heading
   // takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
+  useDocumentTitle(detailDocumentTitle(pageState));
   const favoriteDetail =
     pageState.status === 'success' ? pageState.detail : null;
   const favoriteProduct = favoriteDetail?.product ?? null;

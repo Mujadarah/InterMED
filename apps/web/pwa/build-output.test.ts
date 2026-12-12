@@ -60,6 +60,7 @@ const gzipBudgets = {
   'CalculatorsPage-[hash].js': 3_600,
   'MedicationDetailPage-[hash].js': 4_800,
   'MedicationSearchPage-[hash].js': 4_000,
+  'dataset-age-[hash].js': 800,
   'dexie-vendor-[hash].js': 35_700,
   'framework-vendor-[hash].js': 93_500,
   'index-[hash].css': 3_200,
