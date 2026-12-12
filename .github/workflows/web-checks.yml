@@ -158,7 +158,8 @@ jobs:
           $procs = Get-CimInstance Win32_Process |
             Where-Object { $_.Name -match '^(node|esbuild|chrome|chromium|webkit|playwright|cmd|pwsh)' } |
             Sort-Object CreationDate |
-            Select-Object ProcessId, ParentProcessId, CreationDate, Name, CommandLine
+            # Keep raw command-line arguments out of public CI logs.
+            Select-Object ProcessId, ParentProcessId, CreationDate, Name
           if ($procs) {
             $procs | Format-Table -AutoSize -Wrap | Out-String -Width 4096 | Write-Host
           } else {
