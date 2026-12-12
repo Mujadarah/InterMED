@@ -37,3 +37,16 @@ Clinical thresholds, formulas, medication doses, interactions and treatment reco
 Use original synthetic fixtures; no patient/query content in logs/analytics. Frontend configuration is public: never commit server keys/provider tokens. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 First-party contributions are Apache-2.0. Third-party data/assets need their own permission/attribution and cannot be relicensed merely by adding them here.
+
+## Feature ownership
+
+Give each feature one implementation owner. Before starting, check open pull
+requests and current branches, then record the owner and canonical branch or
+pull request in the tracking issue or PR. Coordinate with that owner before
+starting overlapping work. Send tests and review feedback to the same effort.
+Record handoffs in the tracking discussion so the next contributor can find
+the current owner.
+
+Update the [decision log](docs/DECISIONS.md) when a proposal changes status.
+Implementation ownership does not confer clinical, data rights or release
+approval.
