@@ -6,7 +6,6 @@ import {
   COCKCROFT_GAULT_FORMULA,
   FormulaRegistry,
   MOSTELLER_BSA_FORMULA,
-  normalizeDecimalToken,
 } from '@intermed/domain';
 import type {
   CalculationInput,
@@ -77,7 +76,7 @@ function weightConventionEcho(
 }
 
 const DECIMAL_ENTRY_HINT =
-  'Use a dot or an unambiguous comma for decimals. Use a dot before exactly three fractional digits and omit thousands separators.';
+  'Use a dot or comma for decimals. Use a dot before three fractional digits.';
 
 const WEIGHT_CONVENTION_NOTE =
   'InterMED has not calculated or validated the ideal or adjusted body weight entered, or the method used to derive it.';
@@ -112,8 +111,9 @@ function helpText(input: FormulaInputDefinition): string {
 function readCalculatorNumber(raw: string): number {
   const token = raw.trim();
   if (!token.includes(',')) return Number(token);
-  const decimal = normalizeDecimalToken(token);
-  return decimal.status === 'present' ? Number(decimal.value) : Number.NaN;
+  if (!/^\d+,\d+$/.test(token) || /^\d{1,3},\d{3}$/.test(token))
+    return Number.NaN;
+  return Number(token.replace(',', '.'));
 }
 
 function runCalculation(
