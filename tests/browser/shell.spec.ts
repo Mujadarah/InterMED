@@ -44,10 +44,12 @@ test('recovers from an unknown route', async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: 'Page unavailable' }),
   ).toBeVisible();
+  await expect(page).toHaveTitle('Page unavailable · InterMED · Development');
   await page.getByRole('link', { name: 'Return to overview' }).click();
   await expect(
     page.getByRole('heading', { name: 'A foundation for InterMED' }),
   ).toBeVisible();
+  await expect(page).toHaveTitle('Overview · InterMED · Development');
 });
 
 test('supports keyboard skip navigation', async ({ page }) => {
