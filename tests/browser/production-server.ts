@@ -6,9 +6,16 @@ import { resolve, extname } from 'node:path';
 import type { Socket } from 'node:net';
 import { renderWorker } from '../../apps/web/pwa/worker';
 import type { ShellRelease } from '../../apps/web/pwa/shell-build';
+import {
+  buildSecurityHeaders,
+  buildSwSecurityHeaders,
+} from '../../apps/web/security-headers';
 
 /** Node-only test controls: no admin endpoints are served to the application. */
-export async function productionServer(precacheAssets?: number) {
+export async function productionServer(
+  precacheAssets?: number,
+  options?: { securityHeaders?: boolean },
+) {
   const syntheticAssets = new Map<string, string>();
   let revision = 'a';
   let failure:
@@ -20,6 +27,7 @@ export async function productionServer(precacheAssets?: number) {
     | 'offline'
     | 'worker' = 'none';
   const requests: string[] = [];
+  const transfers: { requestUrl: string; responseBodyBytes: number }[] = [];
   // Every accepted TCP connection, including idle keep-alive and half-open
   // ones that never complete a request. A real offline origin fails all of
   // them fast; destroying only on 'request' leaves the rest hanging, and
@@ -28,21 +36,51 @@ export async function productionServer(precacheAssets?: number) {
   const server = createServer(async (request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
     requests.push(request.url ?? '/');
+    const sendBody = (body: string | Uint8Array) => {
+      const bytes = Buffer.from(body);
+      transfers.push({
+        requestUrl: request.url ?? '/',
+        responseBodyBytes: bytes.byteLength,
+      });
+      response.end(bytes);
+    };
     response.setHeader('Cache-Control', 'no-store');
+    if (options?.securityHeaders) {
+      const headers =
+        path === '/sw.js' ? buildSwSecurityHeaders() : buildSecurityHeaders();
+      for (const [name, value] of Object.entries(headers))
+        response.setHeader(name, value);
+    }
     if (failure === 'offline') {
       request.socket.destroy();
       return;
     }
     if (path === '/test-probe.html') {
       response.setHeader('Content-Type', 'text/html');
-      response.end(
+      sendBody(
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Worker probe</title></head><body>Worker probe</body></html>',
+      );
+      return;
+    }
+    if (path === '/test-framing-parent.html') {
+      // Bare vessel for the framing probe: the fixture HTML without its
+      // meta CSP, so only the framed response's `frame-ancestors` decides.
+      const shell = await readFile(
+        resolve(`artifacts/pwa-${revision}`, 'index.html'),
+        'utf8',
+      );
+      response.setHeader('Content-Type', 'text/html');
+      response.end(
+        shell.replace(
+          /<meta[^>]*http-equiv="Content-Security-Policy"[^>]*>/,
+          '',
+        ),
       );
       return;
     }
     if (syntheticAssets.has(path)) {
       response.setHeader('Content-Type', 'text/javascript');
-      response.end(syntheticAssets.get(path));
+      sendBody(syntheticAssets.get(path)!);
       return;
     }
     if (
@@ -50,7 +88,7 @@ export async function productionServer(precacheAssets?: number) {
       (failure === 'worker' && path === '/sw.js')
     ) {
       response.writeHead(503);
-      response.end('Synthetic failure');
+      sendBody('Synthetic failure');
       return;
     }
     if (
@@ -58,7 +96,7 @@ export async function productionServer(precacheAssets?: number) {
       request.method !== 'GET'
     ) {
       response.setHeader('Content-Type', 'application/json');
-      response.end(JSON.stringify({ synthetic: 'PROHIBITED_CANARY' }));
+      sendBody(JSON.stringify({ synthetic: 'PROHIBITED_CANARY' }));
       return;
     }
     try {
@@ -68,6 +106,7 @@ export async function productionServer(precacheAssets?: number) {
         path === '/unavailable' ||
         path === '/search' ||
         path === '/favorites' ||
+        path === '/calculators' ||
         path.startsWith('/medication/')
           ? 'index.html'
           : path.slice(1);
@@ -149,10 +188,10 @@ self.addEventListener('message', event => {
         'Content-Type',
         types[extname(name)] ?? 'application/octet-stream',
       );
-      response.end(bytes);
+      sendBody(bytes);
     } catch {
       response.writeHead(404);
-      response.end('Missing test asset');
+      sendBody('Missing test asset');
     }
   });
   server.on('connection', (socket) => {
@@ -172,6 +211,7 @@ self.addEventListener('message', event => {
   return {
     url: `http://127.0.0.1:${address.port}`,
     requests,
+    transfers,
     revision: (value: 'a' | 'b' | 'c' | 'harness') => {
       revision = value;
     },
