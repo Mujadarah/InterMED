@@ -147,6 +147,32 @@ jobs:
         run: npx playwright install-deps chromium webkit
       - name: Run browser tests
         run: npm run test:browser
+      - name: Diagnose Windows browser cancellation
+        if: cancelled() && runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host '=== Surviving test/browser processes at cancellation ==='
+          $procs = Get-CimInstance Win32_Process |
+            Where-Object { $_.Name -match '^(node|esbuild|chrome|chromium|webkit|playwright|cmd|pwsh)' } |
+            Sort-Object CreationDate |
+            # Keep raw command-line arguments out of public CI logs.
+            Select-Object ProcessId, ParentProcessId, CreationDate, Name
+          if ($procs) {
+            $procs | Format-Table -AutoSize -Wrap | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No matching processes found.'
+          }
+          Write-Host '=== Listeners on Playwright webServer ports (4173, 5174) ==='
+          $listeners = Get-NetTCPConnection -LocalPort 4173, 5174 -ErrorAction SilentlyContinue |
+            Select-Object LocalAddress, LocalPort, State, OwningProcess
+          if ($listeners) {
+            $listeners | Format-Table -AutoSize | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No listeners on ports 4173 or 5174.'
+          }
       - name: Upload Playwright failure traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
