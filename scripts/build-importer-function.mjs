@@ -39,7 +39,7 @@ const packageNames = ['domain', 'data-access', 'importer'];
  * Exact runtime version pins for the only external dependencies the artifact
  * closure may contain. Anything else fails the build closed.
  */
-const runtimeDependencyPins = { zod: '4.6.5' };
+const runtimeDependencyPins = { zod: '4.6.7' };
 
 const compileOptions = {
   target: ts.ScriptTarget.ES2022,
