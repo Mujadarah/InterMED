@@ -10,7 +10,7 @@ Milestone 2 provides a nonclinical React/TypeScript/Vite PWA shell with scoped p
 2. Propose focused changes from a fork/topic branch through a pull request; do not push directly to main or bypass review/status-check policy.
 3. For behavior changes, add and run a failing test before implementation, then record passing verification. Use synthetic fixtures/mock providers; installation/configuration errors are not red behavior tests.
 4. Keep domain/clinical logic independent of React, browser persistence and Appwrite/provider SDKs.
-5. Follow [development setup](docs/DEVELOPMENT.md), run `npm run check` after the pinned install/browser download, and complete the PR template. Record actual results and device-validation limits.
+5. Follow [development setup](docs/DEVELOPMENT.md), enable the repository pre-commit hooks (`npm run hooks:install` after `npm ci --no-fund`, or automatically via `npm install`; run `npm run hooks:pre-commit` manually to verify staged changes), run `npm run check` after the pinned install/browser download, and complete the PR template. Record actual results and device-validation limits.
 
 For documentation changes, review all changed files, local Markdown links, requirement traceability and cross-file scope consistency. Implementation follows the build plan's milestone gates; the shell does not authorize later capabilities or deployment.
 
