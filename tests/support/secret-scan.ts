@@ -78,13 +78,27 @@ function isPublicChecksumValue(source: string, start: number): boolean {
 }
 
 /**
+ * Whether `prefix` ends with an npm lockfile `"integrity": "sha512-` field
+ * prefix (with optional whitespace around `:`), checked without a regex.
+ */
+function hasNpmIntegrityPrefix(prefix: string): boolean {
+  if (!prefix.endsWith('"sha512-')) return false;
+  const beforeValue = prefix.slice(0, -'"sha512-'.length).trimEnd();
+  if (!beforeValue.endsWith(':')) return false;
+  return beforeValue.slice(0, -1).trimEnd().endsWith('"integrity"');
+}
+
+/**
  * Report the first credential-shaped match in a source text. A long digest is
  * tolerated only when the value itself is a checksum value (see
  * {@link isPublicChecksumValue}); key-shaped matches are never tolerated
  * anywhere.
  * @returns The pattern label of the finding, or null when the text is clean.
  */
-export function findCredentialShape(source: string): string | null {
+export function findCredentialShape(
+  source: string,
+  { npmLockfile = false }: { npmLockfile?: boolean } = {},
+): string | null {
   for (const { label, pattern, allowPublicValueContext } of secretPatterns) {
     // Rebuilding the matcher must keep every existing flag (notably `i`):
     // dropping it would miss `"x-appwrite-key": "…"` and other case variants.
@@ -95,6 +109,19 @@ export function findCredentialShape(source: string): string | null {
       const start = match.index ?? 0;
       if (allowPublicValueContext && isPublicChecksumValue(source, start))
         continue;
+      // npm registry tarballs use a 64-byte SHA-512 SRI value. Accept that
+      // exact field shape only in the separately validated bootstrap locks.
+      if (
+        npmLockfile &&
+        label === 'long base64 secret' &&
+        /^[A-Za-z0-9+/]{86}==$/.test(match[0]) &&
+        hasNpmIntegrityPrefix(
+          source.slice(Math.max(0, start - publicValueWindow), start),
+        ) &&
+        source[start + match[0].length] === '"'
+      ) {
+        continue;
+      }
       return label;
     }
   }
