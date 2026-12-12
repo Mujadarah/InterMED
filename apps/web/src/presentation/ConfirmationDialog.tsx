@@ -19,11 +19,13 @@ export function ConfirmationDialog({
 }) {
   const titleId = useId();
   const messageId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
     const fallbackTarget = fallbackFocusRef.current;
     const previousFocus =
       document.activeElement instanceof HTMLElement &&
@@ -31,12 +33,28 @@ export function ConfirmationDialog({
       document.activeElement !== document.documentElement
         ? document.activeElement
         : null;
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
     cancelRef.current?.focus();
     return () => {
+      if (typeof dialog.close === 'function') {
+        if (dialog.open) dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
       if (previousFocus?.isConnected) previousFocus.focus();
       else fallbackTarget?.focus();
     };
   }, [fallbackFocusRef]);
+
+  useEffect(() => {
+    if (pending) {
+      dialogRef.current?.focus();
+    }
+  }, [pending]);
 
   async function confirm() {
     if (pending) return;
@@ -49,71 +67,85 @@ export function ConfirmationDialog({
   }
 
   useEffect(() => {
-    const panel = dialogRef.current;
-    if (panel === null) return;
-    const manageKeyboard = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !pending) {
-        event.preventDefault();
+    const dialog = dialogRef.current;
+    if (dialog === null) return;
+    const handleCancel = (event: Event) => {
+      event.preventDefault();
+      if (!pending) {
         onCancel();
+      }
+    };
+    const manageKeyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!pending) {
+          onCancel();
+        }
         return;
       }
       if (event.key !== 'Tab') return;
       const buttons = Array.from(
-        panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+        dialog.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
       );
       const first = buttons[0];
       const last = buttons.at(-1);
       if (!first || !last) {
-        // While pending, no enabled button exists: keep focus on the panel
+        // While pending, no enabled button exists: keep focus on the dialog
         // instead of letting it escape the modal.
         event.preventDefault();
-        panel.focus();
+        dialog.focus();
         return;
       }
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      if (event.shiftKey) {
+        if (
+          document.activeElement === first ||
+          document.activeElement === dialog
+        ) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (
+        document.activeElement === last ||
+        document.activeElement === dialog
+      ) {
         event.preventDefault();
         first.focus();
       }
     };
-    panel.addEventListener('keydown', manageKeyboard);
-    return () => panel.removeEventListener('keydown', manageKeyboard);
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('keydown', manageKeyboard);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('keydown', manageKeyboard);
+    };
   }, [onCancel, pending]);
 
   return (
-    <div className="confirmation-backdrop">
-      <div
-        ref={dialogRef}
-        className="confirmation-dialog"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={messageId}
-        aria-busy={pending}
-        tabIndex={-1}
-      >
-        <h2 id={titleId}>{title}</h2>
-        <p id={messageId}>{message}</p>
-        <div className="confirmation-actions">
-          <button
-            ref={cancelRef}
-            type="button"
-            disabled={pending}
-            onClick={onCancel}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => void confirm()}
-          >
-            {confirmLabel}
-          </button>
-        </div>
+    <dialog
+      ref={dialogRef}
+      className="confirmation-dialog"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={messageId}
+      aria-busy={pending}
+      tabIndex={-1}
+    >
+      <h2 id={titleId}>{title}</h2>
+      <p id={messageId}>{message}</p>
+      <div className="confirmation-actions">
+        <button
+          ref={cancelRef}
+          type="button"
+          disabled={pending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <button type="button" disabled={pending} onClick={() => void confirm()}>
+          {confirmLabel}
+        </button>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -77,6 +77,8 @@ export interface SyntheticProductSpec {
   readonly name: string;
   /** Ingredient keys linked to this product. Defaults to one ingredient. */
   readonly ingredientKeys?: readonly string[];
+  /** Optional synthetic CIM code. Defaults to missing. */
+  readonly cim?: string;
 }
 
 export interface SyntheticBundleOptions {
@@ -104,6 +106,7 @@ export const SYNTHETIC_DEFAULT_PRODUCTS: readonly SyntheticProductSpec[] = [
     key: 'SP-FICTIVOL',
     name: 'Fictivol',
     ingredientKeys: ['AI-FICTIVOLINUM'],
+    cim: 'FICT-CIM-0001',
   },
   {
     key: 'SP-PLACEBEX',
@@ -324,7 +327,7 @@ export async function buildSyntheticCatalogueBundle(
       id: productId,
       sourceId: dataSource.id,
       sourceProductId: spec.key,
-      cim: MISSING,
+      cim: spec.cim !== undefined ? presentField(spec.cim) : MISSING,
       commercialName: `${spec.name} ${label}`,
       originalDciText: MISSING,
       strengthText: presentField('500 mg'),

@@ -1,22 +1,34 @@
 /**
  * Structural equality for parsed source rows and semantic entity views.
  * Object key order is irrelevant, array order is significant, and primitives
- * are compared with Object.is semantics.
+ * are compared with Object.is semantics. Uses an explicit worklist so deeply
+ * nested structures cannot overflow the call stack.
  */
 export function deepEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b)) return false;
-    if (a.length !== b.length) return false;
-    return a.every((item, index) => deepEqual(item, b[index]));
+  const stack: Array<[unknown, unknown]> = [[a, b]];
+  while (stack.length > 0) {
+    const pair = stack.pop();
+    if (!pair) break;
+    const [left, right] = pair;
+    if (Object.is(left, right)) continue;
+    if (Array.isArray(left) || Array.isArray(right)) {
+      if (!Array.isArray(left) || !Array.isArray(right)) return false;
+      if (left.length !== right.length) return false;
+      for (let index = left.length - 1; index >= 0; index -= 1) {
+        stack.push([left[index], right[index]]);
+      }
+      continue;
+    }
+    if (!isRecord(left) || !isRecord(right)) return false;
+    const keysLeft = Object.keys(left);
+    const keysRight = Object.keys(right);
+    if (keysLeft.length !== keysRight.length) return false;
+    for (const key of keysLeft) {
+      if (!Object.hasOwn(right, key)) return false;
+      stack.push([left[key], right[key]]);
+    }
   }
-  if (!isRecord(a) || !isRecord(b)) return false;
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) return false;
-  return keysA.every(
-    (key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]),
-  );
+  return true;
 }
 
 /** Narrow a value to a non-null object excluding arrays. */

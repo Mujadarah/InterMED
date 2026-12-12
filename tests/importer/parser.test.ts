@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeBytes } from '../../packages/importer/src/parser';
 import { parseRawSnapshot } from '../../packages/importer/src/parser-facade';
+import { deepEqual } from '../../packages/importer/src/deep-equal';
 import { ImporterConfigError } from '../../packages/importer/src/core';
 import {
   buildRawDocument,
@@ -320,6 +321,164 @@ describe('parseRawSnapshot envelope and bounds', () => {
     const first = parseRawSnapshot(bytes, testConfig());
     const second = parseRawSnapshot(bytes, testConfig());
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+  });
+
+  it('quarantines a deeply nested array inside a product row without overflowing the stack', () => {
+    const depth = 8000;
+    const nestedArrayJson = '['.repeat(depth) + ']'.repeat(depth);
+    const snapshotJson =
+      `{"format":"anmdmr-synthetic","schemaVersion":"synthetic-raw-1",` +
+      `"synthetic":true,"completeness":"full","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1",` +
+      `"recordCounts":{"products":1,"activeIngredients":0,"medicationIngredients":0,` +
+      `"atcCodes":0,"dosageForms":0,"manufacturers":0,` +
+      `"marketingAuthorizationHolders":0,"regulatoryDocuments":0},` +
+      `"dataSource":{"sourceKey":"source.fictivol","name":"Synthetic"},` +
+      `"datasetVersion":{"version":"synthetic-fictivol-v1","minimumClientVersion":"1.0.0"},` +
+      `"products":[{"sourceProductId":"SP-TEST","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1","extra":${nestedArrayJson}}],` +
+      `"activeIngredients":[],"medicationIngredients":[],"atcCodes":[],` +
+      `"dosageForms":[],"manufacturers":[],"marketingAuthorizationHolders":[],` +
+      `"regulatoryDocuments":[]}`;
+    const result = parseRawSnapshot(
+      new TextEncoder().encode(snapshotJson),
+      testConfig(),
+    );
+    expect(result).toEqual({
+      status: 'quarantined',
+      reason: 'invalid-envelope',
+      issues: ['envelope:max-depth-exceeded'],
+    });
+  });
+
+  it('quarantines a deeply nested object inside a product row without overflowing the stack', () => {
+    const depth = 8000;
+    const nestedObjectJson = '{"a":'.repeat(depth) + '{}' + '}'.repeat(depth);
+    const snapshotJson =
+      `{"format":"anmdmr-synthetic","schemaVersion":"synthetic-raw-1",` +
+      `"synthetic":true,"completeness":"full","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1",` +
+      `"recordCounts":{"products":1,"activeIngredients":0,"medicationIngredients":0,` +
+      `"atcCodes":0,"dosageForms":0,"manufacturers":0,` +
+      `"marketingAuthorizationHolders":0,"regulatoryDocuments":0},` +
+      `"dataSource":{"sourceKey":"source.fictivol","name":"Synthetic"},` +
+      `"datasetVersion":{"version":"synthetic-fictivol-v1","minimumClientVersion":"1.0.0"},` +
+      `"products":[{"sourceProductId":"SP-TEST","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1","extra":${nestedObjectJson}}],` +
+      `"activeIngredients":[],"medicationIngredients":[],"atcCodes":[],` +
+      `"dosageForms":[],"manufacturers":[],"marketingAuthorizationHolders":[],` +
+      `"regulatoryDocuments":[]}`;
+    const result = parseRawSnapshot(
+      new TextEncoder().encode(snapshotJson),
+      testConfig(),
+    );
+    expect(result).toEqual({
+      status: 'quarantined',
+      reason: 'invalid-envelope',
+      issues: ['envelope:max-depth-exceeded'],
+    });
+  });
+
+  it('quarantines deeply nested duplicate rows without overflowing the stack', () => {
+    const depth = 8000;
+    const nestedArrayJson = '['.repeat(depth) + ']'.repeat(depth);
+    const rowJson =
+      `{"sourceProductId":"SP-DUP","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1","extra":${nestedArrayJson}}`;
+    const snapshotJson =
+      `{"format":"anmdmr-synthetic","schemaVersion":"synthetic-raw-1",` +
+      `"synthetic":true,"completeness":"full","sourceKey":"source.fictivol",` +
+      `"datasetVersionKey":"synthetic-fictivol-v1",` +
+      `"recordCounts":{"products":1,"activeIngredients":0,"medicationIngredients":0,` +
+      `"atcCodes":0,"dosageForms":0,"manufacturers":0,` +
+      `"marketingAuthorizationHolders":0,"regulatoryDocuments":0},` +
+      `"dataSource":{"sourceKey":"source.fictivol","name":"Synthetic"},` +
+      `"datasetVersion":{"version":"synthetic-fictivol-v1","minimumClientVersion":"1.0.0"},` +
+      `"products":[${rowJson},${rowJson}],` +
+      `"activeIngredients":[],"medicationIngredients":[],"atcCodes":[],` +
+      `"dosageForms":[],"manufacturers":[],"marketingAuthorizationHolders":[],` +
+      `"regulatoryDocuments":[]}`;
+    const result = parseRawSnapshot(
+      new TextEncoder().encode(snapshotJson),
+      testConfig(),
+    );
+    expect(result).toEqual({
+      status: 'quarantined',
+      reason: 'invalid-envelope',
+      issues: ['envelope:max-depth-exceeded'],
+    });
+  });
+
+  it('enforces maxRows across nested row arrays as well as top-level entity lists', () => {
+    const document = buildRawDocument({ products: [fictivolProduct()] });
+    document.activeIngredients[0]!.externalMappings = Array.from(
+      { length: 10 },
+      (_, index) => ({
+        sourceKey: 'source.fictivol',
+        sourceIngredientId: `MAP-${index}`,
+        mappingVersion: 'synthetic-1',
+        reviewStatus: 'unreviewed' as const,
+      }),
+    );
+    const result = parseRawSnapshot(
+      rawBytes(document),
+      testConfig({ maxRows: 8 }),
+    );
+    expect(result).toEqual({
+      status: 'quarantined',
+      reason: 'row-bound-exceeded',
+      issues: ['rows-over-limit'],
+    });
+  });
+});
+
+describe('deepEqual iterative traversal', () => {
+  function buildNestedArray(depth: number, leaf: unknown): unknown {
+    let current: unknown = leaf;
+    for (let index = 0; index < depth; index += 1) {
+      current = [current];
+    }
+    return current;
+  }
+
+  function buildNestedObject(depth: number, leaf: unknown): unknown {
+    let current: unknown = leaf;
+    for (let index = 0; index < depth; index += 1) {
+      current = { a: current };
+    }
+    return current;
+  }
+
+  it('compares deeply nested arrays without overflowing the call stack', () => {
+    const depth = 8000;
+    expect(
+      deepEqual(
+        buildNestedArray(depth, 'same'),
+        buildNestedArray(depth, 'same'),
+      ),
+    ).toBe(true);
+    expect(
+      deepEqual(
+        buildNestedArray(depth, 'same'),
+        buildNestedArray(depth, 'different'),
+      ),
+    ).toBe(false);
+  });
+
+  it('compares deeply nested objects without overflowing the call stack', () => {
+    const depth = 8000;
+    expect(
+      deepEqual(
+        buildNestedObject(depth, 'same'),
+        buildNestedObject(depth, 'same'),
+      ),
+    ).toBe(true);
+    expect(
+      deepEqual(
+        buildNestedObject(depth, 'same'),
+        buildNestedObject(depth, 'different'),
+      ),
+    ).toBe(false);
   });
 });
 
