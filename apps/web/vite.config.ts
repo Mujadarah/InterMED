@@ -5,6 +5,42 @@ import { parseConfig } from './src/config.ts';
 import { securityHeadersBuild } from './pwa/security-headers-build.ts';
 import { shellBuild } from './pwa/shell-build.ts';
 
+// A reference build must exclude even lazy chunks and side-effect imports.
+function referenceBoundary(): Plugin {
+  const empty = '\0reference-only';
+  return {
+    name: 'intermed-reference-boundary',
+    enforce: 'pre',
+    resolveId(source) {
+      if (
+        source === './DiagnosticsSection' ||
+        source === './presentation/calculator.css'
+      )
+        return empty;
+      return null;
+    },
+    load(id) {
+      return id === empty
+        ? 'export const DiagnosticsSection = () => null;'
+        : null;
+    },
+    generateBundle(_options, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk') continue;
+        for (const id of Object.keys(chunk.modules)) {
+          if (
+            /\/(calculators|interactions|CalculatorsPage|InteractionsPage|diagnostic-formulas|interaction-checker|synthetic-interaction-provider)(?:[./]|$)/i.test(
+              id.replaceAll('\\', '/'),
+            )
+          ) {
+            this.error('Clinical module in reference build: ' + id);
+          }
+        }
+      }
+    },
+  };
+}
+
 const shellCsp = metaContentSecurityPolicy;
 
 function productionShellCsp(): Plugin {
@@ -67,13 +103,22 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [
       react(),
-      shellBuild(),
+      shellBuild(mode),
+      mode === 'reference' && referenceBoundary(),
       securityHeadersBuild(),
       productionShellCsp(),
       localStoreHarnessPlugin(mode),
     ],
     build: {
       rolldownOptions: {
+        ...(mode === 'reference'
+          ? {
+              treeshake: {
+                moduleSideEffects: (id: string) =>
+                  !id.replaceAll('\\', '/').includes('/packages/domain/src/'),
+              },
+            }
+          : {}),
         output: {
           // Separate the large, stable vendors so every emitted chunk stays
           // below the 500 kB advisory. Route pages are already their own

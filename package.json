@@ -30,7 +30,9 @@
     "check": "npm run check:fast && npm run test:browser",
     "package:release": "node scripts/package-release-artifacts.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
-    "hooks:pre-commit": "node scripts/pre-commit.mjs"
+    "hooks:pre-commit": "node scripts/pre-commit.mjs",
+    "build:reference": "npm run build:reference --workspace @intermed/web",
+    "build:clinical-preview": "npm run build:clinical-preview --workspace @intermed/web"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

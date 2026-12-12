@@ -126,7 +126,11 @@ it('links only available favorites and explains removed and unresolved entries',
     'href',
     `/medication/${encodeURIComponent(productId('SP-FICTIVOL'))}`,
   );
-  expect(screen.getByText('Available in the active dataset.')).toBeVisible();
+  expect(
+    screen.getByText(
+      'Listed in this dataset. Authorization is not verified here.',
+    ),
+  ).toBeVisible();
   expect(screen.getByText('No longer in the active dataset.')).toBeVisible();
   expect(screen.getByText('Removed on 2026-10-03.')).toBeVisible();
   expect(

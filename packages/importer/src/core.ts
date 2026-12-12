@@ -307,7 +307,17 @@ export interface PublishPorts {
   sha256: SHA256Port;
   log: (msg: string) => void;
   readCandidate: (candidateVersionId: string) => Promise<Uint8Array | null>;
-  readBaseline: () => Promise<BaselineBinding>;
+  /**
+   * Read the current baseline. A mismatched identity can reject an approval
+   * without fetching the artifact; a matching identity requires full integrity
+   * verification. Callers must still compare both fields.
+   */
+  readBaseline: (
+    expected?: Pick<
+      BaselineBinding,
+      'baselineVersionId' | 'baselineFingerprint'
+    >,
+  ) => Promise<BaselineBinding>;
   readReview: (candidateVersionId: string) => Promise<ReviewData | null>;
   acquirePublicationLock: () => Promise<PublicationLock>;
   /** Component read port: the immutable public bundle file, if it exists. */

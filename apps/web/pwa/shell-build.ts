@@ -19,7 +19,7 @@ const hash = (data: string | Uint8Array) =>
   createHash('sha256').update(data).digest('hex');
 
 /** Emit an integrity-pinned worker for the explicit public shell only. */
-export function shellBuild(): Plugin {
+export function shellBuild(mode = 'production'): Plugin {
   let outputDirectory = '';
   let revision = 'development';
   return {
@@ -126,11 +126,11 @@ export function shellBuild(): Plugin {
         .map(({ url, bytes, type }) => ({ url, hash: hash(bytes), type }));
       // Include worker policy in the identity, independently of any future dataset.
       const version = hash(
-        renderWorker({ version: 'identity-input', assets }),
+        renderWorker({ version: 'identity-input', assets }, mode),
       ).slice(0, 20);
       await writeFile(
         resolve(outputDirectory, 'sw.js'),
-        renderWorker({ version, assets }),
+        renderWorker({ version, assets }, mode),
       );
     },
   };

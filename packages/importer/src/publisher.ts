@@ -468,7 +468,10 @@ export async function publish(req: PublishRequest): Promise<PublishResult> {
   };
 
   const isBaselineCurrent = async (): Promise<boolean> => {
-    const baseline = await ports.readBaseline();
+    const baseline = await ports.readBaseline({
+      baselineVersionId: approval.baselineVersionId,
+      baselineFingerprint: approval.baselineFingerprint,
+    });
     return (
       baseline.baselineVersionId === approval.baselineVersionId &&
       baseline.baselineFingerprint === approval.baselineFingerprint

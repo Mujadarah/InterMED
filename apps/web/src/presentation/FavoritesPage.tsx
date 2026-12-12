@@ -32,7 +32,9 @@ function FavoriteRow({
         ) : (
           <span className="favorite-name">{favorite.lastKnownDisplayName}</span>
         )}
-        {available && <p>Available in the active dataset.</p>}
+        {available && (
+          <p>Listed in this dataset. Authorization is not verified here.</p>
+        )}
         {favorite.status === 'removed' && (
           <>
             <p>No longer in the active dataset.</p>
