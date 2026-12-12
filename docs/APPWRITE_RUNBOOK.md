@@ -321,11 +321,28 @@ Before production, every bootstrap package must be pinned by integrity hash;
 the Linux artifact is hash-verified, while npm and Windows bootstrap integrity
 remain follow-up gates.
 
+When deploying a CI-packaged release bundle from `.github/workflows/release-artifacts.yml`
+instead of rebuilding locally, download `intermed-web-<tag>.tar.gz` and `SHA256SUMS.txt`
+from the GitHub Release (or Actions artifact) into a scratch directory outside the
+tracked tree, verify the SHA-256 digest and GitHub SLSA provenance attestations,
+and extract the verified archive before running the manual Appwrite CLI upload:
+
+```bash
+# Verify downloaded release archive integrity and SLSA build provenance first:
+sha256sum -c --ignore-missing SHA256SUMS.txt
+gh attestation verify intermed-web-<tag>.tar.gz --repo Mujadarah/InterMED
+gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
+mkdir -p <temp>/intermed-web-dist
+tar -xzf intermed-web-<tag>.tar.gz -C <temp>/intermed-web-dist
+```
+
 ```powershell
+# Local rebuild alternative:
 npm ci --no-fund
 npm run build
 # Git-connected site: pushing to the production branch creates and activates the
-# deployment. Manual upload alternative (built output only):
+# deployment. Manual upload alternative (built output only — pass <temp>/intermed-web-dist
+# when deploying the verified CI release bundle above):
 npx --yes appwrite-cli@28.1.0 sites create-deployment --site-id intermed-web-prod --code apps/web/dist
 npx --yes appwrite-cli@28.1.0 sites get --site-id intermed-web-prod
 ```
@@ -632,11 +649,25 @@ npx --yes appwrite-cli@28.1.0 whoami
 `login` is interactive and stores a session; no key is placed on any command
 line. Never run `appwrite init project` against the committed configuration.
 
-### 10.2 Build a fresh artifact outside the tracked tree (local only)
+### 10.2 Obtain a verified artifact outside the tracked tree (CI release bundle or local build)
 
-With the pinned Node, from the reviewed commit; the builder writes into the
-system temp directory by default, so the artifact stays **outside** the tracked
-tree (entry `src/main.js`, matching `entrypoint: "src/main.js"` in the
+Preferred path: download `intermed-import-anmdmr-<tag>.tar.gz` and `SHA256SUMS.txt`
+from the GitHub Release (or Actions artifact produced by
+`.github/workflows/release-artifacts.yml`) into `<temp>` (outside the tracked tree),
+verify both the SHA-256 checksum manifest and GitHub SLSA build provenance
+attestations, and extract the bundle:
+
+```bash
+sha256sum -c --ignore-missing SHA256SUMS.txt
+gh attestation verify intermed-import-anmdmr-<tag>.tar.gz --repo Mujadarah/InterMED
+gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
+mkdir -p <temp>/intermed-importer-function-<tag>
+tar -xzf intermed-import-anmdmr-<tag>.tar.gz -C <temp>/intermed-importer-function-<tag>
+```
+
+Local fallback: with the pinned Node, from the reviewed commit; the builder writes
+into the system temp directory by default, so the artifact stays **outside** the
+tracked tree (entry `src/main.js`, matching `entrypoint: "src/main.js"` in the
 configuration as code):
 
 ```powershell
