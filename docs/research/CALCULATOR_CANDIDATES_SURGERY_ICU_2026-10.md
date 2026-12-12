@@ -64,6 +64,11 @@ definitions and boundaries.
 
 ## Summary table
 
+The 15 numbered assessments group related tools and versions where they share
+a clinical purpose. The appendicitis assessment covers Alvarado and AIR, the
+Wells assessment covers separate DVT and PE tools, and the PESI assessment
+covers PESI and sPESI. The table lists DVT and PE separately.
+
 | Candidate             | Purpose                                      | Primary source                | Rights status                                        | Subjectivity  | MDR note                          | Fit         |
 | --------------------- | -------------------------------------------- | ----------------------------- | ---------------------------------------------------- | ------------- | --------------------------------- | ----------- |
 | Caprini (2005 / 2013) | Adult surgical VTE risk to guide prophylaxis | Caprini 2005; Cronin 2019     | Copyright claimed; instrument licence **unverified** | High          | MDSW likely; IIa start            | Medium      |
@@ -623,9 +628,9 @@ embolism at the bedside without diagnostic imaging. _Ann Intern Med._
 [DOI 10.7326/0003-4819-135-2-200107170-00010](https://doi.org/10.7326/0003-4819-135-2-200107170-00010),
 [PMID 11453709](https://pubmed.ncbi.nlm.nih.gov/11453709/).
 
-Guideline position: NICE NG158 recommends the **two-level DVT Wells score**
-and reproduces it “adapted with permission from Wells et al. (2003)”; the same
-page does not use a PE Wells score, Geneva or PESI
+Guideline position: NICE NG158 uses two separate two-level Wells scores.
+Table 1 covers DVT and credits Wells et al. (2003). Table 2 covers PE and
+credits Wells et al. (2000). Both tables are adapted with permission
 ([NG158 recommendations](https://www.nice.org.uk/guidance/ng158/chapter/Recommendations),
 published 2020, updated 2023; checked). ESC 2019 places clinical probability
 (Wells or revised Geneva), D-dimer and CTPA in the diagnostic algorithm and
@@ -858,12 +863,13 @@ CURB-65. Do not round the age or pressure boundaries.
 **5. Rights.** No licence or permission statement was located. **Rights
 unverified.**
 
-**6. Implementation risk.** Medium. The NICE box labels the urea item as
-“blood urea nitrogen (over 7 mmol/litre)”; 7 mmol/L is a **urea** threshold,
-not a BUN threshold. Implementing that label literally as BUN would be a
-ten-fold unit error. Confusion definitions, the age-65 boundary and
-disposition context need review. The score is not a stand-alone admission
-rule.
+**6. Implementation risk.** Medium. NICE NG250 Box 2 says “blood urea nitrogen
+(over 7 mmol/litre).” The derivation study specifies serum urea **>7 mmol/L**.
+For a lab reporting BUN in mg/dL, multiply the urea value in mmol/L by about
+2.80 to get the corresponding BUN concentration. The threshold is therefore
+approximately **>19.6 mg/dL BUN**. Apply the strict greater-than comparison
+before rounding. Confusion definitions, the age-65 boundary and disposition
+context need review. The score is not a stand-alone admission rule.
 
 **7. MDR intended-purpose note.** Patient-specific mortality risk and
 disposition support in CAP is likely MDSW; IIa starting hypothesis. See
