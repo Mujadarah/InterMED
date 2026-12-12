@@ -1,16 +1,27 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type {
-  GenerationReader,
-  MedicationSearchRecord,
+import {
+  toMedicationSearchIndexEntry,
+  type DatasetStateSource,
+  type DatasetUpdateState,
+  type GenerationReader,
+  type MedicationProductId,
+  type MedicationSearchIndexEntry,
+  type MedicationSearchRecord,
 } from '@intermed/domain';
 import { product } from '../../../../tests/domain/builders';
 import { createMedicationSearchService } from './medication-search';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
-function searchDocument(): MedicationSearchRecord {
+function searchDocument(
+  key = 'SP-FICTIVOL',
+  name = 'Fictivol',
+): MedicationSearchRecord {
   return {
-    product: product('SP-FICTIVOL', 'Fictivol'),
+    product: product(key, name),
     ingredientNames: ['Fictivolinum'],
     atcCodes: ['SYN-SP-FICTIVOL'],
     dosageFormName: 'fictional tablet',
@@ -22,20 +33,66 @@ function reader(
   generationId: string,
   documents: readonly MedicationSearchRecord[],
   release: () => void,
-  searchRecords = vi.fn(async () => documents),
+  options: {
+    readonly searchIndexEntries?: () => Promise<
+      readonly MedicationSearchIndexEntry[]
+    >;
+    readonly searchRecordsByIds?: (
+      ids: readonly MedicationProductId[],
+    ) => Promise<readonly MedicationSearchRecord[]>;
+  } = {},
 ): GenerationReader {
+  const byId = new Map(documents.map((doc) => [doc.product.id, doc]));
+  const searchIndexEntries =
+    options.searchIndexEntries ??
+    vi.fn(async () => documents.map(toMedicationSearchIndexEntry));
+  const searchRecordsByIds =
+    options.searchRecordsByIds ??
+    vi.fn(async (ids: readonly MedicationProductId[]) =>
+      ids.flatMap((id) => {
+        const record = byId.get(id);
+        return record ? [record] : [];
+      }),
+    );
   return {
     generationId,
-    searchRecords,
+    searchIndexEntries,
+    searchRecordsByIds,
     release,
   } as unknown as GenerationReader;
 }
 
-it('reads one pinned generation, releases it, and reuses its in-memory index', async () => {
+function stateSource(initial: DatasetUpdateState) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  const source: DatasetStateSource = {
+    getState: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    source,
+    set(next: DatasetUpdateState) {
+      current = next;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+it('reads slim entries once per pinned generation, hydrates matches, and reuses the in-memory index', async () => {
   const release = vi.fn();
-  const searchRecords = vi.fn(async () => [searchDocument()]);
+  const doc = searchDocument();
+  const searchIndexEntries = vi.fn(async () => [
+    toMedicationSearchIndexEntry(doc),
+  ]);
+  const searchRecordsByIds = vi.fn(async () => [doc]);
   const openReader = vi.fn(async () =>
-    reader('generation-a', [], release, searchRecords),
+    reader('generation-a', [doc], release, {
+      searchIndexEntries,
+      searchRecordsByIds,
+    }),
   );
   const service = createMedicationSearchService({
     activeGenerationId: () => 'generation-a',
@@ -51,8 +108,9 @@ it('reads one pinned generation, releases it, and reuses its in-memory index', a
   expect(second.total).toBe(1);
   expect(first.indexedProductCount).toBe(1);
   expect(openReader).toHaveBeenCalledOnce();
-  expect(searchRecords).toHaveBeenCalledOnce();
-  expect(release).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).toHaveBeenCalledOnce();
+  expect(searchRecordsByIds).toHaveBeenCalledOnce();
+  expect(release).not.toHaveBeenCalled();
 });
 
 it('does not touch local storage for a query that normalizes to empty', async () => {
@@ -69,19 +127,20 @@ it('does not touch local storage for a query that normalizes to empty', async ()
   expect(openReader).not.toHaveBeenCalled();
 });
 
-it('cancels a stale caller while allowing the shared index build to finish', async () => {
+it('aborts cold index build and releases reader when the sole caller aborts', async () => {
+  const doc = searchDocument();
   const readCompletion: {
-    finish?: (documents: readonly MedicationSearchRecord[]) => void;
+    finish?: (entries: readonly MedicationSearchIndexEntry[]) => void;
   } = {};
-  const searchRecords = vi.fn(
+  const searchIndexEntries = vi.fn(
     () =>
-      new Promise<readonly MedicationSearchRecord[]>((resolve) => {
+      new Promise<readonly MedicationSearchIndexEntry[]>((resolve) => {
         readCompletion.finish = resolve;
       }),
   );
   const release = vi.fn();
   const openReader = vi.fn(async () =>
-    reader('generation-a', [], release, searchRecords),
+    reader('generation-a', [doc], release, { searchIndexEntries }),
   );
   const service = createMedicationSearchService({
     activeGenerationId: () => 'generation-a',
@@ -89,21 +148,123 @@ it('cancels a stale caller while allowing the shared index build to finish', asy
   });
   const controller = new AbortController();
   const staleSearch = service.search('old query', controller.signal);
-  await vi.waitFor(() => expect(searchRecords).toHaveBeenCalledOnce());
-  controller.abort();
-  readCompletion.finish?.([searchDocument()]);
+  await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledOnce());
 
+  controller.abort();
   await expect(staleSearch).rejects.toMatchObject({ name: 'AbortError' });
+
+  readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
   await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
-  await expect(service.search('fictivol')).resolves.toMatchObject({ total: 1 });
+
+  // Because the aborted build was not cached, a subsequent search starts fresh.
+  const nextSearch = service.search('fictivol');
+  await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledTimes(2));
+  readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
+  await expect(nextSearch).resolves.toMatchObject({ total: 1 });
+  expect(openReader).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a shared build running when one of two callers aborts', async () => {
+  const doc = searchDocument();
+  const readCompletion: {
+    finish?: (entries: readonly MedicationSearchIndexEntry[]) => void;
+  } = {};
+  const searchIndexEntries = vi.fn(
+    () =>
+      new Promise<readonly MedicationSearchIndexEntry[]>((resolve) => {
+        readCompletion.finish = resolve;
+      }),
+  );
+  const release = vi.fn();
+  const openReader = vi.fn(async () =>
+    reader('generation-a', [doc], release, { searchIndexEntries }),
+  );
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader,
+  });
+
+  const controllerA = new AbortController();
+  const controllerB = new AbortController();
+  const searchA = service.search('fictivol', controllerA.signal);
+  const searchB = service.search('fictivolinum', controllerB.signal);
+  await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledOnce());
+
+  controllerA.abort();
+  await expect(searchA).rejects.toMatchObject({ name: 'AbortError' });
+
+  readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
+  await expect(searchB).resolves.toMatchObject({ total: 1 });
   expect(openReader).toHaveBeenCalledOnce();
+  expect(release).not.toHaveBeenCalled();
+});
+
+it('evicts the cached index and releases its reader when datasetState clears or changes generation', async () => {
+  const doc = searchDocument();
+  const releaseA = vi.fn();
+  const releaseB = vi.fn();
+  let currentGenerationId: string | null = 'generation-a';
+  const dataset = stateSource({ status: 'never-downloaded' });
+  const openReader = vi.fn(async () => {
+    if (currentGenerationId === 'generation-a')
+      return reader('generation-a', [doc], releaseA);
+    if (currentGenerationId === 'generation-b')
+      return reader('generation-b', [doc], releaseB);
+    return null;
+  });
+  const service = createMedicationSearchService({
+    activeGenerationId: () => currentGenerationId,
+    openReader,
+    datasetState: dataset.source,
+  });
+
+  await expect(service.search('fictivol')).resolves.toMatchObject({ total: 1 });
+  expect(releaseA).not.toHaveBeenCalled();
+
+  // Transition activeGenerationId to null (e.g. local data cleared).
+  currentGenerationId = null;
+  dataset.set({ status: 'never-downloaded' });
+  expect(releaseA).toHaveBeenCalledOnce();
+
+  // Transition to a new generation rebuilds from scratch.
+  currentGenerationId = 'generation-b';
+  dataset.set({ status: 'opening' });
+  await expect(service.search('fictivol')).resolves.toMatchObject({
+    generationId: 'generation-b',
+    total: 1,
+  });
+  expect(openReader).toHaveBeenCalledTimes(2);
+  expect(releaseB).not.toHaveBeenCalled();
+});
+
+it('evicts the cached index and releases its reader after the idle timeout', async () => {
+  vi.useFakeTimers();
+  const doc = searchDocument();
+  const release = vi.fn();
+  const openReader = vi.fn(async () => reader('generation-a', [doc], release));
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader,
+    idleEvictionMs: 1_000,
+  });
+
+  await service.search('fictivol');
+  expect(release).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(1_000);
+  expect(release).toHaveBeenCalledOnce();
+
+  // Next search rebuilds the index cleanly.
+  await service.search('fictivol');
+  expect(openReader).toHaveBeenCalledTimes(2);
 });
 
 it('refuses a reader if the active generation changes before it is pinned', async () => {
   let activeGenerationId = 'generation-a';
+  const release = vi.fn();
   const openReader = vi.fn(async () => {
     activeGenerationId = 'generation-b';
-    return reader('generation-a', [searchDocument()], vi.fn());
+    return reader('generation-a', [searchDocument()], release);
   });
   const service = createMedicationSearchService({
     activeGenerationId: () => activeGenerationId,
@@ -113,4 +274,5 @@ it('refuses a reader if the active generation changes before it is pinned', asyn
   await expect(service.search('fictivol')).rejects.toThrow(
     'The active medication dataset changed during search. Try again.',
   );
+  expect(release).toHaveBeenCalledOnce();
 });

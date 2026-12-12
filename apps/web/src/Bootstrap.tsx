@@ -69,7 +69,10 @@ function medicationSearchFor(
 ): MedicationSearchService {
   let service = medicationSearchServices.get(store);
   if (!service) {
-    service = createMedicationSearchService(readerDependencies(store));
+    service = createMedicationSearchService({
+      ...readerDependencies(store),
+      datasetState: store,
+    });
     medicationSearchServices.set(store, service);
   }
   return service;
