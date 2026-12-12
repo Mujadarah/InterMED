@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BMI_FORMULA,
   calculateFormula,
@@ -186,6 +186,25 @@ export function CalculatorsPage() {
   // heading takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
 
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (result?.status === 'invalid-input' || result?.status === 'unit-error') {
+      form.current
+        ?.querySelector<HTMLElement>(
+          'input[aria-invalid="true"], select[aria-invalid="true"], fieldset[aria-invalid="true"] input',
+        )
+        ?.focus();
+    }
+  }, [result]);
+
+  const inputLabels = useMemo(
+    () =>
+      new Map(
+        definition.inputs.map((input) => [input.id, fieldLabelText(input)]),
+      ),
+    [definition],
+  );
+
   const fieldErrors = useMemo(() => {
     const messages: Record<string, string[]> = {};
     if (!result) return messages;
@@ -294,6 +313,7 @@ export function CalculatorsPage() {
       </p>
 
       <form
+        ref={form}
         className="calculator-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -325,6 +345,7 @@ export function CalculatorsPage() {
               <fieldset
                 key={input.id}
                 className="calculator-field calculator-category"
+                aria-invalid={inputErrors ? 'true' : undefined}
                 aria-describedby={inputErrors ? `${helpId} ${errorId}` : helpId}
               >
                 <legend>{input.label}</legend>
@@ -335,6 +356,9 @@ export function CalculatorsPage() {
                       name={`calculator-${input.id}`}
                       value={option.id}
                       checked={(selections[input.id] ?? '') === option.id}
+                      aria-describedby={
+                        inputErrors ? `${helpId} ${errorId}` : helpId
+                      }
                       onChange={() => {
                         setSelections((previous) => ({
                           ...previous,
@@ -350,11 +374,7 @@ export function CalculatorsPage() {
                   {helpText(input)}
                 </p>
                 {inputErrors && (
-                  <p
-                    id={errorId}
-                    className="calculator-field-error"
-                    role="alert"
-                  >
+                  <p id={errorId} className="calculator-field-error">
                     {inputErrors.join(' ')}
                   </p>
                 )}
@@ -368,6 +388,8 @@ export function CalculatorsPage() {
           const raw = rawValues[input.id] ?? '';
           const unit = units[input.id] ?? input.canonicalUnit;
           const inputErrors = fieldErrors[input.id];
+          const isUnitError =
+            result?.status === 'unit-error' && Boolean(inputErrors);
           return (
             <div key={input.id} className="calculator-field">
               <label htmlFor={fieldId}>{fieldLabelText(input)}</label>
@@ -379,6 +401,9 @@ export function CalculatorsPage() {
                     inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
                     autoComplete="off"
                     value={raw}
+                    aria-invalid={
+                      inputErrors && !isUnitError ? 'true' : undefined
+                    }
                     aria-describedby={
                       inputErrors ? `${helpId} ${errorId}` : helpId
                     }
@@ -397,6 +422,8 @@ export function CalculatorsPage() {
                   <select
                     id={unitId}
                     value={unit}
+                    aria-invalid={isUnitError ? 'true' : undefined}
+                    aria-describedby={isUnitError ? errorId : undefined}
                     onChange={(event) => {
                       const selected = event.currentTarget.value;
                       setUnits((previous) => ({
@@ -420,6 +447,7 @@ export function CalculatorsPage() {
                   inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
                   autoComplete="off"
                   value={raw}
+                  aria-invalid={inputErrors ? 'true' : undefined}
                   aria-describedby={
                     inputErrors ? `${helpId} ${errorId}` : helpId
                   }
@@ -437,7 +465,7 @@ export function CalculatorsPage() {
                 {helpText(input)}
               </p>
               {inputErrors && (
-                <p id={errorId} className="calculator-field-error" role="alert">
+                <p id={errorId} className="calculator-field-error">
                   {inputErrors.join(' ')}
                 </p>
               )}
@@ -448,109 +476,114 @@ export function CalculatorsPage() {
         <button type="submit">Calculate</button>
       </form>
 
-      <section
-        className="calculator-result"
-        aria-label="Calculation result"
-        aria-live="polite"
-        aria-atomic="true"
-      >
-        {!result && <p>No result yet. Enter values and choose Calculate.</p>}
+      <section className="calculator-result" aria-label="Calculation result">
+        <div role="status" aria-atomic="true">
+          {!result && <p>No result yet. Enter values and choose Calculate.</p>}
 
-        {result?.status === 'ok' && (
-          <>
-            {okResultLabel && (
-              <p className="calculator-result-label">{okResultLabel}</p>
-            )}
-            <p className="calculator-value">
-              Result: {result.displayValue.toFixed(result.precision)}{' '}
-              {result.unit}
-              {conventionLabel ? ` — weight entered: ${conventionLabel}` : ''}
-            </p>
-            {showWeightConventionNote && (
-              <p className="calculator-weight-convention-note">
-                {WEIGHT_CONVENTION_NOTE}
+          {result?.status === 'ok' && (
+            <>
+              {okResultLabel && (
+                <p className="calculator-result-label">{okResultLabel}</p>
+              )}
+              <p className="calculator-value">
+                Result: {result.displayValue.toFixed(result.precision)}{' '}
+                {result.unit}
+                {conventionLabel ? ` — weight entered: ${conventionLabel}` : ''}
               </p>
-            )}
-            {result.classification && (
-              <div className="calculator-classification">
-                <p>Classification: {result.classification.label}</p>
-                {result.classificationNote && (
-                  <p>{result.classificationNote}</p>
-                )}
-              </div>
-            )}
-            <details className="calculation-details">
-              <summary>Calculation details</summary>
-              <dl>
-                <div>
-                  <dt>Unrounded value</dt>
-                  <dd>
-                    {String(result.unroundedValue)} {result.unit}
-                  </dd>
+              {showWeightConventionNote && (
+                <p className="calculator-weight-convention-note">
+                  {WEIGHT_CONVENTION_NOTE}
+                </p>
+              )}
+              {result.classification && (
+                <div className="calculator-classification">
+                  <p>Classification: {result.classification.label}</p>
+                  {result.classificationNote && (
+                    <p>{result.classificationNote}</p>
+                  )}
                 </div>
-                {result.inputEcho.map((echo) => (
-                  <div key={echo.inputId}>
-                    <dt>{echo.inputId}</dt>
-                    <dd>{echoDescription(echo)}</dd>
+              )}
+              <details className="calculation-details">
+                <summary>Calculation details</summary>
+                <dl>
+                  <div>
+                    <dt>Unrounded value</dt>
+                    <dd>
+                      {String(result.unroundedValue)} {result.unit}
+                    </dd>
                   </div>
+                  {result.inputEcho.map((echo) => (
+                    <div key={echo.inputId}>
+                      <dt>{echo.inputId}</dt>
+                      <dd>{echoDescription(echo)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            </>
+          )}
+
+          {result?.status === 'confirmation-required' && (
+            <div className="calculator-confirmation">
+              <p>These values need explicit confirmation before calculation:</p>
+              <ul>
+                {result.checks.map((check) => (
+                  <li key={check.id}>{check.message}</li>
                 ))}
-              </dl>
-            </details>
-          </>
-        )}
+              </ul>
+              <button type="button" onClick={() => submit(confirmationIds)}>
+                I confirm these values
+              </button>
+            </div>
+          )}
+        </div>
 
-        {result?.status === 'confirmation-required' && (
-          <div className="calculator-confirmation">
-            <p>These values need explicit confirmation before calculation:</p>
-            <ul>
-              {result.checks.map((check) => (
-                <li key={check.id}>{check.message}</li>
-              ))}
-            </ul>
-            <button type="button" onClick={() => submit(confirmationIds)}>
-              I confirm these values
-            </button>
-          </div>
-        )}
+        <div className="calculator-errors" role="alert" aria-atomic="true">
+          {result?.status === 'invalid-input' && (
+            <>
+              <p>These inputs cannot be calculated:</p>
+              <ul>
+                {result.errors.map((error, index) => {
+                  const label = inputLabels.get(error.inputId) ?? error.inputId;
+                  return (
+                    <li key={`${error.inputId}-${index}`}>
+                      {label}: {error.message}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
 
-        {result?.status === 'invalid-input' && (
-          <div className="calculator-errors" role="alert">
-            <p>These inputs cannot be calculated:</p>
-            <ul>
-              {result.errors.map((error, index) => (
-                <li key={`${error.inputId}-${index}`}>{error.message}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+          {result?.status === 'unit-error' && (
+            <>
+              <p>These units cannot be used:</p>
+              <ul>
+                {result.unitErrors.map((error, index) => {
+                  const label = inputLabels.get(error.inputId) ?? error.inputId;
+                  return (
+                    <li key={`${error.inputId}-${index}`}>
+                      {label}: {error.message}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
 
-        {result?.status === 'unit-error' && (
-          <div className="calculator-errors" role="alert">
-            <p>These units cannot be used:</p>
-            <ul>
-              {result.unitErrors.map((error, index) => (
-                <li key={`${error.inputId}-${index}`}>{error.message}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+          {result?.status === 'out-of-population' && (
+            <>
+              <p>Outside this release&apos;s scope:</p>
+              <ul>
+                {result.limitsHit.map((hit) => (
+                  <li key={hit.guardId}>{hit.message}</li>
+                ))}
+              </ul>
+            </>
+          )}
 
-        {result?.status === 'out-of-population' && (
-          <div className="calculator-errors" role="alert">
-            <p>Outside this release&apos;s scope:</p>
-            <ul>
-              {result.limitsHit.map((hit) => (
-                <li key={hit.guardId}>{hit.message}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {result?.status === 'unavailable' && (
-          <div className="calculator-errors" role="alert">
-            <p>{result.reason}</p>
-          </div>
-        )}
+          {result?.status === 'unavailable' && <p>{result.reason}</p>}
+        </div>
       </section>
 
       <section className="calculator-meta" aria-label="Formula information">
