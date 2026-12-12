@@ -1,18 +1,20 @@
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type {
   DatasetStateSource,
   DatasetUpdateFailureReason,
   DatasetUpdateState,
   LocalDatasetGeneration,
 } from '@intermed/domain';
+import type { DatasetUpdateActions } from '../application/services';
 import { datasetAgeText } from './dataset-age';
 
 /**
  * Present the local dataset state on the status page in plain, nonclinical
- * wording. This component reports state only; search lives on `/search`, and
- * this component has no download or favorites action. A synthetic active
- * generation is always labelled "not for clinical use", and storage is
- * described as best-effort because browsers can evict or restrict it.
+ * wording. When published dataset update actions are enabled, renders explicit
+ * user-controlled buttons for download, update checks, and eviction recovery.
+ * Search lives on `/search`. A synthetic active generation is always labelled
+ * "not for clinical use", and storage is described as best-effort because
+ * browsers can evict or restrict it.
  */
 
 const FAILURE_TEXT: Record<DatasetUpdateFailureReason, string> = {
@@ -40,7 +42,10 @@ function candidateVersion(state: DatasetUpdateState): string {
   return 'candidate' in state ? state.candidate.version : '';
 }
 
-function summary(state: DatasetUpdateState): string | null {
+function summary(
+  state: DatasetUpdateState,
+  updatesEnabled: boolean,
+): string | null {
   switch (state.status) {
     case 'opening':
       return 'Opening the local dataset in this browser.';
@@ -69,7 +74,9 @@ function summary(state: DatasetUpdateState): string | null {
         state,
       )}. It becomes active only after validation.`;
     case 'evicted':
-      return 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable, and this build has no re-download control.';
+      return updatesEnabled
+        ? 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable until the dataset is downloaded again.'
+        : 'The downloaded dataset is missing from this browser. It may have been evicted or deleted. Search is unavailable, and this build has no re-download control.';
     case 'unsupported-schema':
       return 'The stored data was written by a newer version of this app. Nothing was deleted. Update or reload the app to use it.';
     case 'reload-required':
@@ -102,12 +109,142 @@ function generationOf(
   return 'generation' in state ? state.generation : null;
 }
 
-/** Present the local dataset state and its honest limitations. */
-export function DatasetStatus({ dataset }: { dataset: DatasetStateSource }) {
+function isBusyState(status: DatasetUpdateState['status']): boolean {
+  return (
+    status === 'checking' || status === 'downloading' || status === 'staging'
+  );
+}
+
+/** Present the local dataset state, explicit update controls, and honest limitations. */
+export function DatasetStatus({
+  dataset,
+  updates,
+}: {
+  dataset: DatasetStateSource;
+  updates?: DatasetUpdateActions | undefined;
+}) {
   const state = useSyncExternalStore(dataset.subscribe, dataset.getState);
+  const [pending, setPending] = useState(false);
+  const updatesEnabled = Boolean(updates?.enabled);
+  const busy = pending || isBusyState(state.status);
   const generation = generationOf(state);
-  const summaryText = summary(state);
+  const summaryText = summary(state, updatesEnabled);
   const failure = alertText(state);
+
+  function runAction(action: () => Promise<DatasetUpdateState>) {
+    if (busy) return;
+    setPending(true);
+    void action().finally(() => {
+      setPending(false);
+    });
+  }
+
+  function renderActions() {
+    if (!updates?.enabled) return null;
+    switch (state.status) {
+      case 'never-downloaded':
+        return (
+          <div className="dataset-actions">
+            <button
+              type="button"
+              className="dataset-action-primary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.downloadAndActivate())}
+            >
+              Download dataset
+            </button>
+            <button
+              type="button"
+              className="dataset-action-secondary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.checkForUpdate())}
+            >
+              Check for updates
+            </button>
+          </div>
+        );
+      case 'ready':
+        return (
+          <div className="dataset-actions">
+            <button
+              type="button"
+              className="dataset-action-secondary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.checkForUpdate())}
+            >
+              Check for updates
+            </button>
+          </div>
+        );
+      case 'update-available':
+        return (
+          <div className="dataset-actions">
+            <button
+              type="button"
+              className="dataset-action-primary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.downloadAndActivate())}
+            >
+              Download update
+            </button>
+          </div>
+        );
+      case 'evicted':
+        return (
+          <div className="dataset-actions">
+            <button
+              type="button"
+              className="dataset-action-primary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.downloadAndActivate())}
+            >
+              Re-download dataset
+            </button>
+          </div>
+        );
+      case 'update-failed':
+      case 'storage-quota':
+        return (
+          <div className="dataset-actions">
+            <button
+              type="button"
+              className="dataset-action-primary"
+              disabled={busy}
+              onClick={() => runAction(() => updates.downloadAndActivate())}
+            >
+              Retry download
+            </button>
+          </div>
+        );
+      case 'checking':
+        return (
+          <div className="dataset-actions">
+            <button type="button" className="dataset-action-secondary" disabled>
+              Checking for updates…
+            </button>
+          </div>
+        );
+      case 'downloading':
+        return (
+          <div className="dataset-actions">
+            <button type="button" className="dataset-action-primary" disabled>
+              Downloading dataset…
+            </button>
+          </div>
+        );
+      case 'staging':
+        return (
+          <div className="dataset-actions">
+            <button type="button" className="dataset-action-primary" disabled>
+              Preparing dataset…
+            </button>
+          </div>
+        );
+      default:
+        return null;
+    }
+  }
+
   return (
     <section
       className="dataset-status"
@@ -118,6 +255,7 @@ export function DatasetStatus({ dataset }: { dataset: DatasetStateSource }) {
       <h2 id="dataset-status-title">Local medication dataset</h2>
       {summaryText && <p role="status">{summaryText}</p>}
       {failure && <p role="alert">{failure}</p>}
+      {renderActions()}
       {generation && (
         <dl className="status-list">
           <div>

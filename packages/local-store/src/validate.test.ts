@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import {
   assessQuantity,
@@ -14,9 +15,13 @@ import type { SyntheticBundle } from './synthetic-bundle';
 import { bundle } from './test-support';
 import {
   checkBundle,
+  checkManifest,
   decodeBundleBytes,
   NON_FATAL_DATA_QUALITY_CODES,
 } from './validate';
+import { createLocalDatasetStore } from './store';
+import { createMemoryEventBus } from './events';
+import { uniqueName } from './test-support';
 
 /**
  * Bundle validation against the published transport contract (issue #12).
@@ -224,4 +229,65 @@ it('treats exactly the two preserved source-token codes as non-fatal', () => {
     'invalid-unit',
     'ambiguous-decimal',
   ]);
+});
+
+it('evaluates minimumClientVersion against the configured clientVersion', async () => {
+  const base = await bundle('semver');
+  const snapshot = mustDeserialize(base.text);
+  const patched: MedicationCatalogueSnapshot = {
+    ...snapshot,
+    datasetVersions: snapshot.datasetVersions.map((version) => ({
+      ...version,
+      minimumClientVersion: '1.2.0',
+    })),
+  };
+  const resealed = await resealedBundle(base, patched);
+  const manifest: PublishedDatasetManifest = {
+    ...resealed.manifest,
+    minimumClientVersion: '1.2.0',
+  };
+
+  // Default 0.0.0 rejects manifests above 0.0.0.
+  expect(checkManifest(manifest, manifest.dataset)).toBe('incompatible-schema');
+  expect(await checkBundle(manifest, resealed.text)).toEqual({
+    ok: false,
+    reason: 'incompatible-schema',
+  });
+
+  // A clientVersion below minimumClientVersion still fails.
+  expect(checkManifest(manifest, manifest.dataset, '1.1.9')).toBe(
+    'incompatible-schema',
+  );
+  expect(await checkBundle(manifest, resealed.text, '1.1.9')).toEqual({
+    ok: false,
+    reason: 'incompatible-schema',
+  });
+
+  // A clientVersion satisfying minimumClientVersion passes both manifest and bundle checks.
+  expect(checkManifest(manifest, manifest.dataset, '1.2.0')).toBeNull();
+  expect(await checkBundle(manifest, resealed.text, '1.2.0')).toMatchObject({
+    ok: true,
+  });
+  expect(checkManifest(manifest, manifest.dataset, '2.0.0')).toBeNull();
+  expect(await checkBundle(manifest, resealed.text, '2.0.0')).toMatchObject({
+    ok: true,
+  });
+
+  // Store-level clientVersion option threads into the update pipeline.
+  const store = createLocalDatasetStore({
+    name: uniqueName('client-version'),
+    dataset: manifest.dataset,
+    clientVersion: '1.2.0',
+    events: createMemoryEventBus(),
+    lockStrategy: 'marker',
+  });
+  try {
+    const activated = await store.updates.stageAndActivate(
+      manifest,
+      resealed.text,
+    );
+    expect(activated.status).toBe('ready');
+  } finally {
+    store.close();
+  }
 });

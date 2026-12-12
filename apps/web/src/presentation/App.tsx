@@ -291,7 +291,10 @@ export function App({
                           <dd>No collection or storage</dd>
                         </div>
                       </dl>
-                      <DatasetStatus dataset={services.dataset} />
+                      <DatasetStatus
+                        dataset={services.dataset}
+                        updates={services.datasetUpdates}
+                      />
                       <DiagnosticsSection
                         dataset={services.dataset}
                         shell={shell}

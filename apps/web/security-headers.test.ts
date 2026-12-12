@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest';
 import {
+  buildCspDirectives,
+  buildHeaderContentSecurityPolicy,
+  buildMetaContentSecurityPolicy,
   buildSecurityHeaders,
   buildSecurityHeadersManifest,
   buildSwSecurityHeaders,
@@ -100,4 +103,42 @@ it('exposes a neutral manifest agreeing with buildSecurityHeaders()', () => {
       { path: '/sw.js', headers: buildSwSecurityHeaders() },
     ],
   });
+});
+
+it('adds only the validated HTTPS origin to connect-src when connectOrigin is supplied', () => {
+  const origin = 'https://fra.cloud.appwrite.io';
+  expect(buildCspDirectives({ connectOrigin: origin })['connect-src']).toBe(
+    `'self' ${origin}`,
+  );
+  expect(buildMetaContentSecurityPolicy({ connectOrigin: origin })).toContain(
+    `connect-src 'self' ${origin}`,
+  );
+  expect(buildHeaderContentSecurityPolicy({ connectOrigin: origin })).toContain(
+    `connect-src 'self' ${origin}; manifest-src 'self'`,
+  );
+  expect(
+    buildSecurityHeaders({ connectOrigin: origin })['Content-Security-Policy'],
+  ).toContain(`connect-src 'self' ${origin}`);
+  expect(renderHeadersFile({ connectOrigin: origin })).toContain(
+    `connect-src 'self' ${origin}`,
+  );
+  expect(
+    buildSecurityHeadersManifest({ connectOrigin: origin }).routes[0]?.headers[
+      'Content-Security-Policy'
+    ],
+  ).toContain(`connect-src 'self' ${origin}`);
+});
+
+it('rejects non-HTTPS, credentialed, or path-bearing connect-src origins', () => {
+  for (const invalid of [
+    'http://fra.cloud.appwrite.io',
+    'https://fra.cloud.appwrite.io/v1',
+    'https://user:pass@fra.cloud.appwrite.io',
+    'https://fra.cloud.appwrite.io?x=1',
+    'not-an-origin',
+  ]) {
+    expect(() => buildCspDirectives({ connectOrigin: invalid })).toThrow(
+      'Invalid CSP connect-src origin',
+    );
+  }
 });

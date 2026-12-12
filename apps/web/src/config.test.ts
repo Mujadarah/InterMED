@@ -54,17 +54,59 @@ describe('optional public reader identifiers', () => {
     VITE_PUBLISHED_DATASETS_ENDPOINT: 'https://fra.cloud.appwrite.io/v1',
     VITE_APPWRITE_PROJECT_ID: 'intermed-dev',
     VITE_APPWRITE_PUBLISHED_BUCKET_ID: 'published-datasets',
+    VITE_APPWRITE_DATABASE_ID: 'intermed-public',
+    VITE_APPWRITE_VERSIONS_TABLE_ID: 'dataset-versions',
+    VITE_APPWRITE_BUNDLES_TABLE_ID: 'dataset-bundles',
   };
 
-  it('accepts the public endpoint, project ID and bucket ID together', () => {
+  it('accepts all six public identifiers together in mock mode', () => {
     expect(parseConfig(publicIdentifiers)).toEqual({
       mode: 'mock',
       publishedDatasets: {
         endpoint: 'https://fra.cloud.appwrite.io/v1',
         projectId: 'intermed-dev',
         publishedBucketId: 'published-datasets',
+        databaseId: 'intermed-public',
+        versionsTableId: 'dataset-versions',
+        bundlesTableId: 'dataset-bundles',
       },
     });
+  });
+
+  it('accepts VITE_RUNTIME_MODE=published with all six public identifiers', () => {
+    expect(
+      parseConfig({
+        ...publicIdentifiers,
+        VITE_RUNTIME_MODE: 'published',
+      }),
+    ).toEqual({
+      mode: 'published',
+      publishedDatasets: {
+        endpoint: 'https://fra.cloud.appwrite.io/v1',
+        projectId: 'intermed-dev',
+        publishedBucketId: 'published-datasets',
+        databaseId: 'intermed-public',
+        versionsTableId: 'dataset-versions',
+        bundlesTableId: 'dataset-bundles',
+      },
+    });
+  });
+
+  it('rejects VITE_RUNTIME_MODE=published when identifiers are omitted or partial', () => {
+    expect(() => parseConfig({ VITE_RUNTIME_MODE: 'published' })).toThrow(
+      'Invalid public configuration',
+    );
+    for (const missingKey of Object.keys(publicIdentifiers)) {
+      expect(
+        () =>
+          parseConfig({
+            ...publicIdentifiers,
+            VITE_RUNTIME_MODE: 'published',
+            [missingKey]: undefined,
+          }),
+        `missing ${missingKey}`,
+      ).toThrow('Invalid public configuration');
+    }
   });
 
   it('keeps credential-free mock mode when identifiers are set', () => {
@@ -83,6 +125,12 @@ describe('optional public reader identifiers', () => {
       parseConfig({
         ...publicIdentifiers,
         VITE_APPWRITE_PUBLISHED_BUCKET_ID: undefined,
+      }),
+    ).toThrow('Invalid public configuration');
+    expect(() =>
+      parseConfig({
+        ...publicIdentifiers,
+        VITE_APPWRITE_DATABASE_ID: undefined,
       }),
     ).toThrow('Invalid public configuration');
   });

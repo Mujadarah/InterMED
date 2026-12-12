@@ -27,6 +27,7 @@ import {
   type GenerationRecord,
 } from './schema';
 import { createUpdatePipeline } from './update-pipeline';
+import { LOCAL_CLIENT_VERSION } from './validate';
 import type {
   PublishedBundleLoader,
   PublishedDatasetReader,
@@ -65,6 +66,8 @@ export interface LocalDatasetStoreOptions {
   readonly name?: string;
   /** Published dataset key requested from the injected manifest reader. */
   readonly dataset?: string;
+  /** Client release semver compared against manifest minimumClientVersion. */
+  readonly clientVersion?: string;
   /** Clock injection, so retention and TTLs are deterministic in tests. */
   readonly now?: () => number;
   /** Writer lock injection. Defaults to the configured lock strategy. */
@@ -130,6 +133,7 @@ export function createLocalDatasetStore(
 ): LocalDatasetStore {
   const databaseName = options.name ?? LOCAL_DATASET_DB_NAME;
   const dataset = options.dataset ?? DEFAULT_DATASET_KEY;
+  const clientVersion = options.clientVersion ?? LOCAL_CLIENT_VERSION;
   const now = options.now ?? (() => Date.now());
   const retainReadyForMs = options.retainReadyForMs ?? RETAIN_READY_FOR_MS;
   const events = options.events ?? createDefaultEventBus();
@@ -275,6 +279,7 @@ export function createLocalDatasetStore(
 
   const pipeline = createUpdatePipeline({
     dataset,
+    clientVersion,
     now,
     reader: options.reader,
     loader: options.loader,

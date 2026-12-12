@@ -142,3 +142,92 @@ it('reuses the search service and in-memory index across Bootstrap renders', asy
   expect(searchRecords).toHaveBeenCalledOnce();
   expect(release).toHaveBeenCalledOnce();
 });
+
+it('wires published mode with inline dataset controls and makes zero automatic network calls on mount', async () => {
+  const fetchSpy = vi.fn();
+  const checkForUpdate = vi.fn(async () => ({
+    status: 'never-downloaded' as const,
+  }));
+  const downloadAndActivate = vi.fn(async () => ({
+    status: 'never-downloaded' as const,
+  }));
+  const state = { status: 'never-downloaded' as const };
+  const localStore = {
+    getState: vi.fn(() => state),
+    subscribe: vi.fn(() => () => {}),
+    updates: {
+      checkForUpdate,
+      downloadAndActivate,
+    },
+    preferences: {
+      listFavorites: vi.fn(async () => []),
+      listRecentSearches: vi.fn(async () => []),
+      listProductTombstones: vi.fn(async () => []),
+    },
+    openReader: vi.fn(async () => null),
+  };
+
+  render(
+    <MemoryRouter initialEntries={['/status']}>
+      <Bootstrap
+        env={{
+          VITE_RUNTIME_MODE: 'published',
+          VITE_PUBLISHED_DATASETS_ENDPOINT: 'https://fra.cloud.appwrite.io/v1',
+          VITE_APPWRITE_PROJECT_ID: 'intermed-dev',
+          VITE_APPWRITE_PUBLISHED_BUCKET_ID: 'published-datasets',
+          VITE_APPWRITE_DATABASE_ID: 'intermed-public',
+          VITE_APPWRITE_VERSIONS_TABLE_ID: 'dataset-versions',
+          VITE_APPWRITE_BUNDLES_TABLE_ID: 'dataset-bundles',
+        }}
+        localStore={localStore as never}
+        fetchLike={fetchSpy as never}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(downloadAndActivate).not.toHaveBeenCalled();
+  expect(checkForUpdate).not.toHaveBeenCalled();
+
+  const downloadButton = screen.getByRole('button', {
+    name: 'Download dataset',
+  });
+  expect(downloadButton).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Check for updates' }),
+  ).toBeVisible();
+
+  await userEvent.setup().click(downloadButton);
+  expect(downloadAndActivate).toHaveBeenCalledOnce();
+});
+
+it('renders no dataset download controls in mock mode', () => {
+  const state = { status: 'never-downloaded' as const };
+  const localStore = {
+    getState: vi.fn(() => state),
+    subscribe: vi.fn(() => () => {}),
+    updates: {
+      checkForUpdate: vi.fn(),
+      downloadAndActivate: vi.fn(),
+    },
+    preferences: {
+      listFavorites: vi.fn(async () => []),
+      listRecentSearches: vi.fn(async () => []),
+      listProductTombstones: vi.fn(async () => []),
+    },
+    openReader: vi.fn(async () => null),
+  };
+
+  render(
+    <MemoryRouter initialEntries={['/status']}>
+      <Bootstrap env={{}} localStore={localStore as never} />
+    </MemoryRouter>,
+  );
+
+  expect(
+    screen.queryByRole('button', { name: 'Download dataset' }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Check for updates' }),
+  ).not.toBeInTheDocument();
+});

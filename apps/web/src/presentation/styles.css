@@ -222,6 +222,42 @@ button {
   cursor: pointer;
   margin: 0.25rem 0.5rem 0.25rem 0;
 }
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dataset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.25rem 0 1.5rem;
+}
+.dataset-actions button {
+  margin: 0;
+  min-height: 44px;
+  padding: 0.55rem 1.25rem;
+  border-radius: 0.25rem;
+  font-weight: 650;
+}
+.dataset-action-primary {
+  color: #fff;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+}
+.dataset-action-primary:hover:not(:disabled) {
+  background: #06495a;
+  border-color: #06495a;
+}
+.dataset-action-secondary {
+  color: var(--accent);
+  background: #fff;
+  border: 1px solid var(--accent);
+}
+.dataset-action-secondary:hover:not(:disabled) {
+  background: #edf5f7;
+}
 
 .medication-search-page {
   max-width: 56rem;

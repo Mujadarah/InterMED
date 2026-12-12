@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
 import type {
   DatasetStateSource,
   DatasetUpdateState,
   LocalDatasetGeneration,
 } from '@intermed/domain';
+import type { DatasetUpdateActions } from '../application/services';
 import { DatasetStatus } from './DatasetStatus';
 
 afterEach(cleanup);
@@ -236,3 +238,158 @@ it('reacts to store changes and unsubscribes on unmount', () => {
   view.unmount();
   expect(listeners.size).toBe(0);
 });
+
+function enabledUpdates() {
+  const checkForUpdate = vi.fn(async (): Promise<DatasetUpdateState> => ({
+    status: 'never-downloaded',
+  }));
+  const downloadAndActivate = vi.fn(async (): Promise<DatasetUpdateState> => ({
+    status: 'never-downloaded',
+  }));
+  const actions: DatasetUpdateActions = {
+    enabled: true,
+    checkForUpdate,
+    downloadAndActivate,
+  };
+  return { actions, checkForUpdate, downloadAndActivate };
+}
+
+it('shows Download dataset and Check for updates for never-downloaded in published mode', async () => {
+  const { actions, checkForUpdate, downloadAndActivate } = enabledUpdates();
+  const user = userEvent.setup();
+  render(
+    <DatasetStatus
+      dataset={source({ status: 'never-downloaded' })}
+      updates={actions}
+    />,
+  );
+
+  await user.click(screen.getByRole('button', { name: 'Download dataset' }));
+  expect(downloadAndActivate).toHaveBeenCalledOnce();
+
+  await user.click(screen.getByRole('button', { name: 'Check for updates' }));
+  expect(checkForUpdate).toHaveBeenCalledOnce();
+});
+
+it('shows Check for updates for ready state in published mode', async () => {
+  const { actions, checkForUpdate } = enabledUpdates();
+  render(
+    <DatasetStatus
+      dataset={source({ status: 'ready', generation })}
+      updates={actions}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Check for updates' }));
+  expect(checkForUpdate).toHaveBeenCalledOnce();
+});
+
+it('shows Download update for update-available state in published mode', async () => {
+  const { actions, downloadAndActivate } = enabledUpdates();
+  render(
+    <DatasetStatus
+      dataset={source({
+        status: 'update-available',
+        generation,
+        candidate: {
+          generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+          version: 'synthetic-gamma',
+          publishedAt: null,
+        },
+      })}
+      updates={actions}
+    />,
+  );
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Download update' }));
+  expect(downloadAndActivate).toHaveBeenCalledOnce();
+});
+
+it('shows Re-download dataset for evicted state and removes dead-end copy in published mode', async () => {
+  const { actions, downloadAndActivate } = enabledUpdates();
+  render(
+    <DatasetStatus
+      dataset={source({
+        status: 'evicted',
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-beta',
+      })}
+      updates={actions}
+    />,
+  );
+  expect(screen.queryByText(/no re-download control/i)).not.toBeInTheDocument();
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Re-download dataset' }));
+  expect(downloadAndActivate).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [
+    'update-failed',
+    {
+      status: 'update-failed',
+      reason: 'bundle-unavailable',
+      generation,
+    } as DatasetUpdateState,
+  ],
+  [
+    'storage-quota',
+    {
+      status: 'storage-quota',
+      generation,
+    } as DatasetUpdateState,
+  ],
+] as const)(
+  'shows Retry download for %s state in published mode',
+  async (_label, state) => {
+    const { actions, downloadAndActivate } = enabledUpdates();
+    render(<DatasetStatus dataset={source(state)} updates={actions} />);
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Retry download' }));
+    expect(downloadAndActivate).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  [
+    'checking',
+    { status: 'checking', generation: null } as DatasetUpdateState,
+    'Checking for updates…',
+  ],
+  [
+    'downloading',
+    {
+      status: 'downloading',
+      generation: null,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+    'Downloading dataset…',
+  ],
+  [
+    'staging',
+    {
+      status: 'staging',
+      generation: null,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+    'Preparing dataset…',
+  ],
+] as const)(
+  'disables controls during %s state in published mode',
+  (_label, state, buttonName) => {
+    const { actions } = enabledUpdates();
+    render(<DatasetStatus dataset={source(state)} updates={actions} />);
+    expect(screen.getByRole('button', { name: buttonName })).toBeDisabled();
+  },
+);

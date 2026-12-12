@@ -1,5 +1,14 @@
-import { mockBootstrapProvider } from '@intermed/data-access';
-import type { DatasetStateSource } from '@intermed/domain';
+import {
+  createAppwritePublishedDatasetReader,
+  createHttpPublishedBundleLoader,
+  mockBootstrapProvider,
+  type BundleFetchLike,
+  type FetchLike,
+} from '@intermed/data-access';
+import type {
+  BootstrapInfoProvider,
+  DatasetStateSource,
+} from '@intermed/domain';
 import {
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
@@ -20,12 +29,23 @@ import {
   type PreferencesService,
   unavailablePreferencesService,
 } from './application/preferences';
-import { createServices } from './application/services';
+import {
+  createServices,
+  disabledDatasetUpdateActions,
+  type DatasetUpdateActions,
+} from './application/services';
 import { App } from './presentation/App';
 import { parseConfig } from './config';
 import type { AppConfig } from './config';
 import type { ShellController } from './application/shell';
 import { developmentShell } from './application/shell';
+
+const publishedBootstrapProvider: BootstrapInfoProvider = {
+  getInfo: () => ({
+    label: 'Published dataset mode',
+    referenceData: 'unavailable',
+  }),
+};
 
 /**
  * Composition root: the only production module allowed to construct the local
@@ -33,6 +53,7 @@ import { developmentShell } from './application/shell';
  * once per page and never downloads anything by itself.
  */
 let browserDataset: LocalDatasetStore | undefined;
+let browserDatasetKey: string | undefined;
 const medicationSearchServices = new WeakMap<
   LocalDatasetStore,
   MedicationSearchService
@@ -46,8 +67,88 @@ const preferencesServices = new WeakMap<
   PreferencesService
 >();
 
-function browserDatasetStore(): LocalDatasetStore {
-  browserDataset ??= createLocalDatasetStore();
+function defaultClientVersion(): string {
+  const version = import.meta.env['INTERMED_CLIENT_VERSION'];
+  return typeof version === 'string' && version.length > 0 ? version : '0.0.0';
+}
+
+function storeKeyFor(config: AppConfig, clientVersion: string): string {
+  if (config.mode !== 'published') return `mock:${clientVersion}`;
+  const {
+    endpoint,
+    projectId,
+    publishedBucketId,
+    databaseId,
+    versionsTableId,
+    bundlesTableId,
+  } = config.publishedDatasets;
+  return [
+    'published',
+    clientVersion,
+    endpoint,
+    projectId,
+    publishedBucketId,
+    databaseId,
+    versionsTableId,
+    bundlesTableId,
+  ].join('|');
+}
+
+function createStoreForConfig(
+  config: AppConfig,
+  clientVersion: string,
+  fetchImpl?: FetchLike & BundleFetchLike,
+): LocalDatasetStore {
+  if (config.mode !== 'published')
+    return createLocalDatasetStore({ clientVersion });
+  const transport =
+    fetchImpl ??
+    ((
+      url: string,
+      options?: {
+        readonly method?: 'GET';
+        readonly headers?: Readonly<Record<string, string>>;
+      },
+    ) => globalThis.fetch(url, options));
+  const {
+    endpoint,
+    projectId,
+    publishedBucketId,
+    databaseId,
+    versionsTableId,
+    bundlesTableId,
+  } = config.publishedDatasets;
+  const reader = createAppwritePublishedDatasetReader({
+    endpoint,
+    projectId,
+    databaseId,
+    versionsTableId,
+    bundlesTableId,
+    bundleBucketId: publishedBucketId,
+    fetchLike: transport,
+  });
+  const loader = createHttpPublishedBundleLoader({
+    projectId,
+    fetchLike: transport,
+  });
+  return createLocalDatasetStore({
+    reader,
+    loader,
+    clientVersion,
+  });
+}
+
+function browserDatasetStore(
+  config: AppConfig,
+  clientVersion: string,
+  fetchImpl?: FetchLike & BundleFetchLike,
+): LocalDatasetStore {
+  if (fetchImpl) return createStoreForConfig(config, clientVersion, fetchImpl);
+  const key = storeKeyFor(config, clientVersion);
+  if (!browserDataset || browserDatasetKey !== key) {
+    browserDataset = createStoreForConfig(config, clientVersion);
+    browserDatasetKey = key;
+  }
   return browserDataset;
 }
 
@@ -95,9 +196,22 @@ function preferencesFor(store: LocalDatasetStore): PreferencesService {
   return service;
 }
 
+function updateActionsFor(
+  config: AppConfig,
+  store: LocalDatasetStore | undefined,
+): DatasetUpdateActions {
+  if (config.mode !== 'published' || !store)
+    return disabledDatasetUpdateActions;
+  return {
+    enabled: true,
+    checkForUpdate: () => store.updates.checkForUpdate(),
+    downloadAndActivate: () => store.updates.downloadAndActivate(),
+  };
+}
+
 /**
- * Validate the public environment and render the shell with mock services.
- * Render a configuration alert when validation fails.
+ * Validate the public environment and render the shell with mock or published
+ * dataset services. Render a configuration alert when validation fails.
  * Use the supplied shell controller, defaulting to inert development actions.
  */
 export function Bootstrap({
@@ -107,6 +221,9 @@ export function Bootstrap({
   localStore: injectedLocalStore,
   medicationSearch,
   medicationDetail,
+  datasetUpdates: injectedDatasetUpdates,
+  clientVersion,
+  fetchLike,
 }: {
   env: Record<string, unknown>;
   shell?: ShellController;
@@ -114,6 +231,9 @@ export function Bootstrap({
   localStore?: LocalDatasetStore;
   medicationSearch?: MedicationSearchService;
   medicationDetail?: MedicationDetailService;
+  datasetUpdates?: DatasetUpdateActions;
+  clientVersion?: string;
+  fetchLike?: FetchLike & BundleFetchLike;
 }) {
   let config: AppConfig;
   try {
@@ -134,8 +254,12 @@ export function Bootstrap({
       </div>
     );
   }
+  const resolvedClientVersion = clientVersion ?? defaultClientVersion();
   const localStore =
-    injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());
+    injectedLocalStore ??
+    (dataset
+      ? undefined
+      : browserDatasetStore(config, resolvedClientVersion, fetchLike));
   const datasetSource = dataset ?? localStore!;
   const searchService =
     medicationSearch ??
@@ -150,16 +274,23 @@ export function Bootstrap({
   const preferencesService = localStore
     ? preferencesFor(localStore)
     : unavailablePreferencesService;
+  const datasetUpdates =
+    injectedDatasetUpdates ?? updateActionsFor(config, localStore);
+  const bootstrapProvider =
+    config.mode === 'published'
+      ? publishedBootstrapProvider
+      : mockBootstrapProvider;
   return (
     <App
       services={createServices(
         config,
-        mockBootstrapProvider,
+        bootstrapProvider,
         datasetSource,
         searchService,
         detailService,
         preferencesService,
         localStore ? LOCAL_DATASET_SCHEMA_GENERATION : null,
+        datasetUpdates,
       )}
       shell={shell}
     />

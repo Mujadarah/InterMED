@@ -29,6 +29,45 @@ export const cspDirectives: Record<string, string> = {
   'worker-src': "'self'",
 };
 
+export interface SecurityHeadersOptions {
+  /**
+   * Optional validated HTTPS origin for published dataset requests.
+   * Omitted in mock mode so `connect-src` remains `'self'`.
+   */
+  readonly connectOrigin?: string | undefined;
+}
+
+/** Validate that an optional CSP connect-src origin is a bare HTTPS origin. */
+function validateConnectOrigin(origin: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    throw new Error('Invalid CSP connect-src origin');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    parsed.origin !== origin
+  )
+    throw new Error('Invalid CSP connect-src origin');
+  return parsed.origin;
+}
+
+/** Build CSP directives, optionally appending one validated HTTPS connect-src origin. */
+export function buildCspDirectives(
+  options?: SecurityHeadersOptions,
+): Record<string, string> {
+  const connectOrigin = options?.connectOrigin
+    ? validateConnectOrigin(options.connectOrigin)
+    : undefined;
+  return {
+    ...cspDirectives,
+    'connect-src': connectOrigin ? `'self' ${connectOrigin}` : "'self'",
+  };
+}
+
 /** Directive order for serialization (insertion order of `cspDirectives`). */
 const directiveOrder = Object.keys(cspDirectives);
 
@@ -44,18 +83,32 @@ function serializeDirectives(
   return entries.join('; ');
 }
 
+/** Build the production `<meta http-equiv="Content-Security-Policy">` value. */
+export function buildMetaContentSecurityPolicy(
+  options?: SecurityHeadersOptions,
+): string {
+  return serializeDirectives(buildCspDirectives(options));
+}
+
+/** Build the `Content-Security-Policy` response header value. */
+export function buildHeaderContentSecurityPolicy(
+  options?: SecurityHeadersOptions,
+): string {
+  return serializeDirectives(buildCspDirectives(options), [
+    ['frame-ancestors', "'none'"],
+  ]);
+}
+
 /** Value for the production `<meta http-equiv="Content-Security-Policy">`. */
 export const metaContentSecurityPolicy: string =
-  serializeDirectives(cspDirectives);
+  buildMetaContentSecurityPolicy();
 
 /**
  * Value for the `Content-Security-Policy` response header: the meta policy
  * plus `frame-ancestors 'none'` (a meta CSP cannot carry `frame-ancestors`).
  */
-export const headerContentSecurityPolicy: string = serializeDirectives(
-  cspDirectives,
-  [['frame-ancestors', "'none'"]],
-);
+export const headerContentSecurityPolicy: string =
+  buildHeaderContentSecurityPolicy();
 
 /** Permissions denied in the `Permissions-Policy` header. */
 const deniedFeatures = [
@@ -76,9 +129,11 @@ export const permissionsPolicy: string = deniedFeatures
  * `/sw.js` carries the same CSP plus `Cache-Control: no-cache`
  * (see {@link buildSwSecurityHeaders}).
  */
-export function buildSecurityHeaders(): Record<string, string> {
+export function buildSecurityHeaders(
+  options?: SecurityHeadersOptions,
+): Record<string, string> {
   return {
-    'Content-Security-Policy': headerContentSecurityPolicy,
+    'Content-Security-Policy': buildHeaderContentSecurityPolicy(options),
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': permissionsPolicy,
     'X-Content-Type-Options': 'nosniff',
@@ -87,9 +142,11 @@ export function buildSecurityHeaders(): Record<string, string> {
 }
 
 /** Response headers for `/sw.js`: the shared set, with `Cache-Control` added. */
-export function buildSwSecurityHeaders(): Record<string, string> {
+export function buildSwSecurityHeaders(
+  options?: SecurityHeadersOptions,
+): Record<string, string> {
   return {
-    ...buildSecurityHeaders(),
+    ...buildSecurityHeaders(options),
     'Cache-Control': 'no-cache',
   };
 }
@@ -98,7 +155,7 @@ export function buildSwSecurityHeaders(): Record<string, string> {
  * Render `dist/_headers` in Netlify / Cloudflare Pages format: `/*` gets
  * every header, and `/sw.js` gets the same CSP plus `Cache-Control`.
  */
-export function renderHeadersFile(): string {
+export function renderHeadersFile(options?: SecurityHeadersOptions): string {
   const renderBlock = (
     path: string,
     headers: Record<string, string>,
@@ -109,19 +166,21 @@ export function renderHeadersFile(): string {
     return `${path}\n${lines.join('\n')}\n`;
   };
   return (
-    renderBlock('/*', buildSecurityHeaders()) +
-    renderBlock('/sw.js', buildSwSecurityHeaders())
+    renderBlock('/*', buildSecurityHeaders(options)) +
+    renderBlock('/sw.js', buildSwSecurityHeaders(options))
   );
 }
 
 /** Neutral manifest any edge or reverse proxy can consume. */
-export function buildSecurityHeadersManifest(): {
+export function buildSecurityHeadersManifest(
+  options?: SecurityHeadersOptions,
+): {
   routes: Array<{ path: string; headers: Record<string, string> }>;
 } {
   return {
     routes: [
-      { path: '/*', headers: buildSecurityHeaders() },
-      { path: '/sw.js', headers: buildSwSecurityHeaders() },
+      { path: '/*', headers: buildSecurityHeaders(options) },
+      { path: '/sw.js', headers: buildSwSecurityHeaders(options) },
     ],
   };
 }

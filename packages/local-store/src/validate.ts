@@ -163,6 +163,7 @@ const MANIFEST_REQUIRED_STRINGS = [
 export function checkManifest(
   candidate: PublishedDatasetManifest,
   dataset: string,
+  clientVersion: string = LOCAL_CLIENT_VERSION,
 ): DatasetUpdateFailureReason | null {
   const manifest: unknown = candidate;
   if (!isRecord(manifest)) return 'invalid-manifest';
@@ -195,7 +196,7 @@ export function checkManifest(
   const minimumClientVersion = manifest['minimumClientVersion'];
   if (
     typeof minimumClientVersion === 'string' &&
-    !isClientCompatible(minimumClientVersion)
+    !isClientCompatible(minimumClientVersion, clientVersion)
   )
     return 'incompatible-schema';
   return null;
@@ -231,6 +232,7 @@ const RECORD_COUNT_KEYS: Readonly<Record<string, true>> = {
 export async function checkBundle(
   manifest: PublishedDatasetManifest,
   bundleText: string,
+  clientVersion: string = LOCAL_CLIENT_VERSION,
 ): Promise<BundleValidation> {
   if (!isTransportChecksum(manifest.checksum))
     return { ok: false, reason: 'checksum-mismatch' };
@@ -268,7 +270,7 @@ export async function checkBundle(
   // ... and it gets the same compatibility treatment the manifest got.
   if (!SUPPORTED_MANIFEST_SCHEMA_VERSIONS.includes(version.schemaVersion))
     return { ok: false, reason: 'incompatible-schema' };
-  if (!isClientCompatible(version.minimumClientVersion))
+  if (!isClientCompatible(version.minimumClientVersion, clientVersion))
     return { ok: false, reason: 'incompatible-schema' };
   // Preserved data-quality notes do not reject a generation; everything else
   // `validateReferentialIntegrity` reports does (issue #12).

@@ -47,6 +47,7 @@ type StageOutcome =
 /** Everything the update pipeline needs from the rest of the store. */
 export interface PipelineDeps {
   readonly dataset: string;
+  readonly clientVersion?: string | undefined;
   readonly now: () => number;
   readonly reader?: PublishedDatasetReader | undefined;
   readonly loader?: PublishedBundleLoader | undefined;
@@ -158,7 +159,11 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     )
       return { ok: true, generationId };
     if (existing) await deps.retention.deleteGenerationRows(generationId);
-    const manifestProblem = checkManifest(manifest, deps.dataset);
+    const manifestProblem = checkManifest(
+      manifest,
+      deps.dataset,
+      deps.clientVersion,
+    );
     if (manifestProblem)
       return { ok: false, state: await deps.fail(manifestProblem) };
     const current = await deps.currentGenerationRecord();
@@ -169,7 +174,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       generation: currentGeneration,
       candidate,
     });
-    const bundle = await checkBundle(manifest, bundleText);
+    const bundle = await checkBundle(manifest, bundleText, deps.clientVersion);
     if (!bundle.ok) return { ok: false, state: await deps.fail(bundle.reason) };
     const rows: CatalogueRows = toCatalogueRows(generationId, bundle.snapshot);
     const record: GenerationRecord = {
@@ -405,7 +410,11 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     }
     if (result.status !== 'available')
       return { ok: false, state: await deps.fail('manifest-unavailable') };
-    const problem = checkManifest(result.value, deps.dataset);
+    const problem = checkManifest(
+      result.value,
+      deps.dataset,
+      deps.clientVersion,
+    );
     if (problem) return { ok: false, state: await deps.fail(problem) };
     await recordCheck();
     return { ok: true, manifest: result.value };

@@ -30,3 +30,9 @@ export type {
   FetchLikeOptions,
   FetchLikeResponse,
 } from './appwrite-published-dataset-reader';
+export { createHttpPublishedBundleLoader } from './http-published-bundle-loader';
+export type {
+  BundleFetchLike,
+  BundleFetchResponse,
+  HttpPublishedBundleLoaderOptions,
+} from './http-published-bundle-loader';
