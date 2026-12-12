@@ -54,8 +54,3 @@ export function parseEnvelope(req) {
   if (!OPERATION_ID_PATTERN.test(operationId)) return { ok: false };
   return { ok: true, operationId };
 }
-
-/** Whether the reference prefix is the publication kind. */
-export function isPublishReference(operationId) {
-  return operationId.startsWith('op-publish-');
-}

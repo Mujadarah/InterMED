@@ -30,9 +30,31 @@ function renderDiagnostics() {
   );
 }
 
+function getDiagnosticsReport() {
+  const region = screen.getByRole('region', { name: 'Diagnostics' });
+  const report = region.querySelector('pre.diagnostics-report');
+  if (!(report instanceof HTMLPreElement)) {
+    throw new Error(
+      'Expected pre.diagnostics-report inside Diagnostics region',
+    );
+  }
+  return report;
+}
+
+async function findDiagnosticsReport() {
+  const region = await screen.findByRole('region', { name: 'Diagnostics' });
+  const report = region.querySelector('pre.diagnostics-report');
+  if (!(report instanceof HTMLPreElement)) {
+    throw new Error(
+      'Expected pre.diagnostics-report inside Diagnostics region',
+    );
+  }
+  return report;
+}
+
 it('shows versions and review status while treating unavailable storage capabilities honestly', async () => {
   renderDiagnostics();
-  const report = await screen.findByLabelText('Diagnostics report');
+  const report = await findDiagnosticsReport();
   expect(report).toHaveTextContent('synthetic-ui-revision');
   expect(report).toHaveTextContent('Runtime mode: mock');
   expect(report).toHaveTextContent('Local-store supported schema version: 1');
@@ -57,9 +79,7 @@ it('copies the displayed plain text by keyboard and announces a polite confirmat
   const copy = await screen.findByRole('button', { name: 'Copy diagnostics' });
   copy.focus();
   await user.keyboard('{Enter}');
-  expect(writeText).toHaveBeenCalledWith(
-    screen.getByLabelText('Diagnostics report').textContent,
-  );
+  expect(writeText).toHaveBeenCalledWith(getDiagnosticsReport().textContent);
   expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
   expect(screen.getByRole('status')).toHaveTextContent('Diagnostics copied.');
 });
@@ -89,7 +109,7 @@ it.each(['missing', 'rejected'] as const)(
     expect(screen.getByRole('status')).not.toHaveTextContent(
       'PRIVATE_CLIPBOARD_ERROR',
     );
-    expect(screen.getByLabelText('Diagnostics report')).toBeVisible();
+    expect(getDiagnosticsReport()).toBeVisible();
   },
 );
 
@@ -189,7 +209,7 @@ it('updates the report when the existing dataset and shell subscriptions change'
       runtimeMode="mock"
     />,
   );
-  await screen.findByLabelText('Diagnostics report');
+  await findDiagnosticsReport();
   act(() => {
     state = { status: 'storage-restricted' };
     shellState = {
@@ -202,15 +222,11 @@ it('updates the report when the existing dataset and shell subscriptions change'
     datasetListener();
     shellListener();
   });
-  expect(screen.getByLabelText('Diagnostics report')).toHaveTextContent(
+  expect(getDiagnosticsReport()).toHaveTextContent(
     'Dataset update state: storage-restricted',
   );
-  expect(screen.getByLabelText('Diagnostics report')).toHaveTextContent(
-    'Shell version: new-shell',
-  );
-  expect(screen.getByLabelText('Diagnostics report')).toHaveTextContent(
-    'Shell using prior: true',
-  );
+  expect(getDiagnosticsReport()).toHaveTextContent('Shell version: new-shell');
+  expect(getDiagnosticsReport()).toHaveTextContent('Shell using prior: true');
 });
 
 it('shows storage estimate and persisted status from browser APIs', async () => {
@@ -225,4 +241,12 @@ it('shows storage estimate and persisted status from browser APIs', async () => 
   expect(
     await screen.findByText(/Storage usage \(bytes, origin estimate\): 2048/),
   ).toHaveTextContent('Storage persisted: true');
+});
+
+it('renders the diagnostics pre element without a prohibited aria-label inside the named Diagnostics region', async () => {
+  renderDiagnostics();
+  const region = await screen.findByRole('region', { name: 'Diagnostics' });
+  const report = getDiagnosticsReport();
+  expect(region).toContainElement(report);
+  expect(report).not.toHaveAttribute('aria-label');
 });

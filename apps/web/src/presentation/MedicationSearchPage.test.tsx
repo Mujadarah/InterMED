@@ -855,7 +855,7 @@ it.each([
   [
     'ready',
     { status: 'ready', generation } satisfies DatasetUpdateState,
-    'Enter a name, active ingredient, ATC code, or manufacturer to search.',
+    'Enter a name, active ingredient, ATC code, CIM code, or manufacturer to search.',
   ],
   [
     'checking',
@@ -1015,4 +1015,39 @@ it('continues searching the active generation while an update is available', asy
   expect(screen.getAllByRole('link', { name: /Open Fictivol/ })).toHaveLength(
     1,
   );
+});
+
+it('advertises CIM code in the search label and displays results matched by CIM code', async () => {
+  vi.useFakeTimers();
+  const search: MedicationSearchService = {
+    search: vi.fn(async (query: string) =>
+      query.trim().toLowerCase().startsWith('fict-cim-0001')
+        ? response([
+            candidate('SP-CIM', { cim: presentField('FICT-CIM-0001') }),
+          ])
+        : response([]),
+    ),
+  };
+  renderPage({ status: 'ready', generation }, search);
+
+  const input = screen.getByRole('searchbox', {
+    name: 'Search local medications by name, active ingredient, ATC code, CIM code, or manufacturer',
+  });
+  expect(input).toBeVisible();
+
+  fireEvent.change(input, { target: { value: 'FICT-CIM-0001' } });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+
+  expect(search.search).toHaveBeenCalledWith(
+    'FICT-CIM-0001',
+    expect.any(AbortSignal),
+  );
+  expect(screen.getByRole('status')).toHaveTextContent(
+    '1 medication candidate found.',
+  );
+  const link = screen.getByRole('link', { name: /Open Fictivol/ });
+  expect(link).toBeVisible();
+  expect(link).toHaveTextContent('FICT-CIM-0001');
 });
