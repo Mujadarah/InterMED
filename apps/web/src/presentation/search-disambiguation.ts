@@ -3,6 +3,7 @@ import type { MedicationSearchMatch } from '@intermed/domain';
 const NOT_PROVIDED = 'Not provided by source';
 
 export interface DisambiguatedSearchResult {
+  readonly hasNameCollision: boolean;
   readonly match: MedicationSearchMatch;
   readonly ingredients: string;
   readonly strength: string;
@@ -79,6 +80,10 @@ function countBy<T>(values: readonly T[], keyFor: (value: T) => string) {
 export function createDisambiguatedSearchResults(
   matches: readonly MedicationSearchMatch[],
 ): readonly DisambiguatedSearchResult[] {
+  const names = countBy(
+    matches,
+    (match) => match.record.product.commercialName,
+  );
   const rows: DisambiguatedSearchResult[] = matches.map((match) => {
     const record = match.record;
     const product = record.product;
@@ -87,6 +92,7 @@ export function createDisambiguatedSearchResults(
     );
     return {
       match,
+      hasNameCollision: (names.get(product.commercialName) ?? 0) > 1,
       ingredients: ingredientsFor(match),
       strength: fieldValue(product.strengthText),
       dosageForm: record.dosageFormName?.trim() || NOT_PROVIDED,
