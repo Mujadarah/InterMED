@@ -74,18 +74,26 @@ export { validateReferentialIntegrity } from './integrity';
 export type { AmbiguousIdentity, AmbiguousIdentityReason } from './identity';
 export { findAmbiguousIdentities, foldLegacyCedilla } from './identity';
 export type {
+  MedicationSearchIndexEntry,
   MedicationSearchRecord,
   MedicationSearchIndex,
   MedicationSearchMatch,
   MedicationSearchMatchRank,
   MedicationSearchPage,
+  SlimMedicationSearchIndex,
+  SlimMedicationSearchMatch,
+  SlimMedicationSearchPage,
 } from './medication-search';
 export {
   createMedicationSearchIndex,
+  createSlimMedicationSearchIndex,
   foldForMedicationSearch,
   MAX_MEDICATION_SEARCH_RESULTS,
+  normalizeFoldedSearchTerm,
   normalizeMedicationSearchQuery,
   searchMedicationIndex,
+  searchSlimMedicationIndex,
+  toMedicationSearchIndexEntry,
 } from './medication-search';
 export type { MedicationDetailEntityKind } from './medication-detail';
 export { MedicationDetailIntegrityError } from './medication-detail';

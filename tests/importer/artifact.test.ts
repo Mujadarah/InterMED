@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildImporterFunctionArtifact,
   deriveRuntimeLock,
+  resolveRuntimeDependencyPins,
 } from '../../scripts/build-importer-function.mjs';
 import {
   integrityDigest,
@@ -41,6 +42,23 @@ interface Lockfile {
   lockfileVersion?: number;
   packages: Record<string, LockEntry>;
 }
+
+function readExpectedZodVersion(): string {
+  const manifest = JSON.parse(
+    readFileSync(
+      resolve(process.cwd(), 'packages/data-access/package.json'),
+      'utf8',
+    ),
+  ) as { dependencies?: Record<string, string> };
+  const version = manifest.dependencies?.zod;
+  if (typeof version !== 'string' || version.length === 0) {
+    throw new Error('packages/data-access/package.json is missing a zod pin');
+  }
+  return version;
+}
+
+const expectedZodVersion = readExpectedZodVersion();
+const expectedZodTarballUrl = `https://registry.npmjs.org/zod/-/zod-${expectedZodVersion}.tgz`;
 
 function listFiles(directory: string): string[] {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
@@ -286,11 +304,11 @@ describe('importer function artifact', () => {
             ? {
                 '@intermed/domain': 'file:vendor/@intermed/domain',
                 '@intermed/importer': 'file:vendor/@intermed/importer',
-                zod: '4.6.7',
+                zod: expectedZodVersion,
               }
             : {
                 '@intermed/importer': 'file:vendor/@intermed/importer',
-                zod: '4.6.7',
+                zod: expectedZodVersion,
               },
         );
         expect(packageJson.dependencies).not.toHaveProperty('typescript');
@@ -375,11 +393,11 @@ describe('importer function artifact', () => {
         const { default: handler } = await import('./src/main.js');
         const { serializeCatalogue, deserializeCatalogue } = await import('@intermed/domain');
         const { validateSyntheticSource } = await import('@intermed/data-access');
-        const { generateCandidate } = await import('@intermed/importer');
+        const { stage } = await import('@intermed/importer');
         if (typeof serializeCatalogue !== 'function' ||
             typeof deserializeCatalogue !== 'function' ||
             typeof validateSyntheticSource !== 'function' ||
-            typeof generateCandidate !== 'function') throw new Error('public package import failed');
+            typeof stage !== 'function') throw new Error('public package import failed');
         const rejected = deserializeCatalogue('{"not":"a-catalogue"}');
         if (rejected.ok) throw new Error('expected fail-closed deserialize');
         const fictionalSnapshot = {
@@ -498,7 +516,7 @@ describe('importer function artifact', () => {
     writeFileSync(
       join(functionSourceDir, 'main.js'),
       [
-        "import { generateCandidate } from '@intermed/importer';",
+        "import { stage } from '@intermed/importer';",
         "import { readStoreDocument } from './appwrite-store.js';",
         '',
         'export default async ({ req, res }) => {',
@@ -506,7 +524,7 @@ describe('importer function artifact', () => {
         "    return res.json({ error: 'Method not allowed' }, 405);",
         '  }',
         '  const stored = readStoreDocument();',
-        '  return res.json({ stored, staged: generateCandidate() }, 200);',
+        '  return res.json({ stored, staged: typeof stage }, 200);',
         '};',
         '',
       ].join('\n'),
@@ -640,7 +658,7 @@ describe('importer function artifact', () => {
           readFileSync(join(artifact, 'package.json'), 'utf8'),
         ) as { main: string; dependencies: Record<string, string> };
         expect(packageJson.main).toBe('./src/main.js');
-        expect(packageJson.dependencies).toEqual({ zod: '4.6.7' });
+        expect(packageJson.dependencies).toEqual({ zod: expectedZodVersion });
 
         await installArtifactOffline(artifact);
 
@@ -739,7 +757,7 @@ describe('importer function artifact', () => {
         const packageJson = JSON.parse(
           readFileSync(join(artifact, 'package.json'), 'utf8'),
         ) as { dependencies: Record<string, string> };
-        expect(packageJson.dependencies).toEqual({ zod: '4.6.7' });
+        expect(packageJson.dependencies).toEqual({ zod: expectedZodVersion });
 
         await installArtifactOffline(artifact);
         const runner = join(artifact, '.dynamic-smoke-runner.mjs');
@@ -888,7 +906,7 @@ describe('importer function artifact', () => {
         expect(packageJson.dependencies).toEqual({
           '@intermed/domain': 'file:vendor/@intermed/domain',
           '@intermed/importer': 'file:vendor/@intermed/importer',
-          zod: '4.6.7',
+          zod: expectedZodVersion,
         });
 
         const lockText = readFileSync(
@@ -1005,7 +1023,7 @@ describe('derived runtime lock', () => {
     dependencies: {
       '@intermed/domain': 'file:vendor/@intermed/domain',
       '@intermed/importer': 'file:vendor/@intermed/importer',
-      zod: '4.6.7',
+      zod: expectedZodVersion,
     },
   };
   const vendorManifests = [
@@ -1026,8 +1044,8 @@ describe('derived runtime lock', () => {
     throw new Error('Test fixtures missing');
   }
   const zodRegistryEntry = {
-    version: '4.6.7',
-    resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
+    version: expectedZodVersion,
+    resolved: expectedZodTarballUrl,
     integrity: 'sha512-synthetic-zod-digest',
     dependencies: { 'synthetica-core': '1.2.3' },
     optionalDependencies: { 'fictivol-optional': '2.0.0' },
@@ -1088,8 +1106,8 @@ describe('derived runtime lock', () => {
       'vendor/@intermed/importer',
     ]);
     expect(lock.packages['node_modules/zod']).toEqual({
-      version: '4.6.7',
-      resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
+      version: expectedZodVersion,
+      resolved: expectedZodTarballUrl,
       integrity: 'sha512-synthetic-zod-digest',
     });
     expect(lock.packages['node_modules/synthetica-core']).toEqual({
@@ -1158,8 +1176,8 @@ describe('derived runtime lock', () => {
           packages: {
             ...rootLock.packages,
             'node_modules/zod': {
-              version: '4.6.7',
-              resolved: 'https://registry.npmjs.org/zod/-/zod-4.6.7.tgz',
+              version: expectedZodVersion,
+              resolved: expectedZodTarballUrl,
             },
           },
         },
@@ -1252,5 +1270,105 @@ describe('derived runtime lock', () => {
         ],
       }),
     ).toThrow(/missing vendored package/);
+  });
+});
+
+describe('manifest-derived runtime dependency pins', () => {
+  it('derives matching exact pins for any updated allow-listed version', () => {
+    expect(
+      resolveRuntimeDependencyPins({
+        dataAccessManifest: {
+          dependencies: {
+            '@intermed/domain': '0.0.0',
+            zod: '4.9.1',
+          },
+        },
+        webManifest: {
+          dependencies: {
+            '@intermed/data-access': '0.0.0',
+            react: '19.3.0',
+            zod: '4.9.1',
+          },
+        },
+      }),
+    ).toEqual({ zod: '4.9.1' });
+  });
+
+  it('fails closed on unapproved external packages in packages/data-access/package.json', () => {
+    expect(() =>
+      resolveRuntimeDependencyPins({
+        dataAccessManifest: {
+          dependencies: {
+            '@intermed/domain': '0.0.0',
+            zod: expectedZodVersion,
+            'unlisted-dependency-canary': '1.0.0',
+          },
+        },
+        webManifest: {
+          dependencies: {
+            zod: expectedZodVersion,
+          },
+        },
+      }),
+    ).toThrow(
+      /Unapproved external runtime dependency 'unlisted-dependency-canary'/,
+    );
+  });
+
+  it('fails closed on semver range prefixes in workspace manifests', () => {
+    for (const invalidSpec of [
+      `^${expectedZodVersion}`,
+      `~${expectedZodVersion}`,
+      '*',
+      `>=${expectedZodVersion}`,
+    ]) {
+      expect(() =>
+        resolveRuntimeDependencyPins({
+          dataAccessManifest: {
+            dependencies: { zod: invalidSpec },
+          },
+          webManifest: {
+            dependencies: { zod: expectedZodVersion },
+          },
+        }),
+      ).toThrow(/exact version pin/i);
+
+      expect(() =>
+        resolveRuntimeDependencyPins({
+          dataAccessManifest: {
+            dependencies: { zod: expectedZodVersion },
+          },
+          webManifest: {
+            dependencies: { zod: invalidSpec },
+          },
+        }),
+      ).toThrow(/exact version pin/i);
+    }
+  });
+
+  it('fails closed when packages/data-access and apps/web pins diverge', () => {
+    expect(() =>
+      resolveRuntimeDependencyPins({
+        dataAccessManifest: {
+          dependencies: { zod: expectedZodVersion },
+        },
+        webManifest: {
+          dependencies: { zod: '4.0.0' },
+        },
+      }),
+    ).toThrow(/Runtime pin mismatch/i);
+  });
+
+  it('fails closed when an allow-listed runtime dependency is missing', () => {
+    expect(() =>
+      resolveRuntimeDependencyPins({
+        dataAccessManifest: {
+          dependencies: { '@intermed/domain': '0.0.0' },
+        },
+        webManifest: {
+          dependencies: { zod: expectedZodVersion },
+        },
+      }),
+    ).toThrow(/Missing exact runtime pin/i);
   });
 });

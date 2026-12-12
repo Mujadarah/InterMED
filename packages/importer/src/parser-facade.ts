@@ -22,8 +22,6 @@ export const ENTITY_LIST_NAMES = [
   'regulatoryDocuments',
 ] as const;
 
-export type EntityListName = (typeof ENTITY_LIST_NAMES)[number];
-
 export const SUPPORTED_SNAPSHOT_FORMATS = [
   'anmdmr-synthetic',
   'anmdmr-nomenclator',

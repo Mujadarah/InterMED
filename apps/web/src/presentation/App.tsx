@@ -17,6 +17,11 @@ import { FavoritesPage } from './FavoritesPage';
 import { InteractionsPage } from './InteractionsPage';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
+import {
+  formatDocumentTitle,
+  resolveRouteTitle,
+  useDocumentTitle,
+} from './route-title';
 import { ShellStatus } from './ShellStatus';
 
 // Both route pages are heavy and not needed for the shell's first paint.
@@ -91,6 +96,38 @@ interface RouteErrorBoundaryState {
   failed: boolean;
 }
 
+function RouteTitleSync({ title }: { title: string }) {
+  useDocumentTitle(title);
+  return null;
+}
+
+function RouteErrorFallback({ reload }: { reload?: (() => void) | undefined }) {
+  useDocumentTitle(formatDocumentTitle('Page could not be loaded'));
+  return (
+    <section className="route-error" aria-labelledby="route-error-title">
+      <h1 id="route-error-title" tabIndex={-1}>
+        This page could not be loaded
+      </h1>
+      <p>
+        Part of this app is unavailable in this browser right now. Its files may
+        have been removed while you were offline. This is not a data problem and
+        nothing you were looking at was changed.
+      </p>
+      <p>
+        <button
+          type="button"
+          onClick={() => reloadPage(reload ?? defaultReload)}
+        >
+          Reload
+        </button>{' '}
+        <Link to="/status" tabIndex={0}>
+          Check development status
+        </Link>
+      </p>
+    </section>
+  );
+}
+
 /**
  * Recovery screen for a route whose chunk could not be loaded. `Suspense`
  * has no opinion about a rejected `import()`, so a failed lazy chunk used to
@@ -114,29 +151,7 @@ class Boundary extends Component<
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    return (
-      <section className="route-error" aria-labelledby="route-error-title">
-        <h1 id="route-error-title" tabIndex={-1}>
-          This page could not be loaded
-        </h1>
-        <p>
-          Part of this app is unavailable in this browser right now. Its files
-          may have been removed while you were offline. This is not a data
-          problem and nothing you were looking at was changed.
-        </p>
-        <p>
-          <button
-            type="button"
-            onClick={() => reloadPage(this.props.reload ?? defaultReload)}
-          >
-            Reload
-          </button>{' '}
-          <Link to="/status" tabIndex={0}>
-            Check development status
-          </Link>
-        </p>
-      </section>
-    );
+    return <RouteErrorFallback reload={this.props.reload} />;
   }
 }
 
@@ -228,6 +243,7 @@ export function App({
         </nav>
       </header>
       <main ref={main} id="content" tabIndex={-1}>
+        <RouteTitleSync title={resolveRouteTitle(pathname)} />
         <RouteFocusContext.Provider value={routeFocus}>
           <RouteErrorBoundary>
             <Suspense fallback={<RouteLoading />}>

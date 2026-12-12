@@ -7,13 +7,8 @@ import {
 } from '../security-headers.ts';
 
 /**
- * Emit host-agnostic security-header files into `dist` at build time.
- *
- * `dist/_headers` uses the Netlify / Cloudflare Pages format (`/*` gets
- * every header; `/sw.js` gets the same CSP plus `Cache-Control: no-cache`)
- * and `dist/security-headers.json` is a neutral manifest any edge or
- * reverse proxy can consume. Both are written after bundling and are
- * deliberately outside the precache list counted by `shell-build.ts`.
+ * Emit security-header files outside the public shell's precache list.
+ * Cloudflare Pages serves existing assets before its default SPA fallback.
  */
 export function securityHeadersBuild(): Plugin {
   let outputDirectory = '';

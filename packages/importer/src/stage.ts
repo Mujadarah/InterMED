@@ -358,8 +358,3 @@ export async function stage(req: StageRequest): Promise<StageResult> {
     issues: boundedIssues(issues),
   };
 }
-
-/** Reject the retired candidate API; callers must stage through private ports. */
-export function generateCandidate(): never {
-  throw new Error('generateCandidate is retired; use stage with private ports');
-}

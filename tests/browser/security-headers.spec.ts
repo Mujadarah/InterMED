@@ -20,13 +20,13 @@ function lowered(headers: Record<string, string>): Record<string, string> {
   );
 }
 
-test('serves the reviewed security headers on / and /sw.js', async ({
+test('serves the reviewed security headers on /, /status, /manifest.webmanifest, and /sw.js', async ({
   request,
 }) => {
   const server = await productionServer(undefined, { securityHeaders: true });
   try {
     const expected = buildSecurityHeaders();
-    for (const path of ['/', '/sw.js']) {
+    for (const path of ['/', '/status', '/manifest.webmanifest', '/sw.js']) {
       const response = await request.get(`${server.url}${path}`);
       expect(response.ok()).toBe(true);
       const headers = lowered(response.headers());
@@ -36,6 +36,14 @@ test('serves the reviewed security headers on / and /sw.js', async ({
     }
     expect(expected['Content-Security-Policy']).toBe(
       headerContentSecurityPolicy,
+    );
+    expect(expected['Strict-Transport-Security']).toBe(
+      'max-age=63072000; includeSubDomains; preload',
+    );
+    expect(expected['X-Frame-Options']).toBe('DENY');
+    const rootHtml = await (await request.get(`${server.url}/`)).text();
+    expect(rootHtml).toMatch(
+      /<meta[^>]*name="referrer"[^>]*content="no-referrer"[^>]*>/,
     );
     const sw = lowered((await request.get(`${server.url}/sw.js`)).headers());
     expect(sw['cache-control']).toBe('no-cache');

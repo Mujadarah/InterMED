@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -33,6 +40,7 @@ import { MedicationDetailPage } from './MedicationDetailPage';
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  globalThis.document.title = '';
 });
 
 function fixtureProduct(
@@ -743,4 +751,73 @@ it('focuses the heading when the read settles and focus was never moved', async 
   expect(
     screen.getByRole('heading', { name: 'Fictivol detail' }),
   ).toHaveFocus();
+});
+
+it('updates document.title across loading, success, empty commercialName, not-found, no-data and error states', async () => {
+  const read = pendingDetail();
+  renderPage(ready, { productDetail: read.productDetail });
+  expect(globalThis.document.title).toBe(
+    'Loading medication detail · InterMED · Development',
+  );
+
+  await act(async () => read.settle());
+  expect(globalThis.document.title).toBe(
+    'Fictivol detail · InterMED · Development',
+  );
+
+  cleanup();
+  const base = detail();
+  const unnamed: MedicationProductDetail = {
+    ...base,
+    product: { ...base.product, commercialName: '   ' },
+  };
+  renderPage(ready, { productDetail: vi.fn(async () => unnamed) });
+  expect(
+    await screen.findByRole('heading', { name: 'Not provided by source' }),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Medication detail · InterMED · Development',
+    ),
+  );
+
+  cleanup();
+  renderPage(ready, { productDetail: vi.fn(async () => null) });
+  expect(
+    await screen.findByRole('heading', { name: 'Product not found' }),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Product not found · InterMED · Development',
+    ),
+  );
+
+  cleanup();
+  renderPage(
+    { status: 'never-downloaded' },
+    { productDetail: vi.fn(async () => null) },
+  );
+  expect(
+    screen.getByRole('heading', { name: 'Medication detail is unavailable' }),
+  ).toBeVisible();
+  expect(globalThis.document.title).toBe(
+    'Medication detail unavailable · InterMED · Development',
+  );
+
+  cleanup();
+  renderPage(ready, {
+    productDetail: vi.fn(async () => {
+      throw new Error('synthetic detail read failure');
+    }),
+  });
+  expect(
+    await screen.findByRole('heading', {
+      name: 'Medication detail is temporarily unavailable',
+    }),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(globalThis.document.title).toBe(
+      'Medication detail unavailable · InterMED · Development',
+    ),
+  );
 });

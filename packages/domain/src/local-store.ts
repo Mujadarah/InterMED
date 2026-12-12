@@ -19,7 +19,10 @@ import type {
   MedicationProduct,
   RegulatoryDocument,
 } from './entities';
-import type { MedicationSearchRecord } from './medication-search';
+import type {
+  MedicationSearchIndexEntry,
+  MedicationSearchRecord,
+} from './medication-search';
 import type {
   ActiveIngredientId,
   DatasetVersionId,
@@ -212,6 +215,20 @@ export interface GenerationReader {
    * in-memory index; callers must not combine rows from another generation.
    */
   searchRecords(): Promise<readonly MedicationSearchRecord[]>;
+  /**
+   * Slim, pre-folded search index entries from this pinned generation only.
+   * Returns only stable product ids and folded search terms without retaining
+   * full product entities.
+   */
+  searchIndexEntries(): Promise<readonly MedicationSearchIndexEntry[]>;
+  /**
+   * Batch-hydrate at most `MAX_MEDICATION_SEARCH_RESULTS` product ids into
+   * complete search records inside one read-only transaction scoped to this
+   * pinned generation, preserving requested id order.
+   */
+  searchRecordsByIds(
+    productIds: readonly MedicationProductId[],
+  ): Promise<readonly MedicationSearchRecord[]>;
   /**
    * Release the retention pin this reader holds on its generation. Optional:
    * an unreleased pin only retains data longer, never less.

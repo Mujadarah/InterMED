@@ -4,10 +4,12 @@
  * lease; staged rows are invisible until one transaction switches the pointer.
  */
 import type {
+  DatasetRecordCounts,
   DatasetUpdateFailureReason,
   DatasetUpdatePipeline,
   DatasetUpdateState,
   LocalDatasetCandidate,
+  MedicationCatalogueSnapshot,
   PublishedBundleLoader,
   PublishedDatasetManifest,
   PublishedDatasetReader,
@@ -27,14 +29,27 @@ import {
   emptyMeta,
   scopedCatalogueTable,
   toLocalGeneration,
-  type CatalogueRows,
   type CatalogueStoreName,
   type GenerationRecord,
   type LocalDatasetDatabase,
 } from './schema';
 import { bundleByteLength } from './synthetic-bundle';
-import { toCatalogueRows } from './rows';
+import {
+  STORE_SNAPSHOT_COLLECTION,
+  projectStoreRowsSlice,
+  storeRowCount,
+} from './rows';
 import { checkBundle, checkManifest } from './validate';
+
+/** Maximum number of rows written in a single IndexedDB staging transaction. */
+export const STAGING_CHUNK_SIZE = 500;
+
+/** Yield one macrotask turn so UI input and writer-lease heartbeats can run. */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
 
 /** Outcome of one guarded staging write batch. */
 type StageWrite =
@@ -169,9 +184,20 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       generation: currentGeneration,
       candidate,
     });
-    const bundle = await checkBundle(manifest, bundleText);
-    if (!bundle.ok) return { ok: false, state: await deps.fail(bundle.reason) };
-    const rows: CatalogueRows = toCatalogueRows(generationId, bundle.snapshot);
+    let validated: Awaited<ReturnType<typeof checkBundle>> | null =
+      await checkBundle(manifest, bundleText);
+    if (!validated.ok)
+      return { ok: false, state: await deps.fail(validated.reason) };
+    const synthetic = validated.synthetic;
+    // Hold a shallow mutable view of the validated snapshot and drop the
+    // validation wrapper so each collection becomes eligible for GC as soon as
+    // its store finishes staging.
+    const workingSnapshot: {
+      -readonly [
+        K in keyof MedicationCatalogueSnapshot
+      ]: MedicationCatalogueSnapshot[K];
+    } = { ...validated.snapshot };
+    validated = null;
     const record: GenerationRecord = {
       generationId,
       dataset: manifest.dataset,
@@ -187,12 +213,12 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       // every store: published counts may be partial, completeness may not
       // (Greptile round 2 finding 3).
       recordCounts: Object.fromEntries(
-        Object.entries(RECORD_COUNT_COLLECTIONS).map(([key, name]) => [
+        Object.keys(RECORD_COUNT_COLLECTIONS).map((key) => [
           key,
-          rows[name].length,
+          workingSnapshot[key as keyof DatasetRecordCounts].length,
         ]),
       ),
-      synthetic: bundle.synthetic,
+      synthetic,
       status: 'staging',
       stagedAt: new Date(deps.now()).toISOString(),
       readyAt: null,
@@ -217,28 +243,67 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       if (created !== 'written')
         return { ok: false, state: await abortStaging(created) };
       for (const name of CATALOGUE_STORE_NAMES) {
-        const items = rows[name];
-        const written = await db.transaction(
-          'rw',
-          [db.writerLock, db.generations, catalogueTable(db, name)],
-          async (transaction): Promise<StageWrite> => {
-            const staged = await transaction.generations.get(generationId);
-            if (!staged) return 'cleared';
-            if (!(await lease.revalidate(transaction.writerLock)))
-              return 'lease-lost';
-            if (items.length > 0)
-              await scopedCatalogueTable(transaction, name).bulkPut(
-                items as unknown as { generationId: string; id: string }[],
-              );
-            return 'written';
-          },
-        );
-        if (written !== 'written')
-          return { ok: false, state: await abortStaging(written) };
+        const total = storeRowCount(workingSnapshot, name);
+        if (total === 0) {
+          const written = await db.transaction(
+            'rw',
+            [db.writerLock, db.generations, db.meta, catalogueTable(db, name)],
+            async (transaction): Promise<StageWrite> => {
+              const staged = await transaction.generations.get(generationId);
+              if (!staged) return 'cleared';
+              const meta = await transaction.meta.get('dataset-state');
+              if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
+              if (!(await lease.revalidate(transaction.writerLock)))
+                return 'lease-lost';
+              return 'written';
+            },
+          );
+          if (written !== 'written')
+            return { ok: false, state: await abortStaging(written) };
+        } else {
+          for (let offset = 0; offset < total; offset += STAGING_CHUNK_SIZE) {
+            const chunk = projectStoreRowsSlice(
+              generationId,
+              workingSnapshot,
+              name,
+              offset,
+              offset + STAGING_CHUNK_SIZE,
+            );
+            const written = await db.transaction(
+              'rw',
+              [
+                db.writerLock,
+                db.generations,
+                db.meta,
+                catalogueTable(db, name),
+              ],
+              async (transaction): Promise<StageWrite> => {
+                const staged = await transaction.generations.get(generationId);
+                if (!staged) return 'cleared';
+                const meta = await transaction.meta.get('dataset-state');
+                if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
+                if (!(await lease.revalidate(transaction.writerLock)))
+                  return 'lease-lost';
+                await scopedCatalogueTable(transaction, name).bulkPut(
+                  chunk as unknown as { generationId: string; id: string }[],
+                );
+                return 'written';
+              },
+            );
+            if (written !== 'written')
+              return { ok: false, state: await abortStaging(written) };
+            await yieldToEventLoop();
+          }
+        }
+        // Release the completed snapshot collection so GC can reclaim its
+        // entities before subsequent stores are projected.
+        const collectionKey = STORE_SNAPSHOT_COLLECTION[name];
+        (workingSnapshot as Record<string, readonly unknown[]>)[collectionKey] =
+          [];
         await deps.onStaged?.({
           generationId,
           store: name,
-          count: items.length,
+          count: total,
         });
       }
       // Completion marker (Greptile G3): only after every batch is written and

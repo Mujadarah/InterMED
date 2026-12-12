@@ -228,21 +228,31 @@ const RECORD_COUNT_KEYS: Readonly<Record<string, true>> = {
  * strand the whole pipeline in that state. `sha256TransportChecksum` stays
  * as it is and may reject; the handling belongs to this boundary (issue #12).
  */
+/**
+ * Encode bundle text once and compute its SHA-256 transport checksum in an
+ * isolated scope so the encoded byte buffer can be garbage-collected before
+ * JSON deserialization begins.
+ */
+async function computeTransportChecksum(
+  bundleText: string,
+): Promise<string | null> {
+  const bundleBytes = new TextEncoder().encode(bundleText);
+  try {
+    return await sha256TransportChecksum(bundleBytes);
+  } catch {
+    return null;
+  }
+}
+
 export async function checkBundle(
   manifest: PublishedDatasetManifest,
   bundleText: string,
 ): Promise<BundleValidation> {
   if (!isTransportChecksum(manifest.checksum))
     return { ok: false, reason: 'checksum-mismatch' };
-  const bundleBytes = new TextEncoder().encode(bundleText);
   // An unverifiable bundle is one whose checksum cannot be shown to match.
-  let transport: string;
-  try {
-    transport = await sha256TransportChecksum(bundleBytes);
-  } catch {
-    return { ok: false, reason: 'checksum-mismatch' };
-  }
-  if (transport !== manifest.checksum)
+  const transport = await computeTransportChecksum(bundleText);
+  if (transport === null || transport !== manifest.checksum)
     return { ok: false, reason: 'checksum-mismatch' };
   const decoded = deserializeCatalogue(bundleText);
   if (!decoded.ok) return { ok: false, reason: 'invalid-bundle' };
