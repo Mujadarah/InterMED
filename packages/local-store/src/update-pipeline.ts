@@ -33,11 +33,6 @@ import {
   type GenerationRecord,
   type LocalDatasetDatabase,
 } from './schema';
-import {
-  buildLookupMaps,
-  buildPersistedSearchIndex,
-  type SearchIndexLookupMaps,
-} from './search-index';
 import { bundleByteLength } from './synthetic-bundle';
 import {
   STORE_SNAPSHOT_COLLECTION,
@@ -159,36 +154,6 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     return deps.fail('local-data-cleared');
   }
 
-  async function writeGuardedBatch(
-    db: LocalDatasetDatabase,
-    storeName: CatalogueStoreName | 'searchEntries' | 'searchTokens',
-    chunk: readonly unknown[] | null,
-    generationId: string,
-    lease: WriterLease,
-    clearEpoch: number,
-  ): Promise<StageWrite> {
-    const table =
-      storeName === 'searchEntries'
-        ? db.searchEntries
-        : storeName === 'searchTokens'
-          ? db.searchTokens
-          : catalogueTable(db, storeName);
-    return db.transaction(
-      'rw',
-      [db.writerLock, db.generations, db.meta, table],
-      async (transaction): Promise<StageWrite> => {
-        const staged = await transaction.generations.get(generationId);
-        if (!staged) return 'cleared';
-        const meta = await transaction.meta.get('dataset-state');
-        if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
-        if (!(await lease.revalidate(transaction.writerLock)))
-          return 'lease-lost';
-        if (chunk) await transaction.table(storeName).bulkPut(chunk);
-        return 'written';
-      },
-    );
-  }
-
   async function stageUnlocked(
     manifest: PublishedDatasetManifest,
     bundleText: string,
@@ -275,17 +240,21 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       );
       if (created !== 'written')
         return { ok: false, state: await abortStaging(created) };
-      let searchMaps: SearchIndexLookupMaps | null = null;
       for (const name of CATALOGUE_STORE_NAMES) {
         const total = storeRowCount(workingSnapshot, name);
         if (total === 0) {
-          const written = await writeGuardedBatch(
-            db,
-            name,
-            null,
-            generationId,
-            lease,
-            clearEpoch,
+          const written = await db.transaction(
+            'rw',
+            [db.writerLock, db.generations, db.meta, catalogueTable(db, name)],
+            async (transaction): Promise<StageWrite> => {
+              const staged = await transaction.generations.get(generationId);
+              if (!staged) return 'cleared';
+              const meta = await transaction.meta.get('dataset-state');
+              if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
+              if (!(await lease.revalidate(transaction.writerLock)))
+                return 'lease-lost';
+              return 'written';
+            },
           );
           if (written !== 'written')
             return { ok: false, state: await abortStaging(written) };
@@ -298,70 +267,37 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
               offset,
               offset + STAGING_CHUNK_SIZE,
             );
-            const written = await writeGuardedBatch(
-              db,
-              name,
-              chunk,
-              generationId,
-              lease,
-              clearEpoch,
+            const written = await db.transaction(
+              'rw',
+              [
+                db.writerLock,
+                db.generations,
+                db.meta,
+                catalogueTable(db, name),
+              ],
+              async (transaction): Promise<StageWrite> => {
+                const staged = await transaction.generations.get(generationId);
+                if (!staged) return 'cleared';
+                const meta = await transaction.meta.get('dataset-state');
+                if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
+                if (!(await lease.revalidate(transaction.writerLock)))
+                  return 'lease-lost';
+                await scopedCatalogueTable(transaction, name).bulkPut(
+                  chunk as unknown as { generationId: string; id: string }[],
+                );
+                return 'written';
+              },
             );
             if (written !== 'written')
               return { ok: false, state: await abortStaging(written) };
             await yieldToEventLoop();
           }
         }
-        if (name === 'ingredients') {
-          searchMaps = buildLookupMaps(
-            workingSnapshot.manufacturers,
-            workingSnapshot.atcCodes,
-            workingSnapshot.activeIngredients,
-          );
-          workingSnapshot.manufacturers = [];
-          workingSnapshot.atcCodes = [];
-          workingSnapshot.activeIngredients = [];
-        } else if (name === 'productIngredients') {
-          const builtIndex = buildPersistedSearchIndex(
-            generationId,
-            workingSnapshot.products,
-            workingSnapshot.medicationIngredients,
-            searchMaps!,
-          );
-          workingSnapshot.products = [];
-          workingSnapshot.medicationIngredients = [];
-          searchMaps = null;
-          for (const [storeName, rows] of [
-            ['searchEntries', builtIndex.entryBlocks],
-            ['searchTokens', builtIndex.tokenRows],
-          ] as const) {
-            for (
-              let offset = 0;
-              offset < rows.length;
-              offset += STAGING_CHUNK_SIZE
-            ) {
-              const outcome = await writeGuardedBatch(
-                db,
-                storeName,
-                rows.slice(offset, offset + STAGING_CHUNK_SIZE),
-                generationId,
-                lease,
-                clearEpoch,
-              );
-              if (outcome !== 'written')
-                return { ok: false, state: await abortStaging(outcome) };
-              await yieldToEventLoop();
-            }
-          }
-        } else if (
-          name !== 'manufacturers' &&
-          name !== 'atcCodes' &&
-          name !== 'products'
-        ) {
-          const collectionKey = STORE_SNAPSHOT_COLLECTION[name];
-          (workingSnapshot as Record<string, readonly unknown[]>)[
-            collectionKey
-          ] = [];
-        }
+        // Release the completed snapshot collection so GC can reclaim its
+        // entities before subsequent stores are projected.
+        const collectionKey = STORE_SNAPSHOT_COLLECTION[name];
+        (workingSnapshot as Record<string, readonly unknown[]>)[collectionKey] =
+          [];
         await deps.onStaged?.({
           generationId,
           store: name,

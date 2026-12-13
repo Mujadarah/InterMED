@@ -4,16 +4,10 @@ import Dexie from 'dexie';
 import { readOnDiskSchema } from './introspect';
 import { attachConnectionLifecycle } from './lifecycle';
 import { openSchemaUpgradeProbe } from './probe';
-import {
-  LOCAL_DATASET_SCHEMA_GENERATION,
-  LOCAL_DATASET_SCHEMA_V1,
-  LocalDatasetDatabase,
-} from './schema';
-import { deserializeCatalogue } from '@intermed/domain';
-import { foldFieldForIndex, foldForIndex } from './fold';
-import { bundle, testDatabase, testStore, uniqueName } from './test-support';
+import { LocalDatasetDatabase } from './schema';
+import { bundle, testStore, uniqueName } from './test-support';
 
-it('migrates a v2 database to v3 probe with favorites and keeps the active generation', async () => {
+it('migrates a v1 database with favorites and keeps the active generation', async () => {
   const name = uniqueName();
   const store = testStore({ name });
   const alpha = await bundle('alpha');
@@ -32,7 +26,7 @@ it('migrates a v2 database to v3 probe with favorites and keeps the active gener
   const upgraded = await openSchemaUpgradeProbe(name);
   try {
     expect(upgraded.status).toBe('upgraded');
-    expect(upgraded.schemaGeneration).toBe(3);
+    expect(upgraded.schemaGeneration).toBe(2);
     expect(upgraded.favorites).toMatchObject([
       {
         productId: alpha.productIds['SP-FICTIVOL'],
@@ -70,7 +64,7 @@ it('refuses a newer on-disk schema and leaves its data untouched', async () => {
 
   const inspected = await openSchemaUpgradeProbe(name);
   try {
-    expect(inspected.schemaGeneration).toBe(3);
+    expect(inspected.schemaGeneration).toBe(2);
     expect(inspected.favorites).toHaveLength(1);
     expect(inspected.activeGenerationId).toBe(alpha.generationId);
   } finally {
@@ -235,178 +229,4 @@ it('reports a failed startup write and lets a later open retry', async () => {
   // again and succeeds.
   await store.open();
   expect(store.getState()).toMatchObject({ status: 'never-downloaded' });
-});
-
-async function seedLegacyV1Database(
-  name: string,
-  alpha: Awaited<ReturnType<typeof bundle>>,
-): Promise<void> {
-  const decoded = deserializeCatalogue(alpha.text);
-  if (!decoded.ok) throw new Error('Expected synthetic bundle to deserialize');
-  const { snapshot } = decoded;
-  const genId = alpha.generationId;
-
-  const v1 = new Dexie(name);
-  v1.version(1).stores(LOCAL_DATASET_SCHEMA_V1);
-  await v1.open();
-  await v1.table('meta').put({
-    key: 'dataset-state',
-    schemaGeneration: 1,
-    activeGenerationId: genId,
-    previousGenerationId: null,
-    lastSuccessfulCheckAt: null,
-    updateStatus: 'idle',
-    failureReason: null,
-    reconciledGenerationId: genId,
-    reconciledAt: '2026-06-01T00:00:00.000Z',
-  });
-  await v1.table('generations').put({
-    generationId: genId,
-    dataset: alpha.dataset,
-    version: alpha.manifest.version,
-    schemaVersion: alpha.manifest.schemaVersion,
-    sourceIds: alpha.manifest.sourceIds,
-    publishedAt: alpha.manifest.publishedAt,
-    importedAt: alpha.manifest.importedAt,
-    downloadedAt: '2026-06-01T00:00:00.000Z',
-    checksum: alpha.manifest.checksum,
-    coverage: alpha.manifest.coverage,
-    recordCounts: alpha.manifest.recordCounts,
-    synthetic: true,
-    status: 'ready',
-    stagedAt: '2026-06-01T00:00:00.000Z',
-    readyAt: '2026-06-01T00:00:00.000Z',
-    lastUsedAt: '2026-06-01T00:00:00.000Z',
-  });
-  await v1.table('sources').bulkPut(
-    snapshot.dataSources.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-    })),
-  );
-  await v1.table('datasetVersions').bulkPut(
-    snapshot.datasetVersions.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-    })),
-  );
-  await v1.table('products').bulkPut(
-    snapshot.products.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      nameFolded: foldForIndex(entity.commercialName),
-      dciFolded: foldFieldForIndex(entity.originalDciText),
-      status: entity.status,
-      atcKeys: entity.atcCodeIds.map((atcId) => `${genId}\u001f${atcId}`),
-    })),
-  );
-  await v1.table('ingredients').bulkPut(
-    snapshot.activeIngredients.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      nameFolded: foldForIndex(entity.preferredName),
-      dciFolded: foldFieldForIndex(entity.dci),
-    })),
-  );
-  await v1.table('productIngredients').bulkPut(
-    snapshot.medicationIngredients.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      productId: entity.productId,
-      ingredientIdValue:
-        entity.ingredientId.status === 'present'
-          ? entity.ingredientId.value
-          : null,
-    })),
-  );
-  await v1.table('atcCodes').bulkPut(
-    snapshot.atcCodes.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      code: entity.code,
-    })),
-  );
-  await v1.table('dosageForms').bulkPut(
-    snapshot.dosageForms.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      nameFolded: foldForIndex(entity.displayName),
-    })),
-  );
-  await v1.table('manufacturers').bulkPut(
-    snapshot.manufacturers.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      nameFolded: foldForIndex(entity.name),
-    })),
-  );
-  await v1.table('holders').bulkPut(
-    snapshot.marketingAuthorizationHolders.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      nameFolded: foldForIndex(entity.name),
-    })),
-  );
-  await v1.table('documents').bulkPut(
-    snapshot.regulatoryDocuments.map((entity) => ({
-      generationId: genId,
-      id: entity.id,
-      entity,
-      productId: entity.productId,
-      type: entity.type,
-    })),
-  );
-  await v1.table('favorites').put({
-    productId: alpha.productIds['SP-FICTIVOL']!,
-    createdAt: '2026-06-01T00:00:00.000Z',
-    lastKnownDisplayName: 'Fictivol alpha',
-    lastKnownDatasetVersionId: genId,
-    status: 'available',
-  });
-  v1.close();
-}
-
-it('migrates a real schema v1 database to v2, preserving data and falling back cleanly', async () => {
-  const name = uniqueName('intermed-v1-to-v2');
-  const alpha = await bundle('alpha');
-  await seedLegacyV1Database(name, alpha);
-
-  const migrated = testStore({ name });
-  await migrated.open();
-  try {
-    expect(migrated.getState()).toMatchObject({
-      status: 'ready',
-      generation: { generationId: alpha.generationId },
-    });
-    expect(await migrated.preferences.listFavorites()).toMatchObject([
-      { productId: alpha.productIds['SP-FICTIVOL'], status: 'available' },
-    ]);
-    const reader = (await migrated.openReader())!;
-    try {
-      // Legacy v1 generation has no persisted token index -> returns null for fallback.
-      expect(await reader.searchPersistedIndex?.('fictivol')).toBeNull();
-      expect(await reader.searchIndexEntries()).toHaveLength(2);
-    } finally {
-      reader.release();
-    }
-    const db = await testDatabase(name);
-    try {
-      expect((await db.meta.get('dataset-state'))?.schemaGeneration).toBe(
-        LOCAL_DATASET_SCHEMA_GENERATION,
-      );
-    } finally {
-      db.close();
-    }
-  } finally {
-    migrated.close();
-  }
 });

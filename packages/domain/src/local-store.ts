@@ -22,7 +22,6 @@ import type {
 import type {
   MedicationSearchIndexEntry,
   MedicationSearchRecord,
-  SlimMedicationSearchPage,
 } from './medication-search';
 import type {
   ActiveIngredientId,
@@ -222,16 +221,6 @@ export interface GenerationReader {
    * full product entities.
    */
   searchIndexEntries(): Promise<readonly MedicationSearchIndexEntry[]>;
-  /**
-   * Query the generation's persisted search token index directly without
-   * loading all entries into memory. Returns null when this generation has no
-   * persisted token index (for example, a legacy schema generation 1 dataset
-   * upgraded offline), allowing callers to fall back to `searchIndexEntries`.
-   */
-  searchPersistedIndex?(
-    query: string,
-    limit?: number,
-  ): Promise<SlimMedicationSearchPage | null>;
   /**
    * Batch-hydrate at most `MAX_MEDICATION_SEARCH_RESULTS` product ids into
    * complete search records inside one read-only transaction scoped to this

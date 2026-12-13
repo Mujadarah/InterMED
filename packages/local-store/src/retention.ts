@@ -16,19 +16,20 @@ import type {
 import {
   MAX_MEDICATION_SEARCH_RESULTS,
   MedicationDetailIntegrityError,
+  normalizeFoldedSearchTerm,
+  normalizeMedicationSearchQuery,
   type MedicationDetailEntityKind,
 } from '@intermed/domain';
-import Dexie, { type Table, type Transaction } from 'dexie';
+import Dexie, { type Transaction } from 'dexie';
 import { foldForIndex } from './fold';
 import type { MaintenanceTask } from './maintenance';
 import type { DatasetWriterLock } from './locks';
 import { atcKey } from './rows';
 import {
   CATALOGUE_STORE_NAMES,
-  SEARCH_INDEX_STORE_NAMES,
+  catalogueTable,
   catalogueTables,
   scopedCatalogueTable,
-  searchIndexTables,
   RECORD_COUNT_COLLECTIONS,
   toLocalGeneration,
   type AnyCatalogueTable,
@@ -39,11 +40,6 @@ import {
   type ProductIngredientRow,
   type RowKey,
 } from './schema';
-import {
-  buildLookupMaps,
-  buildSearchEntries,
-  queryPersistedSearchIndex,
-} from './search-index';
 
 /**
  * One stored row of a pinned, published generation, or a fail-closed
@@ -167,8 +163,6 @@ export function createRetention(deps: RetentionDeps): Retention {
     // The pinned generation is immutable. Reuse display strings from the cold
     // scan without retaining product, ingredient or relationship entities.
     let namesByProduct: Map<MedicationProductId, readonly string[]> | undefined;
-    const byGen = <T>(table: Table<T>) =>
-      table.where('generationId').equals(generationId).toArray();
     return {
       generationId,
       generation,
@@ -376,12 +370,30 @@ export function createRetention(deps: RetentionDeps): Retention {
                 dosageForms,
                 manufacturers,
               ] = await Promise.all([
-                byGen(db.products),
-                byGen(db.ingredients),
-                byGen(db.productIngredients),
-                byGen(db.atcCodes),
-                byGen(db.dosageForms),
-                byGen(db.manufacturers),
+                db.products
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.ingredients
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.productIngredients
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.atcCodes
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.dosageForms
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
+                db.manufacturers
+                  .where('generationId')
+                  .equals(generationId)
+                  .toArray(),
               ]);
               const ingredientById = new Map(
                 ingredients.map((row) => [row.id, row.entity]),
@@ -434,21 +446,40 @@ export function createRetention(deps: RetentionDeps): Retention {
             async () => {
               const [products, ingredients, links, atcCodes, manufacturers] =
                 await Promise.all([
-                  byGen(db.products),
-                  byGen(db.ingredients),
-                  byGen(db.productIngredients),
-                  byGen(db.atcCodes),
-                  byGen(db.manufacturers),
+                  db.products
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.ingredients
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.productIngredients
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.atcCodes
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
+                  db.manufacturers
+                    .where('generationId')
+                    .equals(generationId)
+                    .toArray(),
                 ]);
 
               const ingredientsForDisplay = new Map(
                 ingredients.map((row) => [row.id, row.entity]),
               );
-              const maps = buildLookupMaps(
-                manufacturers.map((row) => row.entity),
-                atcCodes.map((row) => row.entity),
-                ingredients.map((row) => row.entity),
-              );
+              const ingredientTermsById = new Map<string, readonly string[]>();
+              for (const row of ingredients) {
+                const terms: string[] = [];
+                const preferred = normalizeFoldedSearchTerm(row.nameFolded);
+                if (preferred) terms.push(preferred);
+                const dci = normalizeFoldedSearchTerm(row.dciFolded);
+                if (dci && dci !== preferred) terms.push(dci);
+                ingredientTermsById.set(row.id, terms);
+              }
 
               const linksByProduct = new Map<string, ProductIngredientRow[]>();
               for (const link of links) {
@@ -456,35 +487,91 @@ export function createRetention(deps: RetentionDeps): Retention {
                 if (productLinks) productLinks.push(link);
                 else linksByProduct.set(link.productId, [link]);
               }
-              for (const row of products) {
+
+              const atcById = new Map<string, string>();
+              for (const row of atcCodes) {
+                const folded = normalizeMedicationSearchQuery(row.code);
+                if (folded) atcById.set(row.id, folded);
+              }
+
+              const manufacturerById = new Map<string, string>();
+              for (const row of manufacturers) {
+                const folded = normalizeFoldedSearchTerm(row.nameFolded);
+                if (folded) manufacturerById.set(row.id, folded);
+              }
+
+              const foldedSourceTextCache = new Map<string, string>();
+              const foldSourceText = (raw: string): string => {
+                const cached = foldedSourceTextCache.get(raw);
+                if (cached !== undefined) return cached;
+                const folded = normalizeMedicationSearchQuery(raw);
+                foldedSourceTextCache.set(raw, folded);
+                return folded;
+              };
+
+              const textTerms = new Set<string>();
+              const atcTerms = new Set<string>();
+              return products.map((row) => {
+                textTerms.clear();
+                atcTerms.clear();
+                const product = row.entity;
+                const productLinks = linksByProduct.get(row.id) ?? [];
                 names.set(
-                  row.entity.id,
+                  product.id,
                   searchIngredientNames(
-                    row.entity,
-                    linksByProduct.get(row.id) ?? [],
+                    product,
+                    productLinks,
                     ingredientsForDisplay,
                   ),
                 );
-              }
-              return buildSearchEntries(
-                products.map((row) => row.entity),
-                links.map((link) => link.entity),
-                maps,
-              );
+                const foldedCommercialName = normalizeFoldedSearchTerm(
+                  row.nameFolded,
+                );
+                textTerms.add(foldedCommercialName);
+                textTerms.add(normalizeFoldedSearchTerm(row.dciFolded));
+
+                for (const link of productLinks) {
+                  const sourceText = link.entity.sourceIngredientText;
+                  if (sourceText) textTerms.add(foldSourceText(sourceText));
+                  if (link.ingredientIdValue === null) continue;
+                  const terms =
+                    ingredientTermsById.get(link.ingredientIdValue) ?? [];
+                  for (const term of terms) textTerms.add(term);
+                }
+
+                for (const manufacturerId of product.manufacturerIds) {
+                  const term = manufacturerById.get(manufacturerId);
+                  if (term) textTerms.add(term);
+                }
+                textTerms.delete('');
+
+                for (const atcId of product.atcCodeIds) {
+                  const code = atcById.get(atcId);
+                  if (code) atcTerms.add(code);
+                }
+
+                const cimTerms: string[] = [];
+                if (product.cim.status === 'present') {
+                  const foldedCim = normalizeMedicationSearchQuery(
+                    product.cim.value,
+                  );
+                  if (foldedCim) cimTerms.push(foldedCim);
+                }
+
+                return {
+                  productId: product.id,
+                  foldedCommercialName,
+                  textTerms: [...textTerms],
+                  atcTerms: [...atcTerms],
+                  cimTerms,
+                };
+              });
             },
           ),
         );
         if (!released) namesByProduct = names;
         return entries;
       },
-      searchPersistedIndex: async (query, limit) =>
-        queryPersistedSearchIndex(
-          deps.requireDatabase(),
-          generationId,
-          query,
-          limit,
-          record.recordCounts['products'],
-        ),
       searchRecordsByIds: async (
         productIds: readonly MedicationProductId[],
       ): Promise<readonly MedicationSearchRecord[]> => {
@@ -551,45 +638,59 @@ export function createRetention(deps: RetentionDeps): Retention {
                   manufacturerIds.add(id);
               }
 
-              const getByIds = <T>(
-                table: Table<T, RowKey>,
-                ids: ReadonlySet<string>,
-              ) =>
-                ids.size > 0
-                  ? table.bulkGet(
-                      [...ids].map((id): RowKey => [generationId, id]),
-                    )
-                  : Promise.resolve([]);
               const [
                 ingredientRows,
                 atcRows,
                 dosageFormRows,
                 manufacturerRows,
               ] = await Promise.all([
-                getByIds(db.ingredients, ingredientIds),
-                getByIds(db.atcCodes, atcIds),
-                getByIds(db.dosageForms, dosageFormIds),
-                getByIds(db.manufacturers, manufacturerIds),
+                ingredientIds.size > 0
+                  ? db.ingredients.bulkGet(
+                      [...ingredientIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
+                atcIds.size > 0
+                  ? db.atcCodes.bulkGet(
+                      [...atcIds].map((id): RowKey => [generationId, id]),
+                    )
+                  : Promise.resolve([]),
+                dosageFormIds.size > 0
+                  ? db.dosageForms.bulkGet(
+                      [...dosageFormIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
+                manufacturerIds.size > 0
+                  ? db.manufacturers.bulkGet(
+                      [...manufacturerIds].map((id): RowKey => [
+                        generationId,
+                        id,
+                      ]),
+                    )
+                  : Promise.resolve([]),
               ]);
 
-              const toMap = <T extends { id: string }, V>(
-                rows: readonly (T | undefined)[],
-                pick: (row: T) => V,
-              ): Map<string, V> => {
-                const map = new Map<string, V>();
-                for (const row of rows) if (row) map.set(row.id, pick(row));
-                return map;
-              };
-              const ingredientById = toMap(ingredientRows, (r) => r.entity);
-              const atcById = toMap(atcRows, (r) => r.entity.code);
-              const dosageFormById = toMap(
-                dosageFormRows,
-                (r) => r.entity.displayName,
-              );
-              const manufacturerById = toMap(
-                manufacturerRows,
-                (r) => r.entity.name,
-              );
+              const ingredientById = new Map<string, ActiveIngredient>();
+              for (const row of ingredientRows) {
+                if (row) ingredientById.set(row.id, row.entity);
+              }
+              const atcById = new Map<string, string>();
+              for (const row of atcRows) {
+                if (row) atcById.set(row.id, row.entity.code);
+              }
+              const dosageFormById = new Map<string, string>();
+              for (const row of dosageFormRows) {
+                if (row) dosageFormById.set(row.id, row.entity.displayName);
+              }
+              const manufacturerById = new Map<string, string>();
+              for (const row of manufacturerRows) {
+                if (row) manufacturerById.set(row.id, row.entity.name);
+              }
 
               const records: MedicationSearchRecord[] = [];
               for (const id of requestedIds) {
@@ -724,8 +825,11 @@ export function createRetention(deps: RetentionDeps): Retention {
 
   async function deleteGenerationRows(generationId: string): Promise<void> {
     const db = deps.requireDatabase();
-    for (const name of [...CATALOGUE_STORE_NAMES, ...SEARCH_INDEX_STORE_NAMES])
-      await db.table(name).where('generationId').equals(generationId).delete();
+    for (const name of CATALOGUE_STORE_NAMES)
+      await catalogueTable(db, name)
+        .where('generationId')
+        .equals(generationId)
+        .delete();
     await db.generations.delete(generationId);
   }
 
@@ -734,9 +838,8 @@ export function createRetention(deps: RetentionDeps): Retention {
     transaction: Transaction,
     generationId: string,
   ): Promise<void> {
-    for (const name of [...CATALOGUE_STORE_NAMES, ...SEARCH_INDEX_STORE_NAMES])
-      await transaction
-        .table(name)
+    for (const name of CATALOGUE_STORE_NAMES)
+      await scopedCatalogueTable(transaction, name)
         .where('generationId')
         .equals(generationId)
         .delete();
@@ -775,12 +878,7 @@ export function createRetention(deps: RetentionDeps): Retention {
       // generation it targets (Greptile review fix G2).
       const deleted = await db.transaction(
         'rw',
-        [
-          db.generations,
-          db.meta,
-          ...catalogueTables(db),
-          ...searchIndexTables(db),
-        ],
+        [db.generations, db.meta, ...catalogueTables(db)],
         async (transaction) => {
           const current = await transaction.meta.get('dataset-state');
           if (current?.activeGenerationId === record.generationId) return false;
@@ -832,12 +930,7 @@ export function createRetention(deps: RetentionDeps): Retention {
       for (const record of leftovers) {
         await db.transaction(
           'rw',
-          [
-            db.generations,
-            db.meta,
-            ...catalogueTables(db),
-            ...searchIndexTables(db),
-          ],
+          [db.generations, db.meta, ...catalogueTables(db)],
           async (transaction) => {
             const current = await transaction.meta.get('dataset-state');
             if (current?.activeGenerationId === record.generationId) return;

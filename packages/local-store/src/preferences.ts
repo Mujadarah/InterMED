@@ -19,10 +19,9 @@ import type { DatasetWriterLock } from './locks';
 import type { MaintenanceTask } from './maintenance';
 import {
   CATALOGUE_STORE_NAMES,
-  SEARCH_INDEX_STORE_NAMES,
   catalogueTables,
   emptyMeta,
-  searchIndexTables,
+  scopedCatalogueTable,
   type GenerationRecord,
   type LocalDatasetDatabase,
 } from './schema';
@@ -344,17 +343,13 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
             db.recentSearches,
             db.tombstones,
             ...catalogueTables(db),
-            ...searchIndexTables(db),
           ],
           async (transaction) => {
             if (!(await lease.revalidate(transaction.writerLock))) return false;
             const meta =
               (await transaction.meta.get('dataset-state')) ?? emptyMeta();
-            for (const name of [
-              ...CATALOGUE_STORE_NAMES,
-              ...SEARCH_INDEX_STORE_NAMES,
-            ])
-              await transaction.table(name).clear();
+            for (const name of CATALOGUE_STORE_NAMES)
+              await scopedCatalogueTable(transaction, name).clear();
             await transaction.generations.clear();
             await transaction.meta.clear();
             await transaction.favorites.clear();

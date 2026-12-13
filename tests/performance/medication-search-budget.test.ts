@@ -1,11 +1,6 @@
 import { expect, it } from 'vitest';
 import { createMedicationSearchService } from '../../apps/web/src/application/medication-search';
-import {
-  bundle,
-  testDatabase,
-  testStore,
-  uniqueName,
-} from '../../packages/local-store/src/test-support';
+import { bundle, testStore } from '../../packages/local-store/src/test-support';
 
 const productCount = 25_000;
 const ingredientCount = 512;
@@ -93,13 +88,10 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
     products,
     ingredients,
   });
-  const dbName = uniqueName('m12-perf');
-  const store = testStore({ name: dbName });
+  const store = testStore();
 
   try {
-    const stageStart = performance.now();
     await store.updates.stageAndActivate(synthetic.manifest, synthetic.text);
-    const stagingMilliseconds = performance.now() - stageStart;
     const active = store.getState();
     if (active.status !== 'ready')
       throw new Error('The synthetic performance dataset did not activate');
@@ -109,9 +101,7 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
       openReader: () => store.openReader(),
     });
 
-    const coldStart = performance.now();
     const warmup = await service.search('fict');
-    const coldFirstSearchMilliseconds = performance.now() - coldStart;
     expect(warmup.indexedProductCount).toBe(productCount);
     expect((await service.search('șin')).total).toBeGreaterThan(0);
     expect((await service.search('fictivoll')).total).toBe(0);
@@ -128,20 +118,6 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
 
     const p50Milliseconds = percentile(samples, 0.5);
     const p95Milliseconds = percentile(samples, 0.95);
-    const db = await testDatabase(dbName);
-    let persistedEntryBytes = 0;
-    let persistedTokenBytes = 0;
-    try {
-      for (const row of await db.searchEntries.toArray())
-        persistedEntryBytes += Buffer.byteLength(row.packed, 'utf8');
-      for (const row of await db.searchTokens.toArray())
-        persistedTokenBytes += row.gram.length + row.data.byteLength;
-    } finally {
-      db.close();
-    }
-    const persistedSearchIndexMb = Number(
-      ((persistedEntryBytes + persistedTokenBytes) / (1024 * 1024)).toFixed(2),
-    );
     const reader = await store.openReader();
     const slimEntries = reader ? await reader.searchIndexEntries() : [];
     reader?.release();
@@ -161,14 +137,9 @@ it('keeps cached local search p95 within budget for 25,000 synthetic products', 
         RomanianDiacriticQueries: 8,
         typoShapedNoMatchQueries: 8,
       },
-      stagingMilliseconds: roundedMilliseconds(stagingMilliseconds),
-      coldFirstSearchMilliseconds: roundedMilliseconds(
-        coldFirstSearchMilliseconds,
-      ),
       indexBuildMilliseconds: roundedMilliseconds(
         warmup.indexDurationMilliseconds,
       ),
-      persistedSearchIndexMb,
       slimIndexSerializedMb,
       cachedSearchP50Milliseconds: roundedMilliseconds(p50Milliseconds),
       cachedSearchP95Milliseconds: roundedMilliseconds(p95Milliseconds),
