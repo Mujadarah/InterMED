@@ -654,12 +654,15 @@ it('identifies invalid category groups and describes their radio inputs and clea
   renderPage();
 
   await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
+
+  const sexFieldset = screen.getByRole('radiogroup', {
+    name: 'Sex coefficient used by the equation (female/male)',
+  });
+  expect(sexFieldset).not.toHaveAttribute('aria-invalid');
+
   await fillRenalInputs(user, { creatinine: '1', age: '60' });
   await user.click(screen.getByRole('button', { name: 'Calculate' }));
 
-  const sexFieldset = screen.getByRole('group', {
-    name: 'Sex coefficient used by the equation (female/male)',
-  });
   const femaleRadio = screen.getByRole('radio', { name: 'Female' });
   const maleRadio = screen.getByRole('radio', { name: 'Male' });
 
@@ -685,6 +688,46 @@ it('identifies invalid category groups and describes their radio inputs and clea
   expect(sexFieldset).not.toHaveAttribute('aria-invalid');
   expect(femaleRadio).not.toHaveAttribute('aria-invalid');
   expect(maleRadio).not.toHaveAttribute('aria-invalid');
+});
+
+it('renders Cockcroft-Gault category fields as radiogroups and marks them aria-invalid when omitted', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await selectCalculator(user, 'Creatinine clearance, Cockcroft–Gault (adult)');
+
+  const weightConventionGroup = screen.getByRole('radiogroup', {
+    name: 'Which body weight was entered',
+  });
+  const sexGroup = screen.getByRole('radiogroup', {
+    name: 'Sex used by the equation (female × 0.85 adjustment)',
+  });
+
+  expect(weightConventionGroup).not.toHaveAttribute('aria-invalid');
+  expect(sexGroup).not.toHaveAttribute('aria-invalid');
+
+  await user.type(
+    screen.getByLabelText('Body weight entered (kg or lb)'),
+    '70',
+  );
+  await fillRenalInputs(user, { creatinine: '1', age: '60' });
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  expect(weightConventionGroup).toHaveAttribute('aria-invalid', 'true');
+  expect(sexGroup).toHaveAttribute('aria-invalid', 'true');
+  expect(
+    within(weightConventionGroup).getByRole('radio', {
+      name: 'Actual body weight',
+    }),
+  ).toHaveFocus();
+
+  await user.click(
+    within(weightConventionGroup).getByRole('radio', {
+      name: 'Actual body weight',
+    }),
+  );
+  expect(weightConventionGroup).not.toHaveAttribute('aria-invalid');
+  expect(sexGroup).not.toHaveAttribute('aria-invalid');
 });
 
 it('marks unit select aria-invalid with aria-describedby and labels unit-error summary bullets', async () => {

@@ -359,18 +359,19 @@ export function CalculatorsPage() {
 
         <div className="calculator-fields">
           {definition.inputs.map((input) => {
+            const fieldId = `calculator-${input.id}`;
+            const helpId = `${fieldId}-help`;
+            const errorId = `${fieldId}-error`;
+            const inputErrors = fieldErrors[input.id];
+            const describedBy = inputErrors ? `${helpId} ${errorId}` : helpId;
             if (input.kind === 'category') {
-              const helpId = `calculator-${input.id}-help`;
-              const errorId = `calculator-${input.id}-error`;
-              const inputErrors = fieldErrors[input.id];
               return (
                 <fieldset
                   key={input.id}
+                  role="radiogroup"
                   className="calculator-field calculator-category"
                   aria-invalid={inputErrors ? 'true' : undefined}
-                  aria-describedby={
-                    inputErrors ? `${helpId} ${errorId}` : helpId
-                  }
+                  aria-describedby={describedBy}
                 >
                   <legend>{input.label}</legend>
                   <div className="calculator-category-options">
@@ -378,12 +379,10 @@ export function CalculatorsPage() {
                       <label key={option.id}>
                         <input
                           type="radio"
-                          name={`calculator-${input.id}`}
+                          name={fieldId}
                           value={option.id}
                           checked={(selections[input.id] ?? '') === option.id}
-                          aria-describedby={
-                            inputErrors ? `${helpId} ${errorId}` : helpId
-                          }
+                          aria-describedby={describedBy}
                           onChange={() => {
                             setSelections((previous) => ({
                               ...previous,
@@ -407,13 +406,9 @@ export function CalculatorsPage() {
                 </fieldset>
               );
             }
-            const fieldId = `calculator-${input.id}`;
-            const helpId = `${fieldId}-help`;
-            const errorId = `${fieldId}-error`;
             const unitId = `${fieldId}-unit`;
             const raw = rawValues[input.id] ?? '';
             const unit = units[input.id] ?? input.canonicalUnit;
-            const inputErrors = fieldErrors[input.id];
             const isUnitError =
               result?.status === 'unit-error' && Boolean(inputErrors);
             return (
@@ -430,9 +425,7 @@ export function CalculatorsPage() {
                       aria-invalid={
                         inputErrors && !isUnitError ? 'true' : undefined
                       }
-                      aria-describedby={
-                        inputErrors ? `${helpId} ${errorId}` : helpId
-                      }
+                      aria-describedby={describedBy}
                       onChange={(event) => {
                         const entered = event.currentTarget.value;
                         setRawValues((previous) => ({
@@ -474,9 +467,7 @@ export function CalculatorsPage() {
                     autoComplete="off"
                     value={raw}
                     aria-invalid={inputErrors ? 'true' : undefined}
-                    aria-describedby={
-                      inputErrors ? `${helpId} ${errorId}` : helpId
-                    }
+                    aria-describedby={describedBy}
                     onChange={(event) => {
                       const entered = event.currentTarget.value;
                       setRawValues((previous) => ({
