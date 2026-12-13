@@ -192,6 +192,7 @@ describe.each([
       expect(importer.vars ?? [], label).toEqual([]);
       expect(importer.enabled, label).toBe(true);
       expect(importer.schedule ?? '', label).toBe('');
+      expect(importer.commands, label).toBe('npm ci --ignore-scripts');
     });
 
     it('gives anonymous and users roles no write on any collection or bucket', () => {
@@ -228,26 +229,21 @@ describe.each([
       expect(site.enabled, label).toBe(true);
       expect(site.logging, label).toBe(true);
 
+      expect(site.path, label).toBe('../..');
+      expect(site.installCommand, label).toBe(
+        'node infra/appwrite/pinned-toolchain.mjs install',
+      );
+      expect(site.buildCommand, label).toBe(
+        'node infra/appwrite/pinned-toolchain.mjs build',
+      );
+      expect(site.outputDirectory, label).toBe('./apps/web/dist');
+
       if (label === 'development') {
         expect(site.$id, label).toBe('intermed-web-dev');
         expect(site.name, label).toBe('InterMED web (development)');
-        expect(site.path, label).toBe('../..');
-        expect(site.installCommand, label).toBe(
-          'node infra/appwrite/pinned-toolchain.mjs install',
-        );
-        expect(site.buildCommand, label).toBe(
-          'node infra/appwrite/pinned-toolchain.mjs build',
-        );
-        expect(site.outputDirectory, label).toBe('./apps/web/dist');
       } else {
         expect(site.$id, label).toBe('intermed-web-prod');
         expect(site.name, label).toBe('InterMED web (production)');
-        expect(site.path, label).toBe('apps/web');
-        expect(site.installCommand, label).toBe(
-          'npm ci --prefix ../.. --no-fund',
-        );
-        expect(site.buildCommand, label).toBe('npm run build');
-        expect(site.outputDirectory, label).toBe('./dist');
       }
     });
 
@@ -358,6 +354,114 @@ it('isolates development and production projects from each other', () => {
   expect(development.projectId).not.toBe(production.projectId);
   expect(development.projectId).toBe('intermed-dev');
   expect(production.projectId).toBe('intermed-prod');
+});
+
+const ENVIRONMENT_PARITY_ALLOWLIST = new Set([
+  'projectId',
+  'sites[0].$id',
+  'sites[0].name',
+]);
+
+function collectParityMismatches(
+  devValue: unknown,
+  prodValue: unknown,
+  path = '',
+): string[] {
+  if (path && ENVIRONMENT_PARITY_ALLOWLIST.has(path)) return [];
+  if (Object.is(devValue, prodValue)) return [];
+
+  if (Array.isArray(devValue) && Array.isArray(prodValue)) {
+    const mismatches: string[] = [];
+    const maxLen = Math.max(devValue.length, prodValue.length);
+    for (let index = 0; index < maxLen; index += 1) {
+      const itemPath = `${path}[${index}]`;
+      if (index >= devValue.length || index >= prodValue.length) {
+        mismatches.push(itemPath);
+      } else {
+        mismatches.push(
+          ...collectParityMismatches(
+            devValue[index],
+            prodValue[index],
+            itemPath,
+          ),
+        );
+      }
+    }
+    return mismatches;
+  }
+
+  if (
+    devValue &&
+    prodValue &&
+    typeof devValue === 'object' &&
+    typeof prodValue === 'object' &&
+    !Array.isArray(devValue) &&
+    !Array.isArray(prodValue)
+  ) {
+    const devObj = devValue as Record<string, unknown>;
+    const prodObj = prodValue as Record<string, unknown>;
+    const keys = new Set([...Object.keys(devObj), ...Object.keys(prodObj)]);
+    const mismatches: string[] = [];
+    for (const key of [...keys].sort()) {
+      const nextPath = path ? `${path}.${key}` : key;
+      if (ENVIRONMENT_PARITY_ALLOWLIST.has(nextPath)) continue;
+      if (!(key in devObj) || !(key in prodObj)) {
+        mismatches.push(nextPath);
+      } else {
+        mismatches.push(
+          ...collectParityMismatches(devObj[key], prodObj[key], nextPath),
+        );
+      }
+    }
+    return mismatches;
+  }
+
+  return [path || '<root>'];
+}
+
+describe('Appwrite development-to-production structural parity', () => {
+  it('matches on every field outside the explicit environment allowlist', () => {
+    expect(collectParityMismatches(development, production)).toEqual([]);
+  });
+
+  it('fails when installCommand, buildCommand, commands, or ignore diverges', () => {
+    const mutatedInstall = structuredClone(production) as Record<
+      string,
+      unknown
+    >;
+    (
+      mutatedInstall.sites as Array<Record<string, unknown>>
+    )[0]!.installCommand = 'npm ci --prefix ../.. --no-fund';
+    expect(collectParityMismatches(development, mutatedInstall)).toContain(
+      'sites[0].installCommand',
+    );
+
+    const mutatedBuild = structuredClone(production) as Record<string, unknown>;
+    (mutatedBuild.sites as Array<Record<string, unknown>>)[0]!.buildCommand =
+      'npm run build';
+    expect(collectParityMismatches(development, mutatedBuild)).toContain(
+      'sites[0].buildCommand',
+    );
+
+    const mutatedCommands = structuredClone(production) as Record<
+      string,
+      unknown
+    >;
+    (mutatedCommands.functions as Array<Record<string, unknown>>)[0]!.commands =
+      'npm install --omit=dev';
+    expect(collectParityMismatches(development, mutatedCommands)).toContain(
+      'functions[0].commands',
+    );
+
+    const mutatedIgnore = structuredClone(production) as Record<
+      string,
+      unknown
+    >;
+    delete (mutatedIgnore.sites as Array<Record<string, unknown>>)[0]!.ignore;
+    expect(collectParityMismatches(development, mutatedIgnore)).toContain(
+      'sites[0].ignore',
+    );
+  });
 });
 
 it('runs the importer offline handler without forbidden side effects', async () => {
