@@ -513,4 +513,176 @@ test.describe.serial('medication search browser coverage', () => {
       await server.close();
     }
   });
+
+  test('keeps mobile medication result rows compact and overflow-free without changing desktop', async ({
+    page,
+  }, testInfo: TestInfo) => {
+    test.skip(testInfo.project.name === 'webkit-tablet');
+
+    const server = await productionServer();
+    server.revision('harness');
+    try {
+      await page.goto(`${server.url}/`);
+      await harnessReady(page);
+      await page.evaluate(async () => {
+        const harness = (window as unknown as HarnessWindow)
+          .__intermedLocalStoreHarness;
+        await harness.stageAndActivate('alpha');
+      });
+
+      await page.goto(`${server.url}/search`);
+      const input = page.getByRole('searchbox', {
+        name: /Search local medications by name/,
+      });
+      await expect(input).toBeEnabled();
+      await input.fill('a');
+      const results = page.locator('.search-result');
+      await expect(results).toHaveCount(2);
+
+      for (const viewport of [
+        { width: 320, height: 640, maxCardHeight: 420 },
+        { width: 390, height: 844, maxCardHeight: 360 },
+        { width: 430, height: 932, maxCardHeight: 360 },
+      ]) {
+        await page.setViewportSize({
+          width: viewport.width,
+          height: viewport.height,
+        });
+
+        const firstCard = results.first();
+        for (const label of [
+          'Active ingredient(s)',
+          'Strength',
+          'Dosage form',
+          'Route',
+          'Authorization status',
+          'Manufacturer',
+          'Pack/presentation',
+          'CIM',
+          'Catalogue record status',
+        ]) {
+          await expect(
+            firstCard.locator('dt', { hasText: label }),
+          ).toBeVisible();
+        }
+        await expect(firstCard).toContainText('500 mg');
+        await expect(firstCard).toContainText('Present in local dataset');
+        await expect(firstCard).toContainText('Not provided by source');
+
+        const metrics = await page.evaluate(() => {
+          const cards = Array.from(
+            document.querySelectorAll<HTMLElement>('.search-result'),
+          );
+          const links = Array.from(
+            document.querySelectorAll<HTMLElement>('.search-result-link'),
+          );
+          const strengthDt = Array.from(
+            document.querySelectorAll<HTMLElement>('.search-result-details dt'),
+          ).find((dt) => dt.textContent?.trim() === 'Strength');
+          const strengthValue = strengthDt?.nextElementSibling as
+            HTMLElement | null | undefined;
+          return {
+            maxHeight: Math.max(
+              ...cards.map((card) => card.getBoundingClientRect().height),
+            ),
+            minLinkHeight: Math.min(
+              ...links.map((link) => link.getBoundingClientRect().height),
+            ),
+            strengthWeight: strengthValue
+              ? Number(getComputedStyle(strengthValue).fontWeight)
+              : 0,
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          };
+        });
+
+        expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
+        expect(metrics.minLinkHeight).toBeGreaterThanOrEqual(44);
+        expect(metrics.maxHeight).toBeLessThanOrEqual(viewport.maxCardHeight);
+        expect(metrics.strengthWeight).toBeGreaterThanOrEqual(700);
+      }
+
+      // 200% text scaling on mobile keeps result cards free of horizontal overflow.
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const zoomMetrics = await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+          const list = document.querySelector<HTMLElement>(
+            '.search-result-list',
+          );
+          const result = {
+            listScrollWidth: list?.scrollWidth ?? 0,
+            listClientWidth: list?.clientWidth ?? 0,
+            listRight: list?.getBoundingClientRect().right ?? 0,
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          };
+          document.documentElement.style.fontSize = '';
+          return result;
+        });
+        expect(zoomMetrics.listScrollWidth).toBeLessThanOrEqual(
+          zoomMetrics.listClientWidth + 1,
+        );
+        expect(zoomMetrics.listRight).toBeLessThanOrEqual(
+          zoomMetrics.innerWidth + 1,
+        );
+        expect(zoomMetrics.scrollWidth).toBeLessThanOrEqual(
+          zoomMetrics.innerWidth + 1,
+        );
+      }
+
+      if (testInfo.project.name === 'chromium-desktop') {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        const desktopMetrics = await page.evaluate(() => {
+          const details = document.querySelector<HTMLElement>(
+            '.search-result-details',
+          );
+          return {
+            display: details ? getComputedStyle(details).display : '',
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          };
+        });
+        expect(desktopMetrics.display).toBe('grid');
+        expect(desktopMetrics.scrollWidth).toBeLessThanOrEqual(
+          desktopMetrics.innerWidth + 1,
+        );
+
+        await expect(results.first().getByRole('link')).toHaveCSS(
+          'overflow-wrap',
+          'normal',
+        );
+        for (const selector of [
+          '.search-result-details',
+          '.search-dataset-meta',
+        ]) {
+          const fields = page.locator(selector).first();
+          await expect(fields.locator('dt').first()).toHaveCSS(
+            'overflow-wrap',
+            'normal',
+          );
+          await expect(fields.locator('dd').first()).toHaveCSS(
+            'overflow-wrap',
+            'anywhere',
+          );
+        }
+
+        await results.first().getByRole('link').click();
+        await page
+          .getByRole('link', { name: 'Medication search', exact: true })
+          .click();
+        const recent = page.getByRole('list', { name: 'Recent searches' });
+        await expect(recent.locator('time')).toHaveCSS(
+          'overflow-wrap',
+          'anywhere',
+        );
+        await expect(recent.getByRole('button')).toHaveCSS(
+          'overflow-wrap',
+          'normal',
+        );
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });
