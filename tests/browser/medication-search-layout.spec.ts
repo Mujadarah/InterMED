@@ -131,26 +131,38 @@ test.describe('medication search mobile above-the-fold layout', () => {
         );
       }
 
-      // Desktop layout remains grid-based and overflow-free.
       if (testInfo.project.name === 'chromium-desktop') {
         await page.setViewportSize({ width: 1280, height: 800 });
-        const desktop = await page.evaluate(() => {
-          const meta = document.querySelector<HTMLElement>(
-            '.search-dataset-meta',
-          );
-          const details = document.querySelector<HTMLElement>(
-            '.search-result-details',
-          );
-          return {
-            metaDisplay: meta ? getComputedStyle(meta).display : '',
-            detailsDisplay: details ? getComputedStyle(details).display : '',
-            scrollWidth: document.documentElement.scrollWidth,
-            innerWidth: window.innerWidth,
-          };
-        });
-        expect(desktop.metaDisplay).toBe('grid');
-        expect(desktop.detailsDisplay).toBe('grid');
-        expect(desktop.scrollWidth).toBeLessThanOrEqual(desktop.innerWidth + 1);
+
+        const details = firstCard.locator('.search-result-details');
+        await expect(input).toHaveCSS('min-height', '48px');
+        await expect(page.locator('.search-dataset-meta')).toHaveCSS(
+          'display',
+          'grid',
+        );
+        await expect(details).toHaveCSS('display', 'grid');
+        await expect(page.locator('.medication-search-page')).toHaveCSS(
+          'overflow-wrap',
+          'normal',
+        );
+        await expect(firstCard.locator('dd').first()).toHaveCSS(
+          'overflow-wrap',
+          'anywhere',
+        );
+        await expect(firstCard).toHaveCSS('padding-bottom', '16px');
+
+        await page.getByRole('button', { name: 'Compact results' }).click();
+        await expect(details).toHaveCSS('display', 'flex');
+        await expect(firstCard).toHaveCSS('padding-bottom', '10px');
+        await expect(firstCard.locator('.search-result-link')).toHaveCSS(
+          'border-radius',
+          '4px',
+        );
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+          ),
+        ).toBe(true);
       }
     } finally {
       await server.close();
