@@ -216,6 +216,43 @@ describe('retention.countsMatch', () => {
     }
   });
 
+  it('returns the first mismatch even if a later count would reject', async () => {
+    const db = await testDatabase(uniqueName('counts-mismatch-before-error'));
+    try {
+      const retention = makeRetention(db);
+      const failure = new Error('simulated dataset version count failure');
+      const count = vi.fn().mockRejectedValue(failure);
+      const failingTable = {
+        where: () => ({ equals: () => ({ count }) }),
+      } as unknown as AnyCatalogueTable;
+
+      const checkCounts = (dataSources: number) =>
+        db.transaction('r', catalogueTables(db), (transaction) =>
+          retention.countsMatch(
+            makeGenerationRecord('gen-order', {
+              dataSources,
+              datasetVersions: 0,
+              products: 1,
+            }),
+            (name) =>
+              name === 'datasetVersions'
+                ? failingTable
+                : scopedCatalogueTable(transaction, name),
+          ),
+        );
+
+      // The sources mismatch precedes the failed version count.
+      await expect(checkCounts(1)).resolves.toBe(false);
+      expect(count).not.toHaveBeenCalled();
+
+      // With sources matching, the version count fails before products differ.
+      await expect(checkCounts(0)).rejects.toBe(failure);
+      expect(count).toHaveBeenCalledOnce();
+    } finally {
+      db.close();
+    }
+  });
+
   it('propagates query rejections and synchronous table errors without unhandled rejections', async () => {
     const db = await testDatabase(uniqueName('counts-errors'));
     try {
@@ -239,7 +276,7 @@ describe('retention.countsMatch', () => {
         }),
       ).rejects.toThrow('simulated count failure');
 
-      // 2. Synchronous throw from table() after earlier stores already started.
+      // 2. Synchronous throw from table() after earlier stores matched.
       const syncFailure = new Error('simulated synchronous table error');
       await expect(
         retention.countsMatch(record, (storeName: CatalogueStoreName) => {

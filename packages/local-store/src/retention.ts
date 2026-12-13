@@ -810,16 +810,16 @@ export function createRetention(deps: RetentionDeps): Retention {
     const matchWith = async (
       resolveTable: (name: CatalogueStoreName) => AnyCatalogueTable,
     ): Promise<boolean> => {
-      const matches = await Promise.all(
-        checks.map(async ([name, expected]) => {
-          const actual = await resolveTable(name)
-            .where('generationId')
-            .equals(record.generationId)
-            .count();
-          return actual === expected;
-        }),
-      );
-      return matches.every(Boolean);
+      // Stop at the first mismatch so callers can recover the missing
+      // generation even if a subsequent store could not be queried.
+      for (const [name, expected] of checks) {
+        const actual = await resolveTable(name)
+          .where('generationId')
+          .equals(record.generationId)
+          .count();
+        if (actual !== expected) return false;
+      }
+      return true;
     };
 
     if (table) return Dexie.ignoreTransaction(() => matchWith(table));
