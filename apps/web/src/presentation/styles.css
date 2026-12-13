@@ -366,10 +366,10 @@ button {
   gap: 0.2rem 1rem;
   margin: 0;
 }
-.search-result-list-compact dl :is(dt, dd) {
+.search-result-list-compact :is(dt, dd) {
   display: inline;
 }
-.search-result-list-compact dl dt::after {
+.search-result-list-compact dt::after {
   content: ': ';
 }
 
@@ -654,12 +654,13 @@ dialog.confirmation-dialog::backdrop {
   .medication-search-page {
     margin-top: -2rem;
     overflow-wrap: anywhere;
-    font-size: 0.9rem;
+    font-size: 0.85rem;
+    line-height: 1.35;
   }
-  .medication-search-page > * {
+  .medication-search-page * {
     margin: 0;
   }
-  .search-result-details div:nth-child(2) dd {
+  .search-result :nth-child(2) dd {
     font-weight: 700;
   }
   .medication-search-page dt::after {
@@ -674,11 +675,7 @@ dialog.confirmation-dialog::backdrop {
   .medication-search-page dl {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.2rem 1rem;
-    margin: 0;
-  }
-  .search-result {
-    padding: 0.25rem 0.75rem;
+    gap: 0 1rem;
   }
   .medication-search-page .lead {
     font: inherit;
