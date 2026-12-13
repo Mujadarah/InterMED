@@ -6,7 +6,14 @@ import { resolve } from 'node:path';
 // A fourth build adds the test-only local-store harness; it is never shipped.
 /** Build independent public A/B/C HTML, JavaScript and worker releases; fail setup on build errors. */
 export default function buildPwaFixtures() {
-  for (const revision of ['a', 'b', 'c', 'harness', 'clinical-preview']) {
+  for (const revision of [
+    'a',
+    'b',
+    'c',
+    'harness',
+    'catalogue-pilot',
+    'clinical-preview',
+  ]) {
     const result = spawnSync(
       process.execPath,
       [
@@ -14,7 +21,9 @@ export default function buildPwaFixtures() {
         'build',
         '--outDir',
         resolve(`artifacts/pwa-${revision}`),
-        ...(revision === 'harness' || revision === 'clinical-preview'
+        ...(revision === 'catalogue-pilot' ||
+        revision === 'harness' ||
+        revision === 'clinical-preview'
           ? ['--mode', revision]
           : []),
       ],

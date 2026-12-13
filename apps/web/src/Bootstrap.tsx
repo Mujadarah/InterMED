@@ -1,11 +1,16 @@
+import { Pilot } from './presentation/Pilot';
 import { mockBootstrapProvider } from '@intermed/data-access';
 import type {
   DatasetStateSource,
   PublishedBundleLoader,
+  PublishedDatasetManifest,
   PublishedDatasetReader,
 } from '@intermed/domain';
 import {
   buildSyntheticCatalogueBundle,
+  checkManifest,
+  checkBundle,
+  decodeBundleBytes,
   SYNTHETIC_DEFAULT_PRODUCTS,
   createLocalDatasetStore,
   LOCAL_DATASET_SCHEMA_GENERATION,
@@ -235,6 +240,20 @@ export function Bootstrap({
   } catch {
     return <ConfigurationError />;
   }
+  if (import.meta.env.MODE === 'catalogue-pilot') {
+    browserDataset ??= createLocalDatasetStore({
+      name: 'intermed-private-pilot',
+      dataset: 'intermed-pilot',
+    });
+    const store = browserDataset;
+    return (
+      <Pilot
+        store={store}
+        shell={shell}
+        importFile={(file) => importPilot(store, file)}
+      />
+    );
+  }
   const localStore =
     injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());
   const datasetSource = dataset ?? localStore!;
@@ -296,4 +315,41 @@ export function Bootstrap({
       shell={shell}
     />
   );
+}
+
+async function importPilot(store: LocalDatasetStore, file: File) {
+  if (file.size > 2_000_000) throw Error();
+  const raw = decodeBundleBytes(new Uint8Array(await file.arrayBuffer()));
+  if (!raw) throw Error();
+  const { format, manifest, text } = JSON.parse(raw) as {
+    format: unknown;
+    manifest: PublishedDatasetManifest;
+    text: unknown;
+  };
+  if (
+    format !== 'intermed-pilot-1' ||
+    typeof text !== 'string' ||
+    checkManifest(manifest, 'intermed-pilot')
+  )
+    throw Error();
+  const checked = await checkBundle(manifest, text);
+  if (!checked.ok) throw Error();
+  const { products, datasetVersions, dataSources } = checked.snapshot;
+  const version = datasetVersions[0];
+  if (
+    !version ||
+    datasetVersions.length !== 1 ||
+    version.version !== manifest.version ||
+    version.importedAt !== manifest.importedAt ||
+    !products.length ||
+    products.length > 50 ||
+    dataSources.some((s) => !s.url.startsWith('https://'))
+  )
+    throw Error();
+  const state = await store.updates.stageAndActivate(manifest, text);
+  if (
+    state.status !== 'ready' ||
+    state.generation.generationId !== manifest.datasetVersionId
+  )
+    throw Error();
 }

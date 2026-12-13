@@ -213,7 +213,10 @@ self.addEventListener('message', event => {
     url: `http://127.0.0.1:${address.port}`,
     requests,
     transfers,
-    revision: (value: 'a' | 'b' | 'c' | 'harness' | 'clinical-preview') => {
+    revision: (
+      value:
+        'a' | 'b' | 'c' | 'harness' | 'catalogue-pilot' | 'clinical-preview',
+    ) => {
       revision = value;
     },
     failure: (value: typeof failure) => {
