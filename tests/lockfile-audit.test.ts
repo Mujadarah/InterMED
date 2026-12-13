@@ -30,10 +30,11 @@ afterEach(async () => {
 });
 
 describe('dynamic lockfile discovery and Dependabot coverage', () => {
-  it('discovers the root lockfile and both Appwrite toolchain-lock directories', () => {
+  it('discovers the root lockfile, importer package lockfile, and Appwrite toolchain-lock directories', () => {
     const discovered = discoverLockfileDirectories(repositoryRoot);
     expect(discovered).toEqual([
       '/',
+      '/infra/appwrite/functions/import-anmdmr',
       '/infra/appwrite/toolchain-lock/linux-x64',
       '/infra/appwrite/toolchain-lock/win32-x64',
     ]);

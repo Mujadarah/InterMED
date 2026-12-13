@@ -45,7 +45,8 @@ launcher validates those hashes and exact engine versions before copying the
 lockfiles into the prefix and running `npm ci`. Because the container bootstrap
 passes `--no-audit`, repository CI and `npm run check:fast` run
 `npm run audit:lockfiles` to dynamically discover every committed
-`package-lock.json` (including `infra/appwrite/toolchain-lock/*`), verify
+`package-lock.json` (including `infra/appwrite/functions/import-anmdmr` and
+`infra/appwrite/toolchain-lock/*`), verify
 `.github/dependabot.yml` coverage, and audit each lockfile. Automated Vitest
 parity gates (`tests/lockfile-audit.test.ts`,
 `tests/appwrite-pinned-toolchain.test.ts`,

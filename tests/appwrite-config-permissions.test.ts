@@ -193,6 +193,36 @@ describe.each([
       expect(importer.enabled, label).toBe(true);
       expect(importer.schedule ?? '', label).toBe('');
       expect(importer.commands, label).toBe('npm ci --ignore-scripts');
+      expect(importer.path, label).toBe('functions/import-anmdmr');
+      expect(importer.ignore ?? [], label).not.toContain('package-lock.json');
+    });
+
+    it('ships a synchronized package-lock.json in the configured import-anmdmr source package', async () => {
+      const importer = findResource(config, 'functions', 'import-anmdmr');
+      const functionDir = `infra/appwrite/${String(importer.path)}`;
+      const manifest = JSON.parse(
+        await readTextFile(`${functionDir}/package.json`),
+      ) as { name: string; version: string; license?: string };
+      const lockfile = JSON.parse(
+        await readTextFile(`${functionDir}/package-lock.json`),
+      ) as {
+        name: string;
+        version: string;
+        lockfileVersion: number;
+        packages?: Record<
+          string,
+          { name?: string; version?: string; license?: string }
+        >;
+      };
+
+      expect(lockfile.lockfileVersion, label).toBe(3);
+      expect(lockfile.name, label).toBe(manifest.name);
+      expect(lockfile.version, label).toBe(manifest.version);
+      expect(lockfile.packages?.['']?.name, label).toBe(manifest.name);
+      expect(lockfile.packages?.['']?.version, label).toBe(manifest.version);
+      if (manifest.license) {
+        expect(lockfile.packages?.['']?.license, label).toBe(manifest.license);
+      }
     });
 
     it('gives anonymous and users roles no write on any collection or bucket', () => {

@@ -21,6 +21,18 @@ updates:
           - patch
     open-pull-requests-limit: 5
   - package-ecosystem: npm
+    directory: /infra/appwrite/functions/import-anmdmr
+    schedule:
+      interval: weekly
+    groups:
+      importer:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    open-pull-requests-limit: 5
+  - package-ecosystem: npm
     directory: /infra/appwrite/toolchain-lock/linux-x64
     schedule:
       interval: weekly
