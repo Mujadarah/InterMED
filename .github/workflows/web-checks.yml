@@ -16,15 +16,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  fast-checks:
-    name: Fast checks (${{ matrix.os }})
+  verify:
+    name: Verify (${{ matrix.os }})
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,44 +77,6 @@ jobs:
         run: npm audit --audit-level=high
       - name: Run fast quality gates
         run: npm run check:fast
-  browser-tests:
-    name: Browser tests (${{ matrix.os }})
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-      - name: Verify pinned runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --version && npm --version
-          expected_node="v$(tr -d '[:space:]' < .node-version)"
-          expected_node="v${expected_node#v}"
-          actual_node="$(node --version | tr -d '\r')"
-          if [ "$actual_node" != "$expected_node" ]; then
-            echo "::error::Expected repository runtime $expected_node, got $actual_node"
-            exit 1
-          fi
-          actual_npm="$(npm --version | tr -d '\r')"
-          if [ "$actual_npm" != "11.19.0" ]; then
-            echo "::error::Expected npm 11.19.0, got $actual_npm"
-            exit 1
-          fi
-      - name: Reproducible install
-        run: npm ci --no-fund
-      - name: Build web workspace
-        run: npm run build
       - name: Resolve Playwright cache metadata
         id: playwright-cache-meta
         shell: bash
@@ -181,29 +143,6 @@ jobs:
           path: test-results/
           retention-days: 14
           if-no-files-found: ignore
-  verify:
-    name: Verify (${{ matrix.os }})
-    needs: [fast-checks, browser-tests]
-    if: always() && (github.event_name == 'pull_request' || github.event_name == 'push')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Check upstream verification results
-        shell: bash
-        env:
-          FAST_CHECKS_RESULT: ${{ needs.fast-checks.result }}
-          BROWSER_TESTS_RESULT: ${{ needs.browser-tests.result }}
-        run: |
-          set -euo pipefail
-          if [ "$FAST_CHECKS_RESULT" != "success" ] || [ "$BROWSER_TESTS_RESULT" != "success" ]; then
-            echo "::error::Verification failed (fast-checks=$FAST_CHECKS_RESULT, browser-tests=$BROWSER_TESTS_RESULT)"
-            exit 1
-          fi
-          echo "All verification jobs succeeded (fast-checks=$FAST_CHECKS_RESULT, browser-tests=$BROWSER_TESTS_RESULT)"
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
