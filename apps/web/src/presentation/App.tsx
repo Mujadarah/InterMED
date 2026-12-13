@@ -275,37 +275,45 @@ export function App({
                         A future Romanian medication reference, built with care.
                       </p>
                       <p>
-                        This development build contains a navigation shell only.
-                        It has no clinical reference data and must not guide
-                        patient care.
+                        This pre-release build includes local browser-stored
+                        medication search and saved favorites. It has no
+                        clinical reference data and must not guide patient care.
                       </p>
                       <div className="scope-note">
                         <h2>What you can explore</h2>
                         <p>
-                          Local medication search reads candidates only from a
-                          dataset already stored in this browser. It does not
-                          provide clinical guidance.{' '}
+                          Medication search and details read only from a dataset
+                          already stored in this browser, and favorites stay
+                          local to this browser.{' '}
+                          {CalculatorsPage
+                            ? 'Development calculators run the versioned domain engine on values you enter. '
+                            : 'Development calculators are omitted from this reference build. '}
                           {InteractionsPage
-                            ? 'Only fictional interaction checks are available.'
-                            : 'Interaction checking is unavailable.'}{' '}
-                          {CalculatorsPage &&
-                            'The development calculators run the versioned domain engine on values you enter.'}
+                            ? 'This preview build also includes fictional interaction checks with no clinical approval.'
+                            : 'Interaction checking is unavailable in this build (fictional examples require a clinical-preview build).'}{' '}
+                          No clinical guidance is provided.
                         </p>
-                        <Link to="/search" tabIndex={0}>
-                          Search local medication data
-                        </Link>
-                        <br />
-                        {CalculatorsPage && (
-                          <>
+                        <div className="search-status-actions">
+                          <Link to="/search" tabIndex={0}>
+                            Search local medication data
+                          </Link>
+                          <Link to="/favorites" tabIndex={0}>
+                            View saved favorites
+                          </Link>
+                          {InteractionsPage && services.preview && (
+                            <Link to="/interactions" tabIndex={0}>
+                              Open interaction preview
+                            </Link>
+                          )}
+                          {CalculatorsPage && (
                             <Link to="/calculators" tabIndex={0}>
                               Open development calculators
                             </Link>
-                            <br />
-                          </>
-                        )}
-                        <Link to="/status" tabIndex={0}>
-                          Read current limitations
-                        </Link>
+                          )}
+                          <Link to="/status" tabIndex={0}>
+                            Read current limitations
+                          </Link>
+                        </div>
                       </div>
                       <p className="mode-label">{services.info.label}</p>
                     </section>
