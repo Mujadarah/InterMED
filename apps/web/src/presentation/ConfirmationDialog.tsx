@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 /** A small focus-managed confirmation dialog for destructive local actions. */
 export function ConfirmationDialog({
   title,
+  details,
   message,
   confirmLabel,
   fallbackFocusRef,
@@ -11,6 +12,7 @@ export function ConfirmationDialog({
   onCancel,
 }: {
   readonly title: string;
+  readonly details?: ReactNode;
   readonly message: string;
   readonly confirmLabel: string;
   readonly fallbackFocusRef: RefObject<HTMLElement | null>;
@@ -132,7 +134,14 @@ export function ConfirmationDialog({
       tabIndex={-1}
     >
       <h2 id={titleId}>{title}</h2>
-      <p id={messageId}>{message}</p>
+      {details ? (
+        <div id={messageId}>
+          {details}
+          <p>{message}</p>
+        </div>
+      ) : (
+        <p id={messageId}>{message}</p>
+      )}
       <div className="confirmation-actions">
         <button
           ref={cancelRef}

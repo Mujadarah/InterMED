@@ -182,6 +182,9 @@ button {
   cursor: pointer;
   margin: 0.25rem 0.5rem 0.25rem 0;
 }
+button:disabled {
+  background: var(--muted);
+}
 
 .medication-search-page {
   max-width: 56rem;
@@ -564,7 +567,14 @@ button {
 }
 
 .preferences-status:empty {
-  display: none;
+  margin: 0;
+}
+
+.restore-meta {
+  padding: 0.75rem;
+  background: #f2f7f9;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
 }
 
 dialog.confirmation-dialog::backdrop {
@@ -582,6 +592,7 @@ dialog.confirmation-dialog::backdrop {
   border: 2px solid var(--accent);
   border-radius: 0.65rem;
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / 25%);
+  overflow-wrap: anywhere;
 }
 
 .confirmation-dialog h2 {
@@ -594,6 +605,12 @@ dialog.confirmation-dialog::backdrop {
   justify-content: flex-end;
   gap: 0.5rem;
   margin-top: 1.25rem;
+}
+
+.confirmation-actions button:first-child {
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--border);
 }
 
 @media (max-width: 42rem) {

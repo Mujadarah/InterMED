@@ -7,6 +7,47 @@ import {
 import { ConfirmationDialog } from './ConfirmationDialog';
 
 type Confirmation = 'clear-recent' | 'clear-all' | 'restore-favorites' | null;
+type PendingAction = 'export' | 'parse-backup' | null;
+
+interface PendingRestore {
+  readonly fileName: string;
+  readonly preview: FavoritesRestorePreview;
+}
+
+const EXPORT_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'UTC',
+});
+
+function formatExportTimestamp(isoTimestamp: string): string {
+  const parsed = Date.parse(isoTimestamp);
+  if (!Number.isFinite(parsed)) return isoTimestamp;
+  return `${EXPORT_TIMESTAMP_FORMATTER.format(new Date(parsed))} UTC`;
+}
+
+function RestoreBackupMetadata({
+  fileName,
+  exportedAt,
+}: {
+  readonly fileName: string;
+  readonly exportedAt: string;
+}) {
+  return (
+    <div className="restore-meta">
+      <div>
+        <strong>File:</strong> {fileName}
+      </div>
+      <div>
+        <strong>Exported:</strong> {formatExportTimestamp(exportedAt)}
+      </div>
+    </div>
+  );
+}
 
 function pluralize(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
@@ -43,13 +84,20 @@ export function LocalPreferencesSettings({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
-  const [restorePreview, setRestorePreview] =
-    useState<FavoritesRestorePreview | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(
+    null,
+  );
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const isBusy = pendingAction !== null;
 
   async function downloadPreferences() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setPendingAction('export');
     setError('');
     setStatus('');
     try {
@@ -73,6 +121,9 @@ export function LocalPreferencesSettings({
       setStatus('Preferences downloaded.');
     } catch {
       setError('Preferences could not be exported from this browser.');
+    } finally {
+      busyRef.current = false;
+      setPendingAction(null);
     }
   }
 
@@ -82,42 +133,55 @@ export function LocalPreferencesSettings({
     const input = event.currentTarget;
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!file || busyRef.current) return;
     setError('');
     setStatus('');
-    setRestorePreview(null);
+    setPendingRestore(null);
     if (file.size > MAX_PREFERENCES_BACKUP_BYTES) {
       setError(
         'Backup file exceeds the 1 MB size limit. No favorites were changed.',
       );
       return;
     }
+    busyRef.current = true;
+    setPendingAction('parse-backup');
+    setStatus('Reading backup file…');
     try {
       const text = await readBackupFileText(file);
       const result = await preferences.previewFavoritesRestore(text, file.size);
       if (!result.ok) {
+        setStatus('');
         setError(`${result.message} No favorites were changed.`);
         return;
       }
-      setRestorePreview(result.preview);
+      if (result.preview.totalInBackup === 0) {
+        setStatus(formatRestoreSuccessMessage(0, 0));
+        return;
+      }
+      setStatus('');
+      setPendingRestore({ fileName: file.name, preview: result.preview });
       setConfirmation('restore-favorites');
     } catch {
+      setStatus('');
       setError(
         'Backup file could not be read in this browser. No favorites were changed.',
       );
+    } finally {
+      busyRef.current = false;
+      setPendingAction(null);
     }
   }
 
   async function confirmRestoreFavorites() {
-    if (!restorePreview) return;
+    if (!pendingRestore) return;
     setError('');
     setStatus('');
     try {
       const result = await preferences.restoreFavorites(
-        restorePreview.favorites,
+        pendingRestore.preview.favorites,
       );
       setConfirmation(null);
-      setRestorePreview(null);
+      setPendingRestore(null);
       if (result.status === 'refused') {
         setError(
           'Another tab is updating local data, so favorites were not restored.',
@@ -135,7 +199,7 @@ export function LocalPreferencesSettings({
       );
     } catch {
       setConfirmation(null);
-      setRestorePreview(null);
+      setPendingRestore(null);
       setError(
         'Favorites could not be restored in this browser. No favorites were changed.',
       );
@@ -177,6 +241,7 @@ export function LocalPreferencesSettings({
     <section
       className="local-preferences-settings"
       aria-labelledby="local-preferences-title"
+      aria-busy={isBusy}
     >
       <h2 id="local-preferences-title" ref={headingRef} tabIndex={-1}>
         Local preferences
@@ -187,11 +252,16 @@ export function LocalPreferencesSettings({
         eviction can remove them.
       </p>
       <div className="preferences-actions">
-        <button type="button" onClick={() => void downloadPreferences()}>
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void downloadPreferences()}
+        >
           Download preferences
         </button>
         <button
           type="button"
+          disabled={isBusy}
           onClick={() => {
             setError('');
             setStatus('');
@@ -203,6 +273,7 @@ export function LocalPreferencesSettings({
         <input
           ref={fileInputRef}
           hidden
+          disabled={isBusy}
           type="file"
           accept="application/json,.json"
           aria-label="Choose InterMED preferences backup file"
@@ -210,6 +281,7 @@ export function LocalPreferencesSettings({
         />
         <button
           type="button"
+          disabled={isBusy}
           onClick={() => {
             setError('');
             setStatus('');
@@ -220,6 +292,7 @@ export function LocalPreferencesSettings({
         </button>
         <button
           type="button"
+          disabled={isBusy}
           onClick={() => {
             setError('');
             setStatus('');
@@ -233,15 +306,21 @@ export function LocalPreferencesSettings({
         {status}
       </p>
       {error && <p role="alert">{error}</p>}
-      {confirmation === 'restore-favorites' && restorePreview && (
+      {confirmation === 'restore-favorites' && pendingRestore && (
         <ConfirmationDialog
           title="Restore medication favorites?"
-          message={formatRestorePreviewMessage(restorePreview)}
+          details={
+            <RestoreBackupMetadata
+              fileName={pendingRestore.fileName}
+              exportedAt={pendingRestore.preview.exportedAt}
+            />
+          }
+          message={formatRestorePreviewMessage(pendingRestore.preview)}
           confirmLabel="Restore favorites"
           fallbackFocusRef={headingRef}
           onCancel={() => {
             setConfirmation(null);
-            setRestorePreview(null);
+            setPendingRestore(null);
           }}
           onConfirm={confirmRestoreFavorites}
         />

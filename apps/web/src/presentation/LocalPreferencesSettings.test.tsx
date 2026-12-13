@@ -237,6 +237,10 @@ it('previews backup counts, requires explicit confirmation, and announces restor
     name: 'Restore medication favorites?',
   });
   expect(dialog).toHaveTextContent(
+    'File: intermed-preferences-2026-10-09.json',
+  );
+  expect(dialog).toHaveTextContent('Exported: Oct 9, 2026, 00:00 UTC');
+  expect(dialog).toHaveTextContent(
     'This backup contains 2 medication favorites: 1 new will be added and 1 already saved will be kept unchanged. Recent searches are not imported.',
   );
   expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
@@ -306,15 +310,191 @@ it('rejects malformed and oversized backup files with accessible alerts without 
   expect(restoreFavorites).not.toHaveBeenCalled();
 });
 
+it('short-circuits 0-favorite backups without opening a confirmation dialog', async () => {
+  const user = userEvent.setup();
+  const restoreFavorites = vi.fn(async () => ({
+    status: 'restored' as const,
+    addedCount: 0,
+    existingCount: 0,
+  }));
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ restoreFavorites })}
+    />,
+  );
+
+  const statusNode = screen.getByRole('status');
+  expect(statusNode).toBeEmptyDOMElement();
+
+  const input = screen.getByLabelText(
+    'Choose InterMED preferences backup file',
+  );
+  await user.upload(
+    input,
+    new File(['{}'], 'empty-backup.json', { type: 'application/json' }),
+  );
+
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Backup contained 0 favorites. No favorites were changed.',
+  );
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(restoreFavorites).not.toHaveBeenCalled();
+});
+
+it('disables preference actions and sets aria-busy while exporting preferences', async () => {
+  const user = userEvent.setup();
+  let resolveExport!: () => void;
+  const exportPreferences = vi.fn(
+    (exportedAt: string) =>
+      new Promise<{
+        format: 'intermed-preferences';
+        version: 1;
+        exportedAt: string;
+        favorites: [];
+        recentSearches: [];
+      }>((resolve) => {
+        resolveExport = () =>
+          resolve({
+            format: 'intermed-preferences',
+            version: 1,
+            exportedAt,
+            favorites: [],
+            recentSearches: [],
+          });
+      }),
+  );
+  const URLWithBlob = class extends URL {};
+  Object.assign(URLWithBlob, {
+    createObjectURL: vi.fn(() => 'blob:busy-test'),
+    revokeObjectURL: vi.fn(),
+  });
+  vi.stubGlobal('URL', URLWithBlob);
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ exportPreferences })}
+    />,
+  );
+
+  const region = screen.getByRole('region', { name: 'Local preferences' });
+  expect(region).toHaveAttribute('aria-busy', 'false');
+
+  const downloadButton = screen.getByRole('button', {
+    name: 'Download preferences',
+  });
+  await user.click(downloadButton);
+  expect(region).toHaveAttribute('aria-busy', 'true');
+  for (const button of within(region).getAllByRole('button')) {
+    expect(button).toBeDisabled();
+  }
+  await user.click(downloadButton);
+  expect(exportPreferences).toHaveBeenCalledTimes(1);
+
+  resolveExport();
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Preferences downloaded.',
+  );
+  expect(region).toHaveAttribute('aria-busy', 'false');
+  for (const button of within(region).getAllByRole('button')) {
+    expect(button).toBeEnabled();
+  }
+});
+
+it('disables preference actions, sets aria-busy, and announces reading while parsing a backup', async () => {
+  const user = userEvent.setup();
+  let resolvePreview!: () => void;
+  const previewFavoritesRestore = vi.fn(
+    () =>
+      new Promise<{
+        ok: true;
+        preview: {
+          exportedAt: string;
+          totalInBackup: number;
+          duplicateInBackup: number;
+          newCount: number;
+          existingCount: number;
+          ignoredRecentSearchesCount: number;
+          favorites: [];
+        };
+      }>((resolve) => {
+        resolvePreview = () =>
+          resolve({
+            ok: true,
+            preview: {
+              exportedAt: '2026-12-01T10:00:00.000Z',
+              totalInBackup: 0,
+              duplicateInBackup: 0,
+              newCount: 0,
+              existingCount: 0,
+              ignoredRecentSearchesCount: 0,
+              favorites: [],
+            },
+          });
+      }),
+  );
+
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ previewFavoritesRestore })}
+    />,
+  );
+
+  const region = screen.getByRole('region', { name: 'Local preferences' });
+  const input = screen.getByLabelText(
+    'Choose InterMED preferences backup file',
+  );
+  await user.upload(
+    input,
+    new File(['{}'], 'intermed-preferences-2026-12-01.json', {
+      type: 'application/json',
+    }),
+  );
+  expect(region).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('status')).toHaveTextContent('Reading backup file…');
+  for (const button of within(region).getAllByRole('button')) {
+    expect(button).toBeDisabled();
+  }
+
+  resolvePreview();
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Backup contained 0 favorites. No favorites were changed.',
+  );
+  expect(region).toHaveAttribute('aria-busy', 'false');
+  for (const button of within(region).getAllByRole('button')) {
+    expect(button).toBeEnabled();
+  }
+});
+
 it('explains writer-busy when another tab prevents restoring favorites', async () => {
   const user = userEvent.setup();
+  const productId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-FICTIVOL',
+  );
+  if (!productId.ok) throw new Error('Could not derive synthetic id');
+  const previewFavoritesRestore = vi.fn(async () => ({
+    ok: true as const,
+    preview: {
+      exportedAt: '2026-10-09T00:00:00.000Z',
+      totalInBackup: 1,
+      duplicateInBackup: 0,
+      newCount: 1,
+      existingCount: 0,
+      ignoredRecentSearchesCount: 0,
+      favorites: [
+        { productId: productId.id, createdAt: '2026-10-01T00:00:00.000Z' },
+      ],
+    },
+  }));
   const restoreFavorites = vi.fn(async () => ({
     status: 'refused' as const,
     reason: 'writer-busy' as const,
   }));
   render(
     <LocalPreferencesSettings
-      preferences={preferences({ restoreFavorites })}
+      preferences={preferences({ previewFavoritesRestore, restoreFavorites })}
     />,
   );
 
@@ -362,9 +542,29 @@ it.each<{
   },
 ])('reports when $scenario', async ({ restoreFavorites, message }) => {
   const user = userEvent.setup();
+  const productId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-FICTIVOL',
+  );
+  if (!productId.ok) throw new Error('Could not derive synthetic id');
+  const previewFavoritesRestore = vi.fn(async () => ({
+    ok: true as const,
+    preview: {
+      exportedAt: '2026-10-09T00:00:00.000Z',
+      totalInBackup: 1,
+      duplicateInBackup: 0,
+      newCount: 1,
+      existingCount: 0,
+      ignoredRecentSearchesCount: 0,
+      favorites: [
+        { productId: productId.id, createdAt: '2026-10-01T00:00:00.000Z' },
+      ],
+    },
+  }));
   render(
     <LocalPreferencesSettings
-      preferences={preferences({ restoreFavorites })}
+      preferences={preferences({ previewFavoritesRestore, restoreFavorites })}
     />,
   );
   await user.upload(

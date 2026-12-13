@@ -269,3 +269,36 @@ it('falls back to fallbackFocusRef when the triggering element is removed from t
     screen.getByRole('heading', { name: 'Fallback heading' }),
   ).toHaveFocus();
 });
+
+it('renders optional details inside the aria-describedby container', () => {
+  render(
+    <ConfirmationDialog
+      title="Restore medication favorites?"
+      details={
+        <div className="restore-meta">
+          <div>
+            <strong>File:</strong> intermed-preferences-2026-12-01.json
+          </div>
+        </div>
+      }
+      message="This backup contains 1 medication favorite."
+      confirmLabel="Restore favorites"
+      fallbackFocusRef={{ current: null }}
+      onCancel={() => undefined}
+      onConfirm={() => undefined}
+    />,
+  );
+
+  const dialog = screen.getByRole('alertdialog', {
+    name: 'Restore medication favorites?',
+  });
+  const describedById = dialog.getAttribute('aria-describedby');
+  expect(describedById).toBeTruthy();
+  const description = document.getElementById(describedById!);
+  expect(description).toHaveTextContent(
+    'File: intermed-preferences-2026-12-01.json',
+  );
+  expect(description).toHaveTextContent(
+    'This backup contains 1 medication favorite.',
+  );
+});

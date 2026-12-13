@@ -1,4 +1,30 @@
 import { expect, test } from '@playwright/test';
+import { deriveStableId } from '@intermed/domain';
+
+function syntheticProductId(key: string): string {
+  const parsed = deriveStableId('MedicationProduct', 'synthetic-source', key);
+  if (!parsed.ok) throw new Error(`Could not derive synthetic id for ${key}`);
+  return parsed.id;
+}
+
+function buildBackupPayload(
+  exportedAt: string,
+  favoriteKeys: readonly string[],
+) {
+  return {
+    format: 'intermed-preferences',
+    version: 1,
+    exportedAt,
+    favorites: favoriteKeys.map((key, index) => ({
+      productId: syntheticProductId(key),
+      createdAt: `2026-11-0${index + 1}T08:00:00.000Z`,
+      lastKnownDisplayName: `Synthetic ${key}`,
+      lastKnownDatasetVersionId: null,
+      status: 'available',
+    })),
+    recentSearches: [],
+  };
+}
 
 test.describe('status page local preferences visibility', () => {
   test('places Local preferences before Diagnostics and Install instructions in DOM, layout, and keyboard order', async ({
@@ -157,6 +183,15 @@ test.describe('status page local preferences visibility', () => {
       name: 'Local preferences',
       exact: true,
     });
+    const statusRegion = preferencesRegion.getByRole('status');
+    await expect(statusRegion).toHaveCount(1);
+    await expect(statusRegion).toHaveText('');
+    expect(
+      await statusRegion.evaluate(
+        (element) => window.getComputedStyle(element).display,
+      ),
+    ).not.toBe('none');
+
     const downloadPreferencesPromise = page.waitForEvent('download');
     await preferencesRegion
       .getByRole('button', { name: 'Download preferences' })
@@ -198,5 +233,84 @@ test.describe('status page local preferences visibility', () => {
     await expect(diagnosticsRegion.getByRole('status')).toHaveText(
       'Diagnostics downloaded.',
     );
+  });
+
+  test('short-circuits 0-favorite backups and restores non-empty backups with file identity metadata', async ({
+    page,
+  }) => {
+    await page.goto('/status');
+
+    const preferencesRegion = page.getByRole('region', {
+      name: 'Local preferences',
+      exact: true,
+    });
+    const statusRegion = preferencesRegion.getByRole('status');
+    const fileInput = preferencesRegion.getByLabel(
+      'Choose InterMED preferences backup file',
+    );
+
+    // 0-favorite backup announces immediately without opening a confirmation dialog.
+    const emptyBackup = buildBackupPayload('2026-12-01T10:00:00.000Z', []);
+    await fileInput.setInputFiles({
+      name: 'intermed-preferences-empty.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(emptyBackup)),
+    });
+    await expect(statusRegion).toHaveText(
+      'Backup contained 0 favorites. No favorites were changed.',
+    );
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+    // Non-empty backup with duplicate shows file name, formatted UTC date, and counts.
+    const populatedBackup = buildBackupPayload('2026-12-01T10:00:00.000Z', [
+      'SP-FICTIVOL',
+      'SP-PLACEBEX',
+      'SP-FICTIVOL',
+    ]);
+    await fileInput.setInputFiles({
+      name: 'intermed-preferences-2026-12-01.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(populatedBackup)),
+    });
+
+    const restoreDialog = page.getByRole('alertdialog', {
+      name: 'Restore medication favorites?',
+    });
+    await expect(restoreDialog).toBeVisible();
+    await expect(restoreDialog).toContainText(
+      'File: intermed-preferences-2026-12-01.json',
+    );
+    await expect(restoreDialog).toContainText(
+      'Exported: Dec 1, 2026, 10:00 UTC',
+    );
+    await expect(restoreDialog).toContainText(
+      'This backup contains 2 medication favorites (1 duplicate entry in the file ignored): 2 new will be added and 0 already saved will be kept unchanged. Recent searches are not imported.',
+    );
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    ).toBe(true);
+
+    await restoreDialog
+      .getByRole('button', { name: 'Restore favorites' })
+      .click();
+    await expect(restoreDialog).toHaveCount(0);
+    await expect(statusRegion).toHaveText(
+      'Restored 2 medication favorites (0 already saved kept unchanged).',
+    );
+
+    // Re-selecting the same backup reports 0 new and 2 already saved.
+    await fileInput.setInputFiles({
+      name: 'intermed-preferences-2026-12-01.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(populatedBackup)),
+    });
+    await expect(restoreDialog).toBeVisible();
+    await expect(restoreDialog).toContainText(
+      '2 medication favorites (1 duplicate entry in the file ignored): 0 new will be added and 2 already saved will be kept unchanged.',
+    );
+    await restoreDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(restoreDialog).toHaveCount(0);
   });
 });
