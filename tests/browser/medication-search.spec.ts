@@ -603,25 +603,33 @@ test.describe.serial('medication search browser coverage', () => {
       }
 
       // 200% text scaling on mobile keeps result cards free of horizontal overflow.
-      await page.setViewportSize({ width: 390, height: 844 });
-      const zoomMetrics = await page.evaluate(() => {
-        document.documentElement.style.fontSize = '200%';
-        const list = document.querySelector<HTMLElement>('.search-result-list');
-        const result = {
-          listScrollWidth: list?.scrollWidth ?? 0,
-          listClientWidth: list?.clientWidth ?? 0,
-          listRight: list?.getBoundingClientRect().right ?? 0,
-          innerWidth: window.innerWidth,
-        };
-        document.documentElement.style.fontSize = '';
-        return result;
-      });
-      expect(zoomMetrics.listScrollWidth).toBeLessThanOrEqual(
-        zoomMetrics.listClientWidth + 1,
-      );
-      expect(zoomMetrics.listRight).toBeLessThanOrEqual(
-        zoomMetrics.innerWidth + 1,
-      );
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        const zoomMetrics = await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+          const list = document.querySelector<HTMLElement>(
+            '.search-result-list',
+          );
+          const result = {
+            listScrollWidth: list?.scrollWidth ?? 0,
+            listClientWidth: list?.clientWidth ?? 0,
+            listRight: list?.getBoundingClientRect().right ?? 0,
+            scrollWidth: document.documentElement.scrollWidth,
+            innerWidth: window.innerWidth,
+          };
+          document.documentElement.style.fontSize = '';
+          return result;
+        });
+        expect(zoomMetrics.listScrollWidth).toBeLessThanOrEqual(
+          zoomMetrics.listClientWidth + 1,
+        );
+        expect(zoomMetrics.listRight).toBeLessThanOrEqual(
+          zoomMetrics.innerWidth + 1,
+        );
+        expect(zoomMetrics.scrollWidth).toBeLessThanOrEqual(
+          zoomMetrics.innerWidth + 1,
+        );
+      }
 
       if (testInfo.project.name === 'chromium-desktop') {
         await page.setViewportSize({ width: 1280, height: 800 });
