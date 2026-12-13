@@ -143,6 +143,33 @@ describe('local medication search', () => {
     ).toHaveLength(50);
   });
 
+  it('evicts the later of two exact sort-key ties when a better match arrives', () => {
+    const earlier = searchRecord('tied', 'Zeta Brand', {
+      ingredients: ['Fictivol'],
+      manufacturerNames: ['Earlier Manufacturer'],
+    });
+    const later = searchRecord('tied', 'Zéta Brand', {
+      ingredients: ['Fictivol'],
+      manufacturerNames: ['Later Manufacturer'],
+    });
+    const better = searchRecord('better', 'Alpha Brand', {
+      ingredients: ['Fictivol'],
+    });
+    const index = createMedicationSearchIndex([earlier, later, better]);
+
+    const page = searchMedicationIndex(index, 'fictivol', 2);
+
+    expect(page.total).toBe(3);
+    expect(page.truncated).toBe(true);
+    expect(page.matches.map((match) => match.rank)).toEqual(['exact', 'exact']);
+    expect(page.matches[0]?.record).toBe(better);
+    expect(page.matches[1]?.record).toBe(earlier);
+
+    const fullPage = searchMedicationIndex(index, 'fictivol', 3);
+    expect(fullPage.matches[1]?.record).toBe(earlier);
+    expect(fullPage.matches[2]?.record).toBe(later);
+  });
+
   it('matches CIM codes by exact and prefix with case folding, avoids partial matches, and ignores missing or blank CIM fields', () => {
     const index = createMedicationSearchIndex([
       searchRecord('cim-exact', 'Fictivol 500 mg', {

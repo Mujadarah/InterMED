@@ -309,33 +309,10 @@ function entryMatchesAny(
   return false;
 }
 
-function compareEntries<T extends { readonly foldedCommercialName: string }>(
-  left: T,
-  right: T,
-  idOf: (entry: T) => string,
-): number {
-  const nameOrder = compareStable(
-    left.foldedCommercialName,
-    right.foldedCommercialName,
-  );
-  return nameOrder !== 0 ? nameOrder : compareStable(idOf(left), idOf(right));
-}
-
-function isStrictlyBetter<T extends { readonly foldedCommercialName: string }>(
-  candidate: T,
-  currentWorst: T,
-  idOf: (entry: T) => string,
-): boolean {
-  if (candidate.foldedCommercialName !== currentWorst.foldedCommercialName) {
-    return candidate.foldedCommercialName < currentWorst.foldedCommercialName;
-  }
-  return idOf(candidate) < idOf(currentWorst);
-}
-
-function siftDownMaxHeap<T extends { readonly foldedCommercialName: string }>(
-  heap: T[],
+function siftDownMaxHeap(
+  heap: number[],
   startIndex: number,
-  idOf: (entry: T) => string,
+  comparePositions: (left: number, right: number) => number,
 ): void {
   const len = heap.length;
   let idx = startIndex;
@@ -347,35 +324,35 @@ function siftDownMaxHeap<T extends { readonly foldedCommercialName: string }>(
     let largestIdx = leftIdx;
     if (
       rightIdx < len &&
-      compareEntries(heap[rightIdx]!, heap[leftIdx]!, idOf) > 0
+      comparePositions(heap[rightIdx]!, heap[leftIdx]!) > 0
     ) {
       largestIdx = rightIdx;
     }
-    if (compareEntries(heap[largestIdx]!, item, idOf) <= 0) break;
+    if (comparePositions(heap[largestIdx]!, item) <= 0) break;
     heap[idx] = heap[largestIdx]!;
     idx = largestIdx;
   }
   heap[idx] = item;
 }
 
-function pushBoundedTopK<T extends { readonly foldedCommercialName: string }>(
-  heap: T[],
-  entry: T,
+function pushBoundedTopK(
+  heap: number[],
+  position: number,
   limit: number,
-  idOf: (entry: T) => string,
+  comparePositions: (left: number, right: number) => number,
 ): void {
   if (heap.length < limit) {
-    heap.push(entry);
+    heap.push(position);
     if (heap.length === limit) {
       for (let i = (limit >> 1) - 1; i >= 0; i -= 1) {
-        siftDownMaxHeap(heap, i, idOf);
+        siftDownMaxHeap(heap, i, comparePositions);
       }
     }
     return;
   }
-  if (isStrictlyBetter(entry, heap[0]!, idOf)) {
-    heap[0] = entry;
-    siftDownMaxHeap(heap, 0, idOf);
+  if (comparePositions(position, heap[0]!) < 0) {
+    heap[0] = position;
+    siftDownMaxHeap(heap, 0, comparePositions);
   }
 }
 
@@ -410,17 +387,27 @@ function selectTopRanked<T extends SearchableEntry>(
     return { matches: [], total, truncated: total > 0 };
   }
 
-  const exact: T[] = [];
-  const prefix: T[] = [];
-  const partial: T[] = [];
+  // Keep original positions in the heaps so ties follow stable input order.
+  const exact: number[] = [];
+  const prefix: number[] = [];
+  const partial: number[] = [];
+  const comparePositions = (left: number, right: number): number => {
+    const leftEntry = entries[left]!;
+    const rightEntry = entries[right]!;
+    return (
+      compareStable(
+        leftEntry.foldedCommercialName,
+        rightEntry.foldedCommercialName,
+      ) ||
+      compareStable(idOf(leftEntry), idOf(rightEntry)) ||
+      left - right
+    );
+  };
 
   let total = 0;
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i]!;
-    if (
-      exact.length === resultLimit &&
-      !isStrictlyBetter(entry, exact[0]!, idOf)
-    ) {
+    if (exact.length === resultLimit && comparePositions(i, exact[0]!) >= 0) {
       if (entryMatchesAny(entry, foldedQuery, firstCharCode)) total += 1;
       continue;
     }
@@ -435,13 +422,13 @@ function selectTopRanked<T extends SearchableEntry>(
     total += 1;
 
     if (rank === RANK_EXACT) {
-      pushBoundedTopK(exact, entry, resultLimit, idOf);
+      pushBoundedTopK(exact, i, resultLimit, comparePositions);
     } else if (rank === RANK_PREFIX) {
       if (exact.length < resultLimit) {
-        pushBoundedTopK(prefix, entry, resultLimit, idOf);
+        pushBoundedTopK(prefix, i, resultLimit, comparePositions);
       }
     } else if (exact.length + prefix.length < resultLimit) {
-      pushBoundedTopK(partial, entry, resultLimit, idOf);
+      pushBoundedTopK(partial, i, resultLimit, comparePositions);
     }
   }
 
@@ -454,23 +441,20 @@ function selectTopRanked<T extends SearchableEntry>(
     readonly rank: MedicationSearchMatchRank;
   }[] = [];
 
-  const buckets: readonly (readonly [MedicationSearchMatchRank, T[]])[] = [
+  const buckets: readonly (readonly [MedicationSearchMatchRank, number[]])[] = [
     ['exact', exact],
     ['prefix', prefix],
     ['partial', partial],
   ];
 
-  const compareTieBreak = (left: T, right: T): number =>
-    compareEntries(left, right, idOf);
-
   for (const [rank, bucket] of buckets) {
     if (bucket.length === 0) continue;
     const remaining = resultLimit - selected.length;
     if (remaining <= 0) break;
-    bucket.sort(compareTieBreak);
+    bucket.sort(comparePositions);
     const take = Math.min(remaining, bucket.length);
     for (let i = 0; i < take; i += 1) {
-      selected.push({ entry: bucket[i]!, rank });
+      selected.push({ entry: entries[bucket[i]!]!, rank });
     }
   }
 
