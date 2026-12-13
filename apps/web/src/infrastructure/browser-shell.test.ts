@@ -455,3 +455,301 @@ describe('repair and installation capability', () => {
     expect(prompt).not.toHaveBeenCalled();
   });
 });
+
+describe('in-flight probe coalescing', () => {
+  it('coalesces simultaneous identical read-only checks and shares one worker verification', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    env.active.postMessage.mockClear();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const first = shell.check();
+    const second = shell.check();
+    env.window.dispatchEvent(new Event('online'));
+    await settle();
+
+    expect(env.active.postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: 'SHELL_STATUS' },
+      [TestChannel.instances[0]!.port2],
+    );
+    expect(TestChannel.instances).toHaveLength(1);
+
+    TestChannel.instances[0]!.port2.postMessage({
+      ready: true,
+      version: 'verified-v2',
+    });
+    await Promise.all([first, second]);
+    await settle();
+
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'ready',
+      version: 'verified-v2',
+      usingPrior: false,
+    });
+    expect(TestChannel.instances[0]!.port1.close).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives a later check its own three-second verification window', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    const initial = shell.getSnapshot();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const first = shell.check();
+    await settle();
+    await vi.advanceTimersByTimeAsync(2900);
+
+    const secondFinished = vi.fn();
+    const second = shell.check().then(secondFinished);
+    await settle();
+    await vi.advanceTimersByTimeAsync(100);
+    await first;
+
+    expect(shell.getSnapshot()).toBe(initial);
+    expect(secondFinished).not.toHaveBeenCalled();
+    expect(TestChannel.instances).toHaveLength(2);
+    const [older, latest] = TestChannel.instances;
+    expect(older!.port1.close).toHaveBeenCalledOnce();
+    expect(latest!.port1.close).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2800);
+    expect(shell.getSnapshot()).toBe(initial);
+    latest!.port2.postMessage({ ready: true, version: 'late-but-ready' });
+    await second;
+
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'ready',
+      version: 'late-but-ready',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('runs a fresh probe after settlement for both success and timeout without cooldown', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    env.active.postMessage.mockClear();
+    TestChannel.instances = [];
+
+    // First check settles with a ready reply; a follow-up check must verify fresh.
+    env.active.postMessage.mockImplementationOnce((_message, ports) => {
+      ports?.[0]?.postMessage({ ready: true, version: 'first-check' });
+    });
+    await shell.check();
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'ready',
+      version: 'first-check',
+    });
+
+    env.active.postMessage.mockImplementationOnce((_message, ports) => {
+      ports?.[0]?.postMessage({ ready: false, version: 'after-eviction' });
+    });
+    await shell.check();
+    expect(env.active.postMessage).toHaveBeenCalledTimes(2);
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'unavailable',
+      version: 'after-eviction',
+    });
+
+    // A timed-out coalesced check must also allow an immediate fresh check after settlement.
+    env.active.postMessage.mockImplementationOnce(() => {});
+    const timedOutA = shell.check();
+    const timedOutB = shell.check();
+    await settle();
+    expect(env.active.postMessage).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(3000);
+    await Promise.all([timedOutA, timedOutB]);
+    expect(shell.getSnapshot().availability).toBe('unavailable');
+
+    env.active.postMessage.mockImplementationOnce((_message, ports) => {
+      ports?.[0]?.postMessage({ ready: true, version: 'recovered' });
+    });
+    await shell.check();
+    expect(env.active.postMessage).toHaveBeenCalledTimes(4);
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'ready',
+      version: 'recovered',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    'SHELL_REPAIRED',
+    'SHELL_REPAIR_FAILED',
+    'SHELL_UPDATE_FAILED',
+    'activated',
+    'updatefound',
+    'repair',
+  ] as const)(
+    'runs a fresh probe on cache generation change (%s) while a probe is in flight',
+    async (trigger) => {
+      const shell = createBrowserShell(true);
+      await settle();
+      env.active.postMessage.mockClear();
+      TestChannel.instances = [];
+      env.active.postMessage.mockImplementation(() => {});
+
+      const earlier = shell.check();
+      await settle();
+      const older = TestChannel.instances[0]!;
+      expect(TestChannel.instances).toHaveLength(1);
+
+      let followup: Promise<void> | undefined;
+      if (trigger === 'activated') {
+        const candidate = worker();
+        candidate.state = 'installing';
+        env.registration.installing = candidate;
+        env.registration.dispatchEvent(new Event('updatefound'));
+        candidate.state = 'activated';
+        candidate.dispatchEvent(new Event('statechange'));
+      } else if (trigger === 'updatefound') {
+        env.registration.dispatchEvent(new Event('updatefound'));
+        followup = shell.check();
+        await settle();
+      } else if (trigger === 'repair') {
+        shell.repair();
+        followup = shell.check();
+        await settle();
+      } else if (trigger === 'SHELL_UPDATE_FAILED') {
+        message(trigger);
+        followup = shell.check();
+        await settle();
+      } else {
+        message(trigger);
+      }
+
+      expect(TestChannel.instances).toHaveLength(2);
+      const latest = TestChannel.instances[1]!;
+      latest.port2.postMessage({ ready: true, version: `after-${trigger}` });
+      await settle();
+      await followup;
+
+      const updated = shell.getSnapshot();
+      expect(updated).toMatchObject({
+        availability: 'ready',
+        version: `after-${trigger}`,
+      });
+
+      older.port2.postMessage({ ready: false, version: 'stale-before-change' });
+      await earlier;
+      await settle();
+      expect(shell.getSnapshot()).toBe(updated);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it('runs a fresh probe when the controlling worker changes while a probe is in flight', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    env.active.postMessage.mockClear();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const earlier = shell.check();
+    await settle();
+    const older = TestChannel.instances[0]!;
+
+    const replacement = worker();
+    replacement.postMessage.mockImplementation(() => {});
+    env.serviceWorker.controller = replacement;
+
+    const latestCheck = shell.check();
+    await settle();
+    expect(TestChannel.instances).toHaveLength(2);
+    expect(replacement.postMessage).toHaveBeenCalledExactlyOnceWith(
+      { type: 'SHELL_STATUS' },
+      [TestChannel.instances[1]!.port2],
+    );
+
+    TestChannel.instances[1]!.port2.postMessage({
+      ready: true,
+      version: 'replacement-worker',
+    });
+    await latestCheck;
+    await settle();
+    const current = shell.getSnapshot();
+    expect(current).toMatchObject({
+      availability: 'ready',
+      version: 'replacement-worker',
+    });
+
+    older.port2.postMessage({ ready: false, version: 'old-worker' });
+    await earlier;
+    await settle();
+    expect(shell.getSnapshot()).toBe(current);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('runs a fresh probe on controllerchange even when the worker instance matches', async () => {
+    env.serviceWorker.controller = null;
+    const shell = createBrowserShell(true);
+    await settle();
+    env.active.postMessage.mockClear();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const earlier = shell.check();
+    await settle();
+    const older = TestChannel.instances[0]!;
+
+    env.serviceWorker.controller = env.active;
+    env.serviceWorker.dispatchEvent(new Event('controllerchange'));
+    expect(TestChannel.instances).toHaveLength(2);
+    const latest = TestChannel.instances[1]!;
+
+    latest.port2.postMessage({
+      ready: true,
+      version: 'after-controllerchange',
+    });
+    await settle();
+    const current = shell.getSnapshot();
+    expect(current).toMatchObject({
+      availability: 'ready',
+      version: 'after-controllerchange',
+    });
+
+    older.port2.postMessage({
+      ready: false,
+      version: 'before-controllerchange',
+    });
+    await earlier;
+    await settle();
+    expect(shell.getSnapshot()).toBe(current);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps focus forcing a fresh probe even while a check probe is in flight', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    env.active.postMessage.mockClear();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const pendingCheck = shell.check();
+    await settle();
+    const checkChannel = TestChannel.instances[0]!;
+
+    env.window.dispatchEvent(new Event('focus'));
+    expect(TestChannel.instances).toHaveLength(2);
+    const focusChannel = TestChannel.instances[1]!;
+
+    focusChannel.port2.postMessage({
+      ready: false,
+      version: 'evicted-on-focus',
+    });
+    await settle();
+    const focused = shell.getSnapshot();
+    expect(focused).toMatchObject({
+      availability: 'unavailable',
+      version: 'evicted-on-focus',
+    });
+
+    checkChannel.port2.postMessage({ ready: true, version: 'stale-check' });
+    await pendingCheck;
+    await settle();
+    expect(shell.getSnapshot()).toBe(focused);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

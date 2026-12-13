@@ -33,47 +33,83 @@ export function createBrowserShell(production: boolean): ShellController {
     'serviceWorker' in navigator && navigator.serviceWorker.controller !== null;
   let installPrompt: InstallPrompt | undefined;
   let probeGeneration = 0;
+  let cacheGeneration = 0;
+  let queuedProbe:
+    | {
+        worker: ServiceWorker;
+        cacheGeneration: number;
+        generation: number;
+        promise: Promise<void>;
+      }
+    | undefined;
   /**
    * Refresh readiness from the controlling or active worker, if one exists.
    * A failed request or a 3-second timeout marks offline use unavailable.
    * A prior-shell fallback marks the update failed unless an update is waiting.
+   * Batch simultaneous checks for the same worker and cache generation before
+   * sending the request, so every check gets the full timeout.
    */
-  const probe = async () => {
+  const probe = (batch = false): Promise<void> => {
     const worker = navigator.serviceWorker.controller ?? registration?.active;
-    if (!worker) return;
+    if (!worker) return Promise.resolve();
+    const currentCacheGeneration = cacheGeneration;
+    if (
+      batch &&
+      queuedProbe?.worker === worker &&
+      queuedProbe.cacheGeneration === currentCacheGeneration
+    ) {
+      return queuedProbe.promise;
+    }
     // Cache verification can overlap focus, activation and repair probes.
     // Only the newest observation may update the visible shell status.
     const generation = ++probeGeneration;
-    try {
-      const result = await new Promise<{
-        ready: boolean;
-        version: string;
-        fallback?: boolean;
-      }>((resolve, reject) => {
-        const channel = new MessageChannel();
-        const timeout = window.setTimeout(() => {
-          channel.port1.close();
-          reject(new Error('No shell response'));
-        }, 3000);
-        channel.port1.onmessage = (event) => {
-          window.clearTimeout(timeout);
-          channel.port1.close();
-          resolve(event.data);
-        };
-        worker.postMessage({ type: 'SHELL_STATUS' }, [channel.port2]);
-      });
-      if (generation !== probeGeneration) return;
-      emit({
-        availability: result.ready ? 'ready' : 'unavailable',
-        version: result.version,
-        usingPrior: result.fallback === true,
-        ...(result.fallback && !registration?.waiting
-          ? { update: 'failed' as const }
-          : {}),
-      });
-    } catch {
-      if (generation === probeGeneration) emit({ availability: 'unavailable' });
-    }
+    const run = (async () => {
+      if (batch) {
+        // Let already queued checks join before starting the timer.
+        await Promise.resolve();
+        if (queuedProbe?.generation === generation) queuedProbe = undefined;
+      }
+      try {
+        const result = await new Promise<{
+          ready: boolean;
+          version: string;
+          fallback?: boolean;
+        }>((resolve, reject) => {
+          const channel = new MessageChannel();
+          const timeout = window.setTimeout(() => {
+            channel.port1.close();
+            reject(new Error('No shell response'));
+          }, 3000);
+          channel.port1.onmessage = (event) => {
+            window.clearTimeout(timeout);
+            channel.port1.close();
+            resolve(event.data);
+          };
+          worker.postMessage({ type: 'SHELL_STATUS' }, [channel.port2]);
+        });
+        if (generation !== probeGeneration) return;
+        emit({
+          availability: result.ready ? 'ready' : 'unavailable',
+          version: result.version,
+          usingPrior: result.fallback === true,
+          ...(result.fallback && !registration?.waiting
+            ? { update: 'failed' as const }
+            : {}),
+        });
+      } catch {
+        if (generation === probeGeneration)
+          emit({ availability: 'unavailable' });
+      }
+    })();
+    queuedProbe = batch
+      ? {
+          worker,
+          cacheGeneration: currentCacheGeneration,
+          generation,
+          promise: run,
+        }
+      : undefined;
+    return run;
   };
   /**
    * Check an existing registration for updates, then refresh readiness.
@@ -83,7 +119,7 @@ export function createBrowserShell(production: boolean): ShellController {
     if (!registration) return;
     try {
       await registration.update();
-      await probe();
+      await probe(true);
     } catch {
       emit({ update: registration.waiting ? 'available' : 'failed' });
     }
@@ -97,7 +133,10 @@ export function createBrowserShell(production: boolean): ShellController {
         navigator.serviceWorker.controller
       )
         emit({ update: 'available' });
-      if (worker.state === 'activated') void probe();
+      if (worker.state === 'activated') {
+        cacheGeneration++;
+        void probe();
+      }
       if (worker.state === 'redundant')
         emit(
           registration?.active
@@ -121,9 +160,11 @@ export function createBrowserShell(production: boolean): ShellController {
         if (value.installing) watch(value.installing);
         if (firstRegistration)
           value.addEventListener('updatefound', () => {
+            cacheGeneration++;
             requestedReload = false;
             if (value.installing) watch(value.installing);
           });
+        cacheGeneration++;
         void probe();
       })
       .catch(() => emit({ availability: 'unavailable' }));
@@ -133,6 +174,7 @@ export function createBrowserShell(production: boolean): ShellController {
     else {
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'SHELL_REPAIRED') {
+          cacheGeneration++;
           emit({
             repairFailed: false,
             update: registration?.waiting ? 'available' : 'reload',
@@ -140,11 +182,13 @@ export function createBrowserShell(production: boolean): ShellController {
           void probe();
         }
         if (event.data?.type === 'SHELL_REPAIR_FAILED') {
+          cacheGeneration++;
           requestedReload = false;
           emit({ repairFailed: true });
           void probe();
         }
         if (event.data?.type === 'SHELL_UPDATE_FAILED') {
+          cacheGeneration++;
           requestedReload = false;
           emit(
             registration?.active
@@ -158,6 +202,7 @@ export function createBrowserShell(production: boolean): ShellController {
         }
       });
       navigator.serviceWorker.addEventListener('controllerchange', () => {
+        cacheGeneration++;
         if (requestedReload) window.location.reload();
         else {
           emit({ update: hadController ? 'reload' : 'none' });
@@ -200,6 +245,7 @@ export function createBrowserShell(production: boolean): ShellController {
      * Requires service worker support. Subscriber and worker messaging errors propagate.
      */
     repair: () => {
+      cacheGeneration++;
       requestedReload = false;
       emit({ repairFailed: false });
       if (navigator.serviceWorker.controller)
