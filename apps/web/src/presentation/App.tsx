@@ -351,6 +351,9 @@ export function App({
                           DDI Fixture v1.0 · No clinical approval
                         </p>
                       )}
+                      <LocalPreferencesSettings
+                        preferences={services.preferences}
+                      />
                       <DiagnosticsSection
                         dataset={services.dataset}
                         shell={shell}
@@ -362,37 +365,38 @@ export function App({
                         or cloud connections. Future clinical content requires
                         permitted sources and clinical review.
                       </p>
-                      <h2>Install the development shell</h2>
-                      <p>
-                        iPhone/iPad Safari: Share → Add to Home Screen. If
-                        offered, enable Open as Web App, then Add.
-                      </p>
-                      <p>
-                        On other browsers, use Install development app when this
-                        browser offers it. Otherwise check its address-bar or
-                        menu installation option. Some browsers offer no
-                        installation; you can continue in a tab. Installation
-                        flows differ.
-                      </p>
-                      <p>
-                        Connect first and wait for “Shell available offline”. A
-                        brand-new offline visit cannot load this page without a
-                        previously cached worker. Installing does not download
-                        medications.
-                      </p>
-                      <p>
-                        Private mode, quota limits or browser eviction can
-                        remove or restrict storage. Installed and tab modes may
-                        use different storage. Offline availability is checked
-                        now, not guaranteed permanently.
-                      </p>
-                      <p>
-                        Temporary development artwork: original I monogram, not
-                        approved final branding.
-                      </p>
-                      <LocalPreferencesSettings
-                        preferences={services.preferences}
-                      />
+                      <section aria-labelledby="install-shell-title">
+                        <h2 id="install-shell-title">
+                          Install the development shell
+                        </h2>
+                        <p>
+                          iPhone/iPad Safari: Share → Add to Home Screen. If
+                          offered, enable Open as Web App, then Add.
+                        </p>
+                        <p>
+                          On other browsers, use Install development app when
+                          this browser offers it. Otherwise check its
+                          address-bar or menu installation option. Some browsers
+                          offer no installation; you can continue in a tab.
+                          Installation flows differ.
+                        </p>
+                        <p>
+                          Connect first and wait for “Shell available offline”.
+                          A brand-new offline visit cannot load this page
+                          without a previously cached worker. Installing does
+                          not download medications.
+                        </p>
+                        <p>
+                          Private mode, quota limits or browser eviction can
+                          remove or restrict storage. Installed and tab modes
+                          may use different storage. Offline availability is
+                          checked now, not guaranteed permanently.
+                        </p>
+                        <p>
+                          Temporary development artwork: original I monogram,
+                          not approved final branding.
+                        </p>
+                      </section>
                     </section>
                   }
                 />

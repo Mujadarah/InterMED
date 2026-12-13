@@ -499,7 +499,10 @@ function ProductDetail({
           disabled={favoriteBusy}
           onClick={onToggleFavorite}
         >
-          {isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+          Favorite
+          <span aria-hidden="true">
+            {isFavorite ? ' · Saved' : ' · Not saved'}
+          </span>
         </button>
       )}
       {favoriteError && <p role="alert">{favoriteError}</p>}

@@ -565,7 +565,7 @@ test.describe('m12 accessibility audit', () => {
         page.getByRole('heading', { name: 'Fictivol alpha', level: 1 }),
       ).toBeVisible();
       await expect(
-        page.getByRole('button', { name: /favorites/ }),
+        page.getByRole('button', { name: 'Favorite' }),
       ).toBeVisible();
       await auditRoute(
         page,
@@ -601,12 +601,11 @@ test.describe('m12 accessibility audit', () => {
       await expect(
         page.getByRole('heading', { name: 'Fictivol alpha', level: 1 }),
       ).toBeVisible();
-      const toggle = page.getByRole('button', { name: 'Add to favorites' });
+      const toggle = page.getByRole('button', { name: 'Favorite' });
       await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'false');
       await toggle.click();
-      await expect(
-        page.getByRole('button', { name: 'Remove from favorites' }),
-      ).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-pressed', 'true');
       await gotoRoute(page, server.url, '/favorites');
       await expect(
         page.getByRole('link', { name: 'Fictivol alpha' }),
