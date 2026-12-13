@@ -491,6 +491,42 @@ describe('in-flight probe coalescing', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('gives a later check its own three-second verification window', async () => {
+    const shell = createBrowserShell(true);
+    await settle();
+    const initial = shell.getSnapshot();
+    TestChannel.instances = [];
+    env.active.postMessage.mockImplementation(() => {});
+
+    const first = shell.check();
+    await settle();
+    await vi.advanceTimersByTimeAsync(2900);
+
+    const secondFinished = vi.fn();
+    const second = shell.check().then(secondFinished);
+    await settle();
+    await vi.advanceTimersByTimeAsync(100);
+    await first;
+
+    expect(shell.getSnapshot()).toBe(initial);
+    expect(secondFinished).not.toHaveBeenCalled();
+    expect(TestChannel.instances).toHaveLength(2);
+    const [older, latest] = TestChannel.instances;
+    expect(older!.port1.close).toHaveBeenCalledOnce();
+    expect(latest!.port1.close).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(2800);
+    expect(shell.getSnapshot()).toBe(initial);
+    latest!.port2.postMessage({ ready: true, version: 'late-but-ready' });
+    await second;
+
+    expect(shell.getSnapshot()).toMatchObject({
+      availability: 'ready',
+      version: 'late-but-ready',
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('runs a fresh probe after settlement for both success and timeout without cooldown', async () => {
     const shell = createBrowserShell(true);
     await settle();

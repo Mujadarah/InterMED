@@ -34,7 +34,7 @@ export function createBrowserShell(production: boolean): ShellController {
   let installPrompt: InstallPrompt | undefined;
   let probeGeneration = 0;
   let cacheGeneration = 0;
-  let inFlightProbe:
+  let queuedProbe:
     | {
         worker: ServiceWorker;
         cacheGeneration: number;
@@ -46,25 +46,29 @@ export function createBrowserShell(production: boolean): ShellController {
    * Refresh readiness from the controlling or active worker, if one exists.
    * A failed request or a 3-second timeout marks offline use unavailable.
    * A prior-shell fallback marks the update failed unless an update is waiting.
-   * Strictly identical read-only probes share an already-in-flight verification
-   * for the same worker and cache generation; fresh probes always supersede.
+   * Batch simultaneous checks for the same worker and cache generation before
+   * sending the request, so every check gets the full timeout.
    */
-  const probe = (fresh = false): Promise<void> => {
+  const probe = (batch = false): Promise<void> => {
     const worker = navigator.serviceWorker.controller ?? registration?.active;
     if (!worker) return Promise.resolve();
     const currentCacheGeneration = cacheGeneration;
     if (
-      !fresh &&
-      inFlightProbe &&
-      inFlightProbe.worker === worker &&
-      inFlightProbe.cacheGeneration === currentCacheGeneration
+      batch &&
+      queuedProbe?.worker === worker &&
+      queuedProbe.cacheGeneration === currentCacheGeneration
     ) {
-      return inFlightProbe.promise;
+      return queuedProbe.promise;
     }
     // Cache verification can overlap focus, activation and repair probes.
     // Only the newest observation may update the visible shell status.
     const generation = ++probeGeneration;
     const run = (async () => {
+      if (batch) {
+        // Let already queued checks join before starting the timer.
+        await Promise.resolve();
+        if (queuedProbe?.generation === generation) queuedProbe = undefined;
+      }
       try {
         const result = await new Promise<{
           ready: boolean;
@@ -95,16 +99,16 @@ export function createBrowserShell(production: boolean): ShellController {
       } catch {
         if (generation === probeGeneration)
           emit({ availability: 'unavailable' });
-      } finally {
-        if (inFlightProbe?.generation === generation) inFlightProbe = undefined;
       }
     })();
-    inFlightProbe = {
-      worker,
-      cacheGeneration: currentCacheGeneration,
-      generation,
-      promise: run,
-    };
+    queuedProbe = batch
+      ? {
+          worker,
+          cacheGeneration: currentCacheGeneration,
+          generation,
+          promise: run,
+        }
+      : undefined;
     return run;
   };
   /**
@@ -115,7 +119,7 @@ export function createBrowserShell(production: boolean): ShellController {
     if (!registration) return;
     try {
       await registration.update();
-      await probe();
+      await probe(true);
     } catch {
       emit({ update: registration.waiting ? 'available' : 'failed' });
     }
@@ -211,7 +215,7 @@ export function createBrowserShell(production: boolean): ShellController {
         void check();
       });
       window.addEventListener('focus', () => {
-        void probe(true);
+        void probe();
       });
     }
     window.addEventListener('beforeinstallprompt', (event) => {
