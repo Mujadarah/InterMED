@@ -7,6 +7,7 @@ import {
   type MedicationProductId,
   type MedicationSearchIndexEntry,
   type MedicationSearchRecord,
+  type SlimMedicationSearchPage,
 } from '@intermed/domain';
 import { product } from '../../../../tests/domain/builders';
 import { createMedicationSearchService } from './medication-search';
@@ -290,4 +291,62 @@ it('refuses a reader if the active generation changes before it is pinned', asyn
     'The active medication dataset changed during search. Try again.',
   );
   expect(release).toHaveBeenCalledOnce();
+});
+
+it('uses searchPersistedIndex on cold first search without calling searchIndexEntries', async () => {
+  const release = vi.fn();
+  const doc = searchDocument();
+  const searchIndexEntries = vi.fn(async () => [
+    toMedicationSearchIndexEntry(doc),
+  ]);
+  const searchPersistedIndex = vi.fn(
+    async (): Promise<SlimMedicationSearchPage | null> => ({
+      matches: [{ productId: doc.product.id, rank: 'exact' }],
+      total: 1,
+      truncated: false,
+    }),
+  );
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'v2-persisted-gen',
+    openReader: vi.fn(async () => ({
+      ...reader('v2-persisted-gen', [doc], release, { searchIndexEntries }),
+      generation: {
+        recordCounts: { products: 2 },
+      } as unknown as GenerationReader['generation'],
+      searchPersistedIndex,
+    })),
+  });
+
+  const page = await service.search('fictivol');
+  expect(page.total).toBe(1);
+  expect(page.results[0]?.record.product.commercialName).toBe('Fictivol');
+  expect(page.indexedProductCount).toBe(2);
+  expect(searchPersistedIndex).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).not.toHaveBeenCalled();
+});
+
+it('falls back to searchIndexEntries when searchPersistedIndex returns null for legacy generations', async () => {
+  const release = vi.fn();
+  const doc = searchDocument();
+  const searchIndexEntries = vi.fn(async () => [
+    toMedicationSearchIndexEntry(doc),
+  ]);
+  const searchPersistedIndex = vi.fn(
+    async (): Promise<SlimMedicationSearchPage | null> => null,
+  );
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'legacy-v1-gen',
+    openReader: vi.fn(async () => ({
+      ...reader('legacy-v1-gen', [doc], release, { searchIndexEntries }),
+      searchPersistedIndex,
+    })),
+  });
+
+  const first = await service.search('fictivol');
+  const second = await service.search('fictivolinum');
+
+  expect(first.total).toBe(1);
+  expect(second.total).toBe(1);
+  expect(searchPersistedIndex).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).toHaveBeenCalledOnce();
 });

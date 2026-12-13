@@ -48,11 +48,12 @@ export interface MedicationSearchDependencies {
 
 interface IndexedGeneration {
   readonly generationId: string;
-  readonly index: SlimMedicationSearchIndex;
+  index: SlimMedicationSearchIndex | null;
+  fallbackBuild: Promise<SlimMedicationSearchIndex> | null;
   readonly reader: GenerationReader;
   readonly hydratedCache: Map<MedicationProductId, MedicationSearchRecord>;
-  readonly productCount: number;
-  readonly indexDurationMilliseconds: number;
+  productCount: number;
+  indexDurationMilliseconds: number;
 }
 
 interface PendingBuild {
@@ -168,9 +169,14 @@ export function createMedicationSearchService(
       )
         throw new MedicationSearchGenerationChangedError();
 
-      const entries = await reader.searchIndexEntries();
-      throwIfAborted(buildSignal);
-      const index = createSlimMedicationSearchIndex(entries);
+      let index: SlimMedicationSearchIndex | null = null;
+      let productCount = reader.generation?.recordCounts?.['products'] ?? 0;
+      if (typeof reader.searchPersistedIndex !== 'function') {
+        const entries = await reader.searchIndexEntries();
+        throwIfAborted(buildSignal);
+        index = createSlimMedicationSearchIndex(entries);
+        productCount = entries.length;
+      }
       const indexDurationMilliseconds = Math.max(0, now() - startedAt);
       throwIfAborted(buildSignal);
       if (dependencies.activeGenerationId() !== generationId)
@@ -180,9 +186,10 @@ export function createMedicationSearchService(
       const built: IndexedGeneration = {
         generationId,
         index,
+        fallbackBuild: null,
         reader,
         hydratedCache: new Map(),
-        productCount: entries.length,
+        productCount,
         indexDurationMilliseconds,
       };
       cached = built;
@@ -295,7 +302,28 @@ export function createMedicationSearchService(
       if (cached === built) scheduleIdleEviction();
 
       const searchStartedAt = now();
-      const page = searchSlimMedicationIndex(built.index, query);
+      let page =
+        built.index === null && built.reader.searchPersistedIndex
+          ? await built.reader.searchPersistedIndex(query)
+          : null;
+      throwIfAborted(signal);
+      if (page === null) {
+        if (built.index === null) {
+          built.fallbackBuild ??= built.reader
+            .searchIndexEntries()
+            .then((entries) => {
+              built.index = createSlimMedicationSearchIndex(entries);
+              built.productCount = entries.length;
+              return built.index;
+            })
+            .finally(() => {
+              built.fallbackBuild = null;
+            });
+          await built.fallbackBuild;
+          throwIfAborted(signal);
+        }
+        page = searchSlimMedicationIndex(built.index!, query);
+      }
       // A concurrent hydration can evict LRU entries while this query awaits
       // IndexedDB. Keep its already-resolved matches in a request-local map.
       const resolved = new Map<MedicationProductId, MedicationSearchRecord>();

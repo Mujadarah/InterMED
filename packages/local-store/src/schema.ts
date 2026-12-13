@@ -32,7 +32,7 @@ import Dexie, { type Table, type Transaction } from 'dexie';
 export const LOCAL_DATASET_DB_NAME = 'intermed-local';
 
 /** Logical schema generation written to the meta record at first open. */
-export const LOCAL_DATASET_SCHEMA_GENERATION = 1;
+export const LOCAL_DATASET_SCHEMA_GENERATION = 2;
 
 /** Web Locks name enforcing a single dataset writer across tabs. */
 export const WRITER_LOCK_NAME = 'intermed-dataset-update';
@@ -87,6 +87,25 @@ export type DocumentRow = EntityRow<RegulatoryDocument> & {
 export type SourceRow = EntityRow<DataSource>;
 
 export type DatasetVersionRow = EntityRow<DatasetVersion>;
+
+/**
+ * Packed block of pre-folded search entries sorted by
+ * `(foldedCommercialName, productId)`. Entries are separated by `\n`,
+ * fields by `\t`, and terms within each list by `\r` (none of which can
+ * appear in normalized search terms or stable product IDs).
+ */
+export interface SearchEntryBlockRow {
+  readonly generationId: string;
+  readonly blockId: number;
+  readonly packed: string;
+}
+
+/** Generation-scoped inverted posting list for one 1-, 2-, or 3-gram. */
+export interface SearchTokenRow {
+  readonly generationId: string;
+  readonly gram: string;
+  readonly data: Uint32Array | Uint8Array;
+}
 
 /** Lifecycle of one local generation row. Staged rows are never readable. */
 export interface GenerationRecord {
@@ -186,15 +205,34 @@ export const LOCAL_DATASET_SCHEMA_V1: Readonly<Record<string, string>> = {
 };
 
 /**
- * Test-only schema generation 2 used to prove migrations: it adds one index to
- * `favorites` and bumps the meta schema generation. Production code never opens
- * it; it exists so a v1 database can be upgraded in front of the tests.
+ * Dexie schema version 2 delta: generation-scoped persisted search index
+ * stores (`searchEntries` packed metadata blocks and `searchTokens` inverted
+ * n-gram posting lists) so cold searches query IndexedDB directly.
  */
-export const LOCAL_DATASET_SCHEMA_V2_DELTA: Readonly<Record<string, string>> = {
+export const LOCAL_DATASET_SCHEMA_V2_STORES: Readonly<Record<string, string>> =
+  {
+    searchEntries: '&[generationId+blockId], generationId',
+    searchTokens: '&[generationId+gram], generationId',
+  };
+
+/**
+ * Test-only schema generation 3 used to prove migrations: it adds one index to
+ * `favorites` and bumps the meta schema generation. Production code never opens
+ * it; it exists so a v2 database can be upgraded in front of the tests.
+ */
+export const LOCAL_DATASET_SCHEMA_V3_DELTA: Readonly<Record<string, string>> = {
   favorites: 'productId, status, createdAt',
 };
 
-export const LOCAL_DATASET_SCHEMA_GENERATION_2 = 2;
+export const LOCAL_DATASET_SCHEMA_GENERATION_3 = 3;
+
+/** Generation-scoped search index store names. */
+export const SEARCH_INDEX_STORE_NAMES = [
+  'searchEntries',
+  'searchTokens',
+] as const;
+
+export type SearchIndexStoreName = (typeof SEARCH_INDEX_STORE_NAMES)[number];
 
 /** Composite key parts of every `[generationId+id]` catalogue store. */
 export type RowKey = [string, string];
@@ -228,6 +266,16 @@ export function catalogueTables(
   database: LocalDatasetDatabase,
 ): readonly AnyCatalogueTable[] {
   return CATALOGUE_STORE_NAMES.map((name) => catalogueTable(database, name));
+}
+
+/** Every search index table, for transactions that delete or clear a generation. */
+export function searchIndexTables(
+  database: LocalDatasetDatabase,
+): readonly [
+  Table<SearchEntryBlockRow, [string, number]>,
+  Table<SearchTokenRow, [string, string]>,
+] {
+  return [database.searchEntries, database.searchTokens];
 }
 
 /** The public projection of one stored generation. */
@@ -278,6 +326,8 @@ export class LocalDatasetDatabase extends Dexie {
   declare documents: Table<DocumentRow, RowKey>;
   declare sources: Table<SourceRow, RowKey>;
   declare datasetVersions: Table<DatasetVersionRow, RowKey>;
+  declare searchEntries: Table<SearchEntryBlockRow, [string, number]>;
+  declare searchTokens: Table<SearchTokenRow, [string, string]>;
   declare meta: Table<DatasetStateRecord, string>;
   declare writerLock: Table<WriterLockRecord, string>;
   declare favorites: Table<FavoriteEntry, string>;
@@ -287,6 +337,17 @@ export class LocalDatasetDatabase extends Dexie {
   constructor(name: string) {
     super(name);
     this.version(1).stores({ ...LOCAL_DATASET_SCHEMA_V1 });
+    this.version(2)
+      .stores({ ...LOCAL_DATASET_SCHEMA_V2_STORES })
+      .upgrade(async (transaction) => {
+        const meta = transaction.table<DatasetStateRecord, string>('meta');
+        const record = await meta.get('dataset-state');
+        if (record)
+          await meta.put({
+            ...record,
+            schemaGeneration: LOCAL_DATASET_SCHEMA_GENERATION,
+          });
+      });
   }
 }
 
