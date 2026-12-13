@@ -663,13 +663,94 @@ dialog.confirmation-dialog::backdrop {
     grid-template-columns: 1fr;
   }
   .search-result-list {
-    padding-left: 1.25rem;
+    gap: 0.55rem;
+    margin: 1rem 0;
+    padding-left: 1.15rem;
   }
   .search-result {
-    padding: 0.85rem;
+    padding: 0.35rem 0.75rem 0.6rem;
+  }
+  .search-result-name {
+    font-size: 1.08rem;
+    line-height: 1.25;
+    border-bottom: 1px solid #e1ebef;
+  }
+  .search-result-link {
+    width: 100%;
+    padding: 0.3rem 0;
   }
   .search-result-details {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.7rem;
+    margin: 0.45rem 0 0;
+    line-height: 1.35;
+  }
+  .search-result-details > div {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .search-result-details :is(dt, dd) {
+    display: inline;
+    margin: 0;
+  }
+  .search-result-details dt::after {
+    content: ': ';
+  }
+  /* Primary clinical identity fields: ingredients, strength, form, route. */
+  .search-result-details > div:nth-child(-n + 4) {
+    font-size: 0.9rem;
+  }
+  .search-result-details > div:nth-child(-n + 4) dt {
+    font-size: 0.82rem;
+  }
+  .search-result-details > div:nth-child(1) {
+    flex: 1 0 100%;
+  }
+  .search-result-details > div:nth-child(1) dd {
+    font-weight: 500;
+  }
+  .search-result-details > div:nth-child(2) {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem;
+    padding: 0.1rem 0.45rem;
+    background: #e8f2f5;
+    border: 1px solid #bfd4dc;
+    border-radius: 0.3rem;
+  }
+  .search-result-details > div:nth-child(2) dt {
+    font-size: 0.8rem;
+  }
+  .search-result-details > div:nth-child(2) dt::after {
+    content: ':';
+  }
+  .search-result-details > div:nth-child(2) dd {
+    font-size: 0.94rem;
+    font-weight: 700;
+  }
+  /* Secondary provenance, regulatory, and catalogue status fields. */
+  .search-result-details > div:nth-child(n + 5) {
+    font-size: 0.81rem;
+    line-height: 1.3;
+  }
+  .search-result-details > div:nth-child(n + 5) dt {
+    font-size: 0.79rem;
+  }
+  .search-result-details > div:nth-child(5) {
+    flex: 1 0 100%;
+    margin-top: 0.2rem;
+    padding-top: 0.35rem;
+    border-top: 1px solid #e1ebef;
+  }
+  .search-result-list-compact .search-result {
+    padding: 0.2rem 0.65rem 0.5rem;
+  }
+  .search-result-list-compact .search-result-details {
+    gap: 0.15rem 0.6rem;
+    margin-top: 0.35rem;
   }
   .detail-list,
   .detail-list-compact {
