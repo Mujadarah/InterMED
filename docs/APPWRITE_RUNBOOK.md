@@ -321,17 +321,29 @@ Before production, every bootstrap package must be pinned by integrity hash;
 the Linux artifact is hash-verified, while npm and Windows bootstrap integrity
 remain follow-up gates.
 
-When deploying a CI-packaged release bundle from `.github/workflows/release-artifacts.yml`
-instead of rebuilding locally, download `intermed-web-<tag>.tar.gz` and `SHA256SUMS.txt`
-from the GitHub Release (or Actions artifact) into a scratch directory outside the
-tracked tree, verify the SHA-256 digest and GitHub SLSA provenance attestations,
-and extract the verified archive before running the manual Appwrite CLI upload:
+When deploying a CI-packaged release bundle from
+`.github/workflows/release-artifacts.yml` instead of rebuilding locally,
+complete the full manual verification gate in
+[section 6.3](#63-release-artifact-verification-ci-packaged-bundles) first
+(confirming the exact tag commit SHA, green `Web checks` CI evidence on that
+commit, and that the files come from a published `v*` GitHub Release rather
+than an untagged `workflow_dispatch` Actions artifact). Then download
+`intermed-web-<tag>.tar.gz` and `SHA256SUMS.txt` into a scratch directory
+outside the tracked tree, verify the SHA-256 digest and GitHub SLSA provenance
+attestations pinned to the release workflow and tag ref, and extract the
+verified archive before running the manual Appwrite CLI upload:
 
 ```bash
-# Verify downloaded release archive integrity and SLSA build provenance first:
+# Run after verifying tag SHA and Web checks CI evidence (see section 6.3):
 sha256sum -c --ignore-missing SHA256SUMS.txt
-gh attestation verify intermed-web-<tag>.tar.gz --repo Mujadarah/InterMED
-gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
+gh attestation verify intermed-web-<tag>.tar.gz \
+  --repo Mujadarah/InterMED \
+  --signer-workflow Mujadarah/InterMED/.github/workflows/release-artifacts.yml \
+  --source-ref "refs/tags/<tag>"
+gh attestation verify SHA256SUMS.txt \
+  --repo Mujadarah/InterMED \
+  --signer-workflow Mujadarah/InterMED/.github/workflows/release-artifacts.yml \
+  --source-ref "refs/tags/<tag>"
 mkdir -p <temp>/intermed-web-dist
 tar -xzf intermed-web-<tag>.tar.gz -C <temp>/intermed-web-dist
 ```
@@ -356,6 +368,114 @@ in 11 actual deployed files. Observed asset headers are
 open risk. The earlier public-shell strict-scan failure is retained as
 historical evidence; it is not conflated with the final clean deployed-bundle
 scan.
+
+### 6.3 Release artifact verification (CI-packaged bundles)
+
+Before considering any manual deployment from
+`.github/workflows/release-artifacts.yml` (web bundle
+`intermed-web-<tag>.tar.gz` or importer bundle
+`intermed-import-anmdmr-<tag>.tar.gz`), verify **source identity**, **CI test
+evidence**, **checksums**, and **SLSA provenance**. Nothing in
+`release-artifacts.yml` performs a live deployment.
+
+#### Actions artifact vs. published GitHub Release
+
+- **GitHub Actions artifact (`release-artifacts-<label>-<short-sha>-<run-id>-<run-attempt>`)**:
+  Uploaded by `build-and-package` on **every** run (`v*` tag pushes and manual
+  `workflow_dispatch` runs on any branch) with **14-day retention**. On a
+  non-tag `workflow_dispatch` run, `<label>` is `<safe-ref>-<12-char-sha>` and
+  no GitHub Release is created. Treat Actions artifacts as temporary CI outputs
+  for inspection or dry runs, not as published releases.
+- **Published GitHub Release (`refs/tags/v*` only)**: Created by the
+  `attest-and-publish` job only when `github.event_name == 'push'` and
+  `startsWith(github.ref, 'refs/tags/v')`, attaching
+  `intermed-web-<tag>.tar.gz`, `intermed-import-anmdmr-<tag>.tar.gz`, and
+  `SHA256SUMS.txt` via `gh release create --verify-tag`. Use a published
+  `v*` GitHub Release (not an untagged Actions artifact) as the input to any
+  approved manual deployment.
+
+#### Automated vs. manual checks (and current workflow limits)
+
+| Check / gate                                                            | Automated or manual | Current behavior and limits                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinned runtime (`Node 22.23.2` + `.node-version` `24.21.0` / `11.19.0`) | **Automated**       | Enforced in `release-artifacts.yml` (`build-and-package`).                                                                                                                                                       |
+| Reproducible install, web build, and `apps/web/dist` credential scan    | **Automated**       | `npm ci --no-fund`, `npm run build`, and `npm run scan:dist` run in `build-and-package`. `scan:dist` scans `apps/web/dist` **only**.                                                                             |
+| Deterministic `.tar.gz` packaging and `SHA256SUMS.txt` check            | **Automated**       | `npm run package:release` builds both archives; `sha256sum -c SHA256SUMS.txt` runs after packaging and again in `attest-and-publish` before attestation.                                                         |
+| SLSA build provenance attestation                                       | **Automated**       | `actions/attest-build-provenance` attests both `.tar.gz` archives and `SHA256SUMS.txt` in `attest-and-publish`.                                                                                                  |
+| `Web checks` CI evidence (`web-checks.yml`) for the exact commit SHA    | **Manual**          | `web-checks.yml` triggers on `pull_request`, `push` to `main`, `schedule`, and `workflow_dispatch` — **not** on `v*` tag pushes, and `release-artifacts.yml` does not run tests, lint, audit, or browser checks. |
+| Tag-to-SHA resolution and `main` ancestry check                         | **Manual**          | Maintainer resolves `<tag>` to its full commit SHA and confirms it is the intended reviewed commit on `main`.                                                                                                    |
+| Local `SHA256SUMS.txt` and `gh attestation verify` check                | **Manual**          | Maintainer verifies checksums and pins `gh attestation verify` to the signer workflow, tag ref, and commit SHA after download.                                                                                   |
+| Credential-shape scan of `intermed-import-anmdmr-<tag>.tar.gz`          | **Manual**          | `scripts/package-release-artifacts.mjs` stages and deletes `import-anmdmr` without running `scan-dist-secrets.mjs`; scan the extracted directory locally before considering deployment.                          |
+| Node 22 smoke test, owner approval, and live post-deploy verification   | **Manual**          | Packaging and attestation do not grant deployment approval, do not deploy, and do not replace section 6.1 header checks or section 10.2–10.7 gates.                                                              |
+
+Additional standing limits (do not assume guarantees not present):
+
+- `attest-and-publish` currently declares `contents: write`, `id-token: write`,
+  and `attestations: write` at job scope even on `workflow_dispatch` dry runs
+  (only the `gh release create` step is conditioned on `v*` tag pushes).
+- Although the publish step is named "Publish immutable GitHub Release for
+  version tag", `--verify-tag` only checks that the remote tag exists; true
+  release immutability depends on repository/GitHub Release protection settings,
+  not the workflow file alone.
+
+#### Manual verification procedure (read-only)
+
+Requires GitHub CLI (`gh >= 2.62.0` for `--source-ref`; `gh >= 2.49.0` for
+`gh attestation verify`). Run in a scratch directory `<temp>` outside the
+tracked repository tree:
+
+```bash
+TAG="vX.Y.Z"
+
+# 1. Resolve the exact commit SHA of the tag and confirm it is on origin/main:
+git fetch origin --tags
+COMMIT_SHA="$(git rev-list -n 1 "$TAG")"
+echo "Tag $TAG -> $COMMIT_SHA"
+git merge-base --is-ancestor "$COMMIT_SHA" origin/main
+gh release view "$TAG" --repo Mujadarah/InterMED --json tagName,targetCommitish,isDraft,isPrerelease,assets
+
+# 2. Confirm successful Web checks (ubuntu-24.04 + windows-2025) and Release artifacts runs on that exact SHA:
+gh run list --repo Mujadarah/InterMED --workflow web-checks.yml --commit "$COMMIT_SHA" \
+  --json databaseId,event,status,conclusion,headSha,url
+gh run list --repo Mujadarah/InterMED --workflow release-artifacts.yml --commit "$COMMIT_SHA" \
+  --json databaseId,event,status,conclusion,headSha,url
+# Confirm the web-checks.yml run concluded "success" (Fast checks, Browser tests, Verify on both OSes)
+# and the release-artifacts.yml run came from the tag push on the same headSha.
+
+# 3. Download the published GitHub Release assets into a scratch directory outside the repo:
+mkdir -p "<temp>/release-$TAG"
+cd "<temp>/release-$TAG"
+gh release download "$TAG" --repo Mujadarah/InterMED \
+  --pattern "intermed-web-$TAG.tar.gz" \
+  --pattern "intermed-import-anmdmr-$TAG.tar.gz" \
+  --pattern "SHA256SUMS.txt"
+
+# 4. Verify SHA-256 checksums for all listed archives (omit --ignore-missing when both archives are downloaded):
+sha256sum -c SHA256SUMS.txt
+
+# 5. Verify SLSA build provenance pinned to this repo, release workflow, and tag ref:
+for file in "intermed-web-$TAG.tar.gz" "intermed-import-anmdmr-$TAG.tar.gz" "SHA256SUMS.txt"; do
+  gh attestation verify "$file" \
+    --repo Mujadarah/InterMED \
+    --signer-workflow Mujadarah/InterMED/.github/workflows/release-artifacts.yml \
+    --source-ref "refs/tags/$TAG" \
+    --format json
+done
+# Confirm each verified attestation reports sourceRepositoryDigest == "$COMMIT_SHA"
+# and sourceRepositoryRef == "refs/tags/$TAG".
+```
+
+If deploying `intermed-import-anmdmr-<tag>.tar.gz`, also extract it outside the
+tracked tree and run the credential-shape scan (which CI currently runs only on
+`apps/web/dist`) plus the Node 22 smoke test before requesting deployment
+approval:
+
+```bash
+mkdir -p "<temp>/intermed-importer-function-$TAG"
+tar -xzf "<temp>/release-$TAG/intermed-import-anmdmr-$TAG.tar.gz" \
+  -C "<temp>/intermed-importer-function-$TAG"
+node <repo>/scripts/scan-dist-secrets.mjs "<temp>/intermed-importer-function-$TAG"
+```
 
 ## 7. Rollback
 
@@ -651,18 +771,30 @@ line. Never run `appwrite init project` against the committed configuration.
 
 ### 10.2 Obtain a verified artifact outside the tracked tree (CI release bundle or local build)
 
-Preferred path: download `intermed-import-anmdmr-<tag>.tar.gz` and `SHA256SUMS.txt`
-from the GitHub Release (or Actions artifact produced by
-`.github/workflows/release-artifacts.yml`) into `<temp>` (outside the tracked tree),
-verify both the SHA-256 checksum manifest and GitHub SLSA build provenance
-attestations, and extract the bundle:
+Preferred path: complete the full release verification gate in
+[section 6.3](#63-release-artifact-verification-ci-packaged-bundles) (confirming
+the exact tag commit SHA, green `Web checks` CI evidence on that commit, and
+that the assets come from a published `v*` GitHub Release rather than a dry-run
+Actions artifact). Download `intermed-import-anmdmr-<tag>.tar.gz` and
+`SHA256SUMS.txt` into `<temp>` (outside the tracked tree), verify both the
+SHA-256 checksum manifest and GitHub SLSA build provenance attestations pinned
+to the release workflow and tag ref, extract the bundle, and run the manual
+credential-shape scan (CI `npm run scan:dist` scans `apps/web/dist` only):
 
 ```bash
+# Run after verifying tag SHA and Web checks CI evidence (see section 6.3):
 sha256sum -c --ignore-missing SHA256SUMS.txt
-gh attestation verify intermed-import-anmdmr-<tag>.tar.gz --repo Mujadarah/InterMED
-gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
+gh attestation verify intermed-import-anmdmr-<tag>.tar.gz \
+  --repo Mujadarah/InterMED \
+  --signer-workflow Mujadarah/InterMED/.github/workflows/release-artifacts.yml \
+  --source-ref "refs/tags/<tag>"
+gh attestation verify SHA256SUMS.txt \
+  --repo Mujadarah/InterMED \
+  --signer-workflow Mujadarah/InterMED/.github/workflows/release-artifacts.yml \
+  --source-ref "refs/tags/<tag>"
 mkdir -p <temp>/intermed-importer-function-<tag>
 tar -xzf intermed-import-anmdmr-<tag>.tar.gz -C <temp>/intermed-importer-function-<tag>
+node <repo>/scripts/scan-dist-secrets.mjs <temp>/intermed-importer-function-<tag>
 ```
 
 Local fallback: with the pinned Node, from the reviewed commit; the builder writes
