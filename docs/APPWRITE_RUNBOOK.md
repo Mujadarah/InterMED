@@ -321,28 +321,16 @@ Before production, every bootstrap package must be pinned by integrity hash;
 the Linux artifact is hash-verified, while npm and Windows bootstrap integrity
 remain follow-up gates.
 
-When deploying a CI-packaged release bundle from `.github/workflows/release-artifacts.yml`
-instead of rebuilding locally, download `intermed-web-<tag>.tar.gz` and `SHA256SUMS.txt`
-from the GitHub Release (or Actions artifact) into a scratch directory outside the
-tracked tree, verify the SHA-256 digest and GitHub SLSA provenance attestations,
-and extract the verified archive before running the manual Appwrite CLI upload:
-
-```bash
-# Verify downloaded release archive integrity and SLSA build provenance first:
-sha256sum -c --ignore-missing SHA256SUMS.txt
-gh attestation verify intermed-web-<tag>.tar.gz --repo Mujadarah/InterMED
-gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
-mkdir -p <temp>/intermed-web-dist
-tar -xzf intermed-web-<tag>.tar.gz -C <temp>/intermed-web-dist
-```
+For a CI-packaged web bundle, complete the manual verification gate and web
+extraction in [section 6.3](#63-release-artifact-verification-ci-packaged-bundles).
+Use the verified `$WEB_DIST` as the `--code` path for an approved manual upload.
 
 ```powershell
 # Local rebuild alternative:
 npm ci --no-fund
 npm run build
 # Git-connected site: pushing to the production branch creates and activates the
-# deployment. Manual upload alternative (built output only — pass <temp>/intermed-web-dist
-# when deploying the verified CI release bundle above):
+# deployment. Manual upload alternative for the local build:
 npx --yes appwrite-cli@28.1.0 sites create-deployment --site-id intermed-web-prod --code apps/web/dist
 npx --yes appwrite-cli@28.1.0 sites get --site-id intermed-web-prod
 ```
@@ -356,6 +344,155 @@ in 11 actual deployed files. Observed asset headers are
 open risk. The earlier public-shell strict-scan failure is retained as
 historical evidence; it is not conflated with the final clean deployed-bundle
 scan.
+
+### 6.3 Release artifact verification (CI-packaged bundles)
+
+Before considering any manual deployment from
+`.github/workflows/release-artifacts.yml` (web bundle
+`intermed-web-<tag>.tar.gz` or importer bundle
+`intermed-import-anmdmr-<tag>.tar.gz`), verify **source identity**, **CI test
+evidence**, **checksums**, and **SLSA provenance**. Nothing in
+`release-artifacts.yml` performs a live deployment.
+
+#### Actions artifact vs. published GitHub Release
+
+- **GitHub Actions artifact (`release-artifacts-<label>-<short-sha>-<run-id>-<run-attempt>`)**:
+  Uploaded by `build-and-package` on **every** run (`v*` tag pushes and manual
+  `workflow_dispatch` runs on any branch) with **14-day retention**. On a
+  non-tag `workflow_dispatch` run, `<label>` is `<safe-ref>-<12-char-sha>` and
+  no GitHub Release is created. Treat Actions artifacts as temporary CI outputs
+  for inspection or dry runs, not as published releases.
+- **Published GitHub Release (`refs/tags/v*` only)**: Created by the
+  `attest-and-publish` job only when `github.event_name == 'push'` and
+  `startsWith(github.ref, 'refs/tags/v')`, attaching
+  `intermed-web-<tag>.tar.gz`, `intermed-import-anmdmr-<tag>.tar.gz`, and
+  `SHA256SUMS.txt` via `gh release create --verify-tag`. Use a published
+  `v*` GitHub Release (not an untagged Actions artifact) as the input to any
+  approved manual deployment.
+
+#### Automated vs. manual checks (and current workflow limits)
+
+| Check / gate                                                            | Automated or manual | Current behavior and limits                                                                                                                                                                                      |
+| ----------------------------------------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinned runtime (`Node 22.23.2` + `.node-version` `24.21.0` / `11.19.0`) | **Automated**       | Enforced in `release-artifacts.yml` (`build-and-package`).                                                                                                                                                       |
+| Reproducible install, web build, and `apps/web/dist` credential scan    | **Automated**       | `npm ci --no-fund`, `npm run build`, and `npm run scan:dist` run in `build-and-package`. `scan:dist` scans `apps/web/dist` **only**.                                                                             |
+| Deterministic `.tar.gz` packaging and `SHA256SUMS.txt` check            | **Automated**       | `npm run package:release` builds both archives; `sha256sum -c SHA256SUMS.txt` runs after packaging and again in `attest-and-publish` before attestation.                                                         |
+| SLSA build provenance attestation                                       | **Automated**       | `actions/attest-build-provenance` attests both `.tar.gz` archives and `SHA256SUMS.txt` in `attest-and-publish`.                                                                                                  |
+| `Web checks` CI evidence (`web-checks.yml`) for the exact commit SHA    | **Manual**          | `web-checks.yml` triggers on `pull_request`, `push` to `main`, `schedule`, and `workflow_dispatch` — **not** on `v*` tag pushes, and `release-artifacts.yml` does not run tests, lint, audit, or browser checks. |
+| Tag-to-SHA resolution and `main` ancestry check                         | **Manual**          | Maintainer resolves `<tag>` to its full commit SHA and confirms it is the intended reviewed commit on `main`.                                                                                                    |
+| Local `SHA256SUMS.txt` and `gh attestation verify` check                | **Manual**          | Maintainer verifies checksums and pins `gh attestation verify` to the signer workflow, tag ref, and commit SHA after download.                                                                                   |
+| Credential-shape scan of `intermed-import-anmdmr-<tag>.tar.gz`          | **Manual**          | `scripts/package-release-artifacts.mjs` stages and deletes `import-anmdmr` without running `scan-dist-secrets.mjs`; scan the extracted directory locally before considering deployment.                          |
+| Node 22 smoke test, owner approval, and live post-deploy verification   | **Manual**          | Packaging and attestation do not grant deployment approval, do not deploy, and do not replace section 6.1 header checks or section 10.2–10.7 gates.                                                              |
+
+Additional standing limits (do not assume guarantees not present):
+
+- `attest-and-publish` currently declares `contents: write`, `id-token: write`,
+  and `attestations: write` at job scope even on `workflow_dispatch` dry runs
+  (only the `gh release create` step is conditioned on `v*` tag pushes).
+- Although the publish step is named "Publish immutable GitHub Release for
+  version tag", `--verify-tag` only checks that the remote tag exists; true
+  release immutability depends on repository/GitHub Release protection settings,
+  not the workflow file alone.
+
+#### Manual verification procedure (read-only)
+
+Use Bash with Git, authenticated GitHub CLI 2.68.0 or later, GNU
+`sha256sum`, `mktemp`, and `tar`. GitHub CLI 2.68.0 introduced both
+`--source-ref` and `--source-digest`. Use the repository-pinned Node runtime
+for the importer credential scan. Start from a full checkout with `origin`
+pointing to `Mujadarah/InterMED`. Save the verification block and the desired
+extraction block below as one Bash script, then run it with `bash` from the
+checkout. Any failed command stops the script.
+
+```bash
+set -euo pipefail
+
+REPO="Mujadarah/InterMED"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+SIGNER_WORKFLOW="$REPO/.github/workflows/release-artifacts.yml"
+read -r -p "Published version tag: " TAG
+if [[ ! "$TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+  echo "Expected a version tag starting with v." >&2
+  exit 1
+fi
+TAG_REF="refs/tags/$TAG"
+
+# Resolve the tag (including annotated tags) and check it against fetched main.
+git fetch --no-tags origin "refs/heads/main:refs/remotes/origin/main" "$TAG_REF:$TAG_REF"
+COMMIT_SHA="$(git rev-parse --verify "${TAG_REF}^{commit}")"
+if ! git merge-base --is-ancestor "$COMMIT_SHA" refs/remotes/origin/main; then
+  echo "Could not confirm $COMMIT_SHA is on origin/main." >&2
+  exit 1
+fi
+printf 'Tag %s resolves to %s on origin/main.\n' "$TAG" "$COMMIT_SHA"
+
+PUBLISHED_TAG="$(gh release view "$TAG" --repo "$REPO" --json tagName,isDraft \
+  --jq 'select(.isDraft == false) | .tagName')"
+if [[ "$PUBLISHED_TAG" != "$TAG" ]]; then
+  echo "No published release for $TAG." >&2
+  exit 1
+fi
+
+# Require successful main-push Web checks and a successful release tag-push run.
+WEB_RUN_ID="$(gh run list --repo "$REPO" --workflow web-checks.yml \
+  --branch main --event push --status success --commit "$COMMIT_SHA" \
+  --json databaseId --jq '.[0].databaseId // empty')"
+RELEASE_RUN_ID="$(gh run list --repo "$REPO" --workflow release-artifacts.yml \
+  --branch "$TAG" --event push --status success --commit "$COMMIT_SHA" \
+  --json databaseId --jq '.[0].databaseId // empty')"
+: "${WEB_RUN_ID:?No successful Web checks push run on main for the tag commit}"
+: "${RELEASE_RUN_ID:?No successful Release artifacts push run for the tag commit}"
+
+gh run view "$WEB_RUN_ID" --repo "$REPO"
+gh run view "$RELEASE_RUN_ID" --repo "$REPO"
+# Confirm Fast checks, Browser tests, and Verify succeeded for both Ubuntu
+# and Windows, and confirm the tag resolves to the intended reviewed commit.
+read -r -p "After confirming those checks, enter the reviewed commit SHA: " REVIEWED_SHA
+if [[ "$REVIEWED_SHA" != "$COMMIT_SHA" ]]; then
+  echo "Reviewed SHA does not match the tag commit." >&2
+  exit 1
+fi
+
+# Only downloaded assets and their extracted contents go in scratch space.
+ARTIFACT_DIR="$(mktemp -d /tmp/intermed-release.XXXXXXXX)"
+WEB_ARCHIVE="intermed-web-$TAG.tar.gz"
+IMPORTER_ARCHIVE="intermed-import-anmdmr-$TAG.tar.gz"
+gh release download "$TAG" --repo "$REPO" --dir "$ARTIFACT_DIR" \
+  --pattern "$WEB_ARCHIVE" --pattern "$IMPORTER_ARCHIVE" --pattern "SHA256SUMS.txt"
+
+# Verify both archives against the checksum manifest.
+(cd "$ARTIFACT_DIR" && sha256sum --check --strict SHA256SUMS.txt)
+
+# Verify provenance for both archives and the checksum manifest.
+for file in "$WEB_ARCHIVE" "$IMPORTER_ARCHIVE" "SHA256SUMS.txt"; do
+  gh attestation verify "$ARTIFACT_DIR/$file" \
+    --repo "$REPO" \
+    --signer-workflow "$SIGNER_WORKFLOW" \
+    --source-ref "$TAG_REF" \
+    --source-digest "$COMMIT_SHA"
+done
+```
+
+After all checks pass, extract the bundle you intend to use. For the web bundle:
+
+```bash
+WEB_DIST="$ARTIFACT_DIR/intermed-web-dist"
+mkdir "$WEB_DIST"
+tar -xzf "$ARTIFACT_DIR/$WEB_ARCHIVE" -C "$WEB_DIST"
+printf 'Verified web bundle: %s\n' "$WEB_DIST"
+```
+
+For the importer, extract and run the credential-shape scan from the checkout.
+Run the Node 22 smoke test before requesting deployment approval.
+
+```bash
+IMPORTER_DIST="$ARTIFACT_DIR/intermed-importer-function"
+mkdir "$IMPORTER_DIST"
+tar -xzf "$ARTIFACT_DIR/$IMPORTER_ARCHIVE" -C "$IMPORTER_DIST"
+node "$REPO_ROOT/scripts/scan-dist-secrets.mjs" "$IMPORTER_DIST"
+printf 'Verified importer bundle: %s\n' "$IMPORTER_DIST"
+```
 
 ## 7. Rollback
 
@@ -651,19 +788,10 @@ line. Never run `appwrite init project` against the committed configuration.
 
 ### 10.2 Obtain a verified artifact outside the tracked tree (CI release bundle or local build)
 
-Preferred path: download `intermed-import-anmdmr-<tag>.tar.gz` and `SHA256SUMS.txt`
-from the GitHub Release (or Actions artifact produced by
-`.github/workflows/release-artifacts.yml`) into `<temp>` (outside the tracked tree),
-verify both the SHA-256 checksum manifest and GitHub SLSA build provenance
-attestations, and extract the bundle:
-
-```bash
-sha256sum -c --ignore-missing SHA256SUMS.txt
-gh attestation verify intermed-import-anmdmr-<tag>.tar.gz --repo Mujadarah/InterMED
-gh attestation verify SHA256SUMS.txt --repo Mujadarah/InterMED
-mkdir -p <temp>/intermed-importer-function-<tag>
-tar -xzf intermed-import-anmdmr-<tag>.tar.gz -C <temp>/intermed-importer-function-<tag>
-```
+Preferred path: complete the full release verification gate, importer
+extraction, and credential-shape scan in
+[section 6.3](#63-release-artifact-verification-ci-packaged-bundles). Use the
+verified `$IMPORTER_DIST` as the importer artifact directory.
 
 Local fallback: with the pinned Node, from the reviewed commit; the builder writes
 into the system temp directory by default, so the artifact stays **outside** the
