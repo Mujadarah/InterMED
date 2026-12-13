@@ -20,7 +20,6 @@ import {
   LOCAL_DATASET_DB_NAME,
   LOCAL_DATASET_SCHEMA_GENERATION,
   LocalDatasetDatabase,
-  catalogueTable,
   emptyMeta,
   toLocalGeneration,
   type CatalogueStoreName,
@@ -196,11 +195,7 @@ export function createLocalDatasetStore(
     if (!generation || generation.status !== 'ready')
       return { status: 'evicted', generationId: activeGenerationId };
     // The pointer is only worth following while its rows are all there.
-    if (
-      !(await retention.countsMatch(generation, (name) =>
-        catalogueTable(db, name),
-      ))
-    )
+    if (!(await retention.countsMatch(generation)))
       return { status: 'evicted', generationId: activeGenerationId };
     return { status: 'ready', generation: toLocalGeneration(generation) };
   }
@@ -218,12 +213,7 @@ export function createLocalDatasetStore(
     if (!generation || generation.status !== 'ready') return null;
     // An evicted generation counts as absent: it must be re-downloaded
     // instead of skipped as the version already present (Greptile G7).
-    if (
-      !(await retention.countsMatch(generation, (name) =>
-        catalogueTable(db, name),
-      ))
-    )
-      return null;
+    if (!(await retention.countsMatch(generation))) return null;
     return generation;
   }
 
