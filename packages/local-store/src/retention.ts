@@ -130,7 +130,7 @@ export interface Retention {
   openPinned(generationId: string): Promise<GenerationReader | null>;
   countsMatch(
     record: GenerationRecord,
-    table: (name: CatalogueStoreName) => AnyCatalogueTable,
+    table?: (name: CatalogueStoreName) => AnyCatalogueTable,
   ): Promise<boolean>;
   deleteGenerationRows(generationId: string): Promise<void>;
   deleteGenerationRowsIn(
@@ -778,8 +778,7 @@ export function createRetention(deps: RetentionDeps): Retention {
         db.generations.get(generationId),
       );
       if (!record || record.status !== 'ready') return unwind();
-      if (!(await countsMatch(record, (name) => catalogueTable(db, name))))
-        return unwind();
+      if (!(await countsMatch(record))) return unwind();
       unwind();
       return pinnedReader(record);
     } catch (error) {
@@ -791,26 +790,47 @@ export function createRetention(deps: RetentionDeps): Retention {
   /**
    * Whether the stored rows of one generation match the counts its record
    * promises (Greptile review fixes G3 and G7). Runs outside any ambient
-   * transaction unless its tables come from one.
+   * transaction unless its tables come from one; unscoped calls share one
+   * read-only transaction across the asserted stores.
    */
   async function countsMatch(
     record: GenerationRecord,
-    table: (name: CatalogueStoreName) => AnyCatalogueTable,
+    table?: (name: CatalogueStoreName) => AnyCatalogueTable,
   ): Promise<boolean> {
-    return Dexie.ignoreTransaction(async () => {
-      for (const [key, name] of Object.entries(RECORD_COUNT_COLLECTIONS)) {
-        const expected = record.recordCounts[key];
-        // A count the record does not declare is not asserted: published
-        // manifests may declare only some counts (Greptile round 2 finding 3).
-        if (expected === undefined) continue;
-        const actual = await table(name)
-          .where('generationId')
-          .equals(record.generationId)
-          .count();
-        if (actual !== expected) return false;
-      }
-      return true;
-    });
+    const checks: Array<readonly [CatalogueStoreName, number]> = [];
+    for (const [key, name] of Object.entries(RECORD_COUNT_COLLECTIONS)) {
+      const expected = record.recordCounts[key];
+      // A count the record does not declare is not asserted: published
+      // manifests may declare only some counts (Greptile round 2 finding 3).
+      if (expected === undefined) continue;
+      checks.push([name, expected]);
+    }
+    if (checks.length === 0) return true;
+
+    const matchWith = async (
+      resolveTable: (name: CatalogueStoreName) => AnyCatalogueTable,
+    ): Promise<boolean> => {
+      const matches = await Promise.all(
+        checks.map(async ([name, expected]) => {
+          const actual = await resolveTable(name)
+            .where('generationId')
+            .equals(record.generationId)
+            .count();
+          return actual === expected;
+        }),
+      );
+      return matches.every(Boolean);
+    };
+
+    if (table) return Dexie.ignoreTransaction(() => matchWith(table));
+
+    const db = deps.requireDatabase();
+    const stores = checks.map(([name]) => name);
+    return Dexie.ignoreTransaction(() =>
+      db.transaction('r', stores, (transaction) =>
+        matchWith((name) => scopedCatalogueTable(transaction, name)),
+      ),
+    );
   }
 
   async function deleteGenerationRows(generationId: string): Promise<void> {

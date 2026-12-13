@@ -167,9 +167,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     // evicted one is re-staged, replacing its rows (Greptile G7).
     if (
       existing?.status === 'ready' &&
-      (await deps.retention.countsMatch(existing, (name) =>
-        catalogueTable(db, name),
-      ))
+      (await deps.retention.countsMatch(existing))
     )
       return { ok: true, generationId };
     if (existing) await deps.retention.deleteGenerationRows(generationId);
