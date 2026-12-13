@@ -647,6 +647,39 @@ test.describe.serial('medication search browser coverage', () => {
         expect(desktopMetrics.scrollWidth).toBeLessThanOrEqual(
           desktopMetrics.innerWidth + 1,
         );
+
+        await expect(results.first().getByRole('link')).toHaveCSS(
+          'overflow-wrap',
+          'normal',
+        );
+        for (const selector of [
+          '.search-result-details',
+          '.search-dataset-meta',
+        ]) {
+          const fields = page.locator(selector).first();
+          await expect(fields.locator('dt').first()).toHaveCSS(
+            'overflow-wrap',
+            'normal',
+          );
+          await expect(fields.locator('dd').first()).toHaveCSS(
+            'overflow-wrap',
+            'anywhere',
+          );
+        }
+
+        await results.first().getByRole('link').click();
+        await page
+          .getByRole('link', { name: 'Medication search', exact: true })
+          .click();
+        const recent = page.getByRole('list', { name: 'Recent searches' });
+        await expect(recent.locator('time')).toHaveCSS(
+          'overflow-wrap',
+          'anywhere',
+        );
+        await expect(recent.getByRole('button')).toHaveCSS(
+          'overflow-wrap',
+          'normal',
+        );
       }
     } finally {
       await server.close();

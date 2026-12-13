@@ -201,7 +201,6 @@ button {
 
 .medication-search-page {
   max-width: 56rem;
-  overflow-wrap: anywhere;
 }
 .search-dataset-meta {
   display: grid;
@@ -345,7 +344,8 @@ button {
 .search-result-details div {
   min-width: 0;
 }
-.search-result-details dt {
+.search-result-details dt,
+.recent-search-list time {
   color: var(--muted);
   font-size: 0.86rem;
 }
@@ -564,6 +564,12 @@ button {
   border-bottom: 1px solid var(--border);
 }
 
+.search-dataset-meta dd,
+.search-result-details dd,
+.recent-search-list time {
+  overflow-wrap: anywhere;
+}
+
 .recent-search-item {
   margin: 0;
   color: var(--accent);
@@ -572,11 +578,6 @@ button {
   text-align: left;
   text-decoration: underline;
   text-underline-offset: 0.2em;
-}
-
-.recent-search-list time {
-  color: var(--muted);
-  font-size: 0.86rem;
 }
 
 .preferences-actions {
@@ -652,11 +653,11 @@ dialog.confirmation-dialog::backdrop {
     grid-template-columns: 1fr;
     gap: 0.25rem;
   }
+  .medication-search-page {
+    overflow-wrap: anywhere;
+  }
   .search-dataset-meta {
     grid-template-columns: 1fr;
-  }
-  .search-result-list {
-    padding-left: 1.25rem;
   }
   .search-result {
     padding: 0.25rem 0.75rem 0.625rem;
