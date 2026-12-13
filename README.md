@@ -1,39 +1,49 @@
 # InterMED
 
-InterMED is an open-source, offline-first clinical reference and decision-support platform for clinicians. Its first product is an installable Progressive Web App (PWA) for Romanian medication lookup, authoritative drug information and structured drug-interaction checking.
+InterMED is an open-source, offline-first web app being built for Romanian medication reference. It runs in the browser and can be installed as a Progressive Web App (PWA). The goal is to make local medication lookup, source references, and structured interaction information available without a mandatory account.
 
-**Development stage: the Milestone 2 nonclinical PWA shell is accepted for development (2026-10-06).** The production shell can launch offline after successful caching, with installation help and user-controlled updates. Release gates (security response headers, iPad/Android, screen-reader checks) remain before any public clinical release. A synthetic-only medication domain model (Milestone 4) and Appwrite configuration as code (Milestone 3, not provisioned) exist for development; they are not wired into the app. Medication lookup, interactions, medication datasets and cloud services remain unavailable. InterMED is not validated for clinical use; see [Milestone 2](docs/MILESTONE_2_EVIDENCE.md), [Milestone 3](docs/MILESTONE_3_EVIDENCE.md) and [Milestone 4](docs/MILESTONE_4_EVIDENCE.md) evidence.
+**Status: development preview. Not validated for clinical use.** A fresh default build does not download a medication catalogue. Do not use the development calculators or fictional interaction examples to make clinical decisions.
 
-## First release
+## What works today
 
-The following describes the planned first release, not capabilities available in the bootstrap shell.
+- **Installation and offline use:** The app shell can reopen offline after it has cached successfully. Installation depends on browser support.
+- **Medication search and details:** Search and detail screens read a locally available catalogue. Without one, they report that data are unavailable.
+- **Favorites and recent searches:** Preferences stay in the current browser. **Status → Local preferences** provides JSON backup and restore, not cloud sync.
+- **Development calculators:** BMI, Mosteller BSA, CKD-EPI 2021 creatinine eGFR, and Cockcroft–Gault creatinine clearance. Inputs are not saved as patient data.
+- **Interaction checker:** An opt-in developer preview using fictional examples. The default build does not expose a live interaction checker.
 
-- Search Romanian commercial products, active substances/DCI and available ATC identifiers locally.
-- Inspect ingredients, strength, formulation, regulatory provenance and RCP/SmPC/prospect references.
-- Expand combination products before checking multiple drugs against a licensed, structured interaction source.
-- Keep favorites and recent searches locally without an account.
-- Use previously downloaded reference data offline and receive safely validated, versioned updates.
+The app is built with React, TypeScript, and Vite. Its local catalogue and preferences use IndexedDB through Dexie. Appwrite code for ingestion, publication, and reference-data access is in the repository; its presence does not enable live downloading or publication in the default app. See [privacy and local data](docs/PRIVACY.md) and the [Appwrite runbook](docs/APPWRITE_RUNBOOK.md).
 
-The canonical client is responsive React + TypeScript + Vite, using IndexedDB through Dexie. It targets iPhone/iPad Safari (Share → Add to Home Screen), Android, Windows, macOS and Linux browsers. Installation UI varies by platform; offline use requires an initial successful load/download and available browser storage.
+## Run locally
 
-Appwrite Cloud is MVP infrastructure: Sites connected to GitHub, Functions for ingestion, normalized database services and Storage. Frankfurt/EU is preferred. Infrastructure does not imply mandatory Appwrite Auth: no account or anonymous authentication session is required merely to read permitted public reference datasets.
+Use Node **24.21.0** with npm **11.19.0** from the repository root:
 
-## Safety and data rights
+```bash
+npm ci --no-fund
+npm run dev
+```
 
-The clinician remains in control. Clinical content must expose sources and versions; missing information is not a normal or safe result. An LLM cannot invent interactions, doses, contraindications or regulatory content. Interaction-provider selection and dataset redistribution/offline rights remain unresolved release gates. Public availability is not permission to redistribute. Do not copy Mediately content.
+No Appwrite credentials or proprietary data are needed. For a build without calculator or interaction modules, run `npm run build:reference`. To inspect the fictional interaction demo, use `npm run build:clinical-preview`; this does not enable a live provider.
 
-Calculators follow the medication/interaction core. Later phases retain clinician workspaces, optional accounts, patient longitudinal data, OCR with confirmation, clinical pathways, evidence, AI assistance and external backup. Patient data require separate privacy/security/compliance approval.
+Before running the full checks, install the pinned browsers and configure the separate **Node 22.23.2** executable as `INTERMED_NODE22_RUNTIME`. See [development setup](docs/DEVELOPMENT.md#secondary-node-22-runtime-for-the-compiled-artifact-test) for Windows and POSIX instructions.
 
-## Project documents and contribution
+```bash
+npx playwright install --with-deps chromium webkit
+npm run check
+```
 
-For the credential-free contributor shell, use Node 24.21.0/npm 11.19.0, then `npm ci --no-fund`, `npx playwright install --with-deps chromium webkit` and `npm run check`. Start the local app with `npm run dev`. See [development commands and environment](docs/DEVELOPMENT.md) and [Milestone 1 acceptance evidence](docs/MILESTONE_1_EVIDENCE.md).
+## Clinical safety and data rights
 
-See [privacy, local storage and diagnostics](docs/PRIVACY.md) for the current browser data and export/delete behavior.
+Clinical release is separate from code availability. It requires permitted data sources, documented provenance, clinical review and validation, and applicable security and regulatory checks. Missing information is not a negative result, and absence of an interaction record is not proof of safety. Do not submit identifiable patient data, credentials, or proprietary source material in issues, pull requests, or fixtures.
 
-Start with the [planning index](plan/README.md). [Requirements](plan/REQUIREMENTS.md) control product scope, [architecture](plan/ARCHITECTURE.md) controls boundaries, [clinical safety](plan/CLINICAL_SAFETY.md) is non-negotiable, and the [build plan](plan/CODEX_BUILD_PLAN.md) orders future implementation.
+## Documentation and contributing
 
-Contributions through issues and pull requests are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Native application development is cancelled; iPhone/iPad support is through Safari/PWA. Documentation-only changes need no proprietary dataset or cloud credentials. See the [source/tool guide](plan/InterMED_SOURCES_AND_SDKS.md) for future implementation references.
+- [Requirements and roadmap](plan/README.md)
+- [Architecture](plan/ARCHITECTURE.md) and [clinical safety](plan/CLINICAL_SAFETY.md)
+- [Contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md)
+
+Focused pull requests are welcome. Use synthetic fixtures, keep changes scoped, and report which checks you ran.
 
 ## License
 
-First-party code and documentation use [Apache License 2.0](LICENSE). Third-party clinical datasets and documents retain their own rights; Apache-2.0 does not license them.
+First-party code and documentation are licensed under [Apache 2.0](LICENSE). That license does not grant rights to third-party medication data, clinical documents, or provider content.
