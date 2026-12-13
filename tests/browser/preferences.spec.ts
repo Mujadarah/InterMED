@@ -59,12 +59,10 @@ async function addFavoriteFromSearch(
   await expect(
     page.getByRole('heading', { name: resultName, level: 1 }),
   ).toBeVisible();
-  const toggle = page.getByRole('button', { name: 'Add to favorites' });
+  const toggle = page.getByRole('button', { name: 'Favorite' });
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
-  await expect(
-    page.getByRole('button', { name: 'Remove from favorites' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 }
 
 test.describe.serial('local favorites and recent searches', () => {
@@ -99,7 +97,7 @@ test.describe.serial('local favorites and recent searches', () => {
 
       await page.reload();
       await expect(
-        page.getByRole('button', { name: 'Remove from favorites' }),
+        page.getByRole('button', { name: 'Favorite' }),
       ).toHaveAttribute('aria-pressed', 'true');
 
       await page.context().setOffline(true);
@@ -120,7 +118,7 @@ test.describe.serial('local favorites and recent searches', () => {
         page.getByRole('heading', { name: 'Fictivol alpha', level: 1 }),
       ).toBeVisible();
       await expect(
-        page.getByRole('button', { name: 'Remove from favorites' }),
+        page.getByRole('button', { name: 'Favorite' }),
       ).toHaveAttribute('aria-pressed', 'true');
 
       const beta = await page.evaluate(async () => {
