@@ -1,14 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   foldForMedicationSearch as fold,
+  type DatasetUpdateState,
   type LocalCatalogueStore,
   type MedicationProductDetail,
 } from '@intermed/domain';
 import type { ShellController } from '../application/shell';
 
-async function readPilot(store: LocalCatalogueStore) {
-  const reader = await store.openReader();
-  if (!reader) return [];
+async function readPilot(store: LocalCatalogueStore, generationId: string) {
+  const reader = await store.openPinnedReader(generationId);
+  if (!reader) return null;
   try {
     const ids = await reader.productIds();
     return (
@@ -16,6 +17,28 @@ async function readPilot(store: LocalCatalogueStore) {
     ).filter((row): row is MedicationProductDetail => row !== null);
   } finally {
     reader.release();
+  }
+}
+
+function storageMessage(state: DatasetUpdateState): string {
+  switch (state.status) {
+    case 'storage-unavailable':
+    case 'storage-restricted':
+      return 'Local storage is blocked or unavailable. Allow storage in your browser and reopen the pilot.';
+    case 'unsupported-schema':
+      return 'This build cannot read the saved catalogue. Open a compatible pilot build.';
+    case 'reload-required':
+      return 'The local database changed in another tab. Reopen the pilot.';
+    case 'evicted':
+      return 'The saved catalogue is missing. Import your trusted pilot file again.';
+    case 'storage-quota':
+      return 'Local storage is full. Free space before importing again.';
+    case 'never-downloaded':
+      return 'Choose a trusted InterMED pilot JSON file.';
+    case 'opening':
+      return 'Opening local catalogue…';
+    default:
+      return '';
   }
 }
 
@@ -32,48 +55,68 @@ export function Pilot({
     shell.subscribe,
     shell.getSnapshot,
   );
-  const [rows, setRows] = useState<MedicationProductDetail[]>([]);
-  const [busy, setBusy] = useState(true);
-  const [message, setMessage] = useState('Opening local catalogue…');
+  const state = useSyncExternalStore(store.subscribe, store.getState);
+  const generationId =
+    'generation' in state ? state.generation?.generationId : undefined;
+  const [read, setRead] = useState<{
+    generationId: string;
+    rows: MedicationProductDetail[] | null;
+  }>();
+  const [openFailed, setOpenFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
+
   useEffect(() => {
     let live = true;
-    void readPilot(store)
-      .then(
-        (data) => {
-          if (live) {
-            setRows(data);
-            setMessage(
-              data.length ? '' : 'Choose a trusted InterMED pilot JSON file.',
-            );
-          }
-        },
-        () => {
-          if (live) setMessage('Cannot read local storage.');
-        },
-      )
-      .finally(() => {
-        if (live) setBusy(false);
-      });
+    void store.open().catch(() => {
+      if (live) setOpenFailed(true);
+    });
     return () => {
       live = false;
     };
   }, [store]);
+
+  useEffect(() => {
+    if (!generationId) return;
+    let live = true;
+    const finish = (rows: MedicationProductDetail[] | null) => {
+      if (live) setRead({ generationId, rows });
+    };
+    void readPilot(store, generationId).then(finish, () => finish(null));
+    return () => {
+      live = false;
+    };
+  }, [generationId, store]);
+
+  const current = read && read.generationId === generationId ? read : undefined;
+  const rows = current?.rows ?? [];
+  const blocked =
+    openFailed ||
+    [
+      'storage-unavailable',
+      'storage-restricted',
+      'unsupported-schema',
+      'reload-required',
+    ].includes(state.status);
+  const message =
+    (openFailed ? 'Cannot read local storage. Reopen the pilot.' : '') ||
+    (blocked || state.status === 'evicted' ? storageMessage(state) : '') ||
+    (generationId && !current ? 'Opening local catalogue…' : '') ||
+    (current?.rows === null
+      ? 'Cannot read the saved catalogue. Reopen the pilot or import the trusted file again.'
+      : '') ||
+    notice ||
+    storageMessage(state);
   async function load(file: File) {
     setBusy(true);
-    setMessage('Checking file…');
+    setNotice('Checking file…');
     try {
       await importFile(file);
       setQuery('');
-      setRows([]);
-      try {
-        setRows(await readPilot(store));
-        setMessage('Imported on this device.');
-      } catch {
-        setMessage('Imported. Reopen to read the catalogue.');
-      }
+      setNotice('Imported on this device.');
     } catch {
-      setMessage('Import failed. Check the file and free space.');
+      setNotice('Import failed. Check the file and free space.');
     } finally {
       setBusy(false);
     }
@@ -108,7 +151,7 @@ export function Pilot({
           style={{ display: 'block', width: '100%', paddingBlock: '1rem' }}
           type="file"
           accept=".json,application/json"
-          disabled={busy}
+          disabled={busy || blocked || state.status === 'opening'}
           onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = '';

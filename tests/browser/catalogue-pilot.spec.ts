@@ -111,3 +111,69 @@ test('private Files import survives offline restart and failed replacements', as
     await server.close();
   }
 });
+
+test('another open tab replaces its old catalogue when the active generation changes', async ({
+  page,
+  context,
+}) => {
+  const server = await productionServer();
+  server.revision('catalogue-pilot');
+  try {
+    await page.goto(server.url + '/');
+    const other = await context.newPage();
+    await other.goto(server.url + '/');
+    for (const [tab, label] of [
+      [page, 'alpha'],
+      [other, 'beta'],
+    ] as const) {
+      const { manifest, text } = await buildSyntheticCatalogueBundle({
+        label,
+        dataset: 'intermed-pilot',
+      });
+      const input = tab.getByLabel('Import from Files');
+      await expect(input).toBeEnabled();
+      await input.setInputFiles({
+        name: 'pilot.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(
+          JSON.stringify({ format: 'intermed-pilot-1', manifest, text }),
+        ),
+      });
+      await expect(tab.getByRole('status')).toContainText(
+        'Imported on this device',
+      );
+      await expect(
+        page.locator('summary').filter({ hasText: 'Fictivol ' + label }),
+      ).toBeVisible();
+    }
+    await expect(
+      page.locator('summary').filter({ hasText: 'Fictivol alpha' }),
+    ).toHaveCount(0);
+  } finally {
+    await server.close();
+  }
+});
+
+test('blocked storage is not presented as an empty first-run catalogue', async ({
+  page,
+}) => {
+  const server = await productionServer();
+  server.revision('catalogue-pilot');
+  try {
+    await page.addInitScript(() => {
+      IDBFactory.prototype.open = () => {
+        throw new DOMException('Synthetic storage denial', 'SecurityError');
+      };
+    });
+    await page.goto(server.url + '/');
+    await expect(page.getByRole('status')).toContainText(
+      'Local storage is blocked',
+    );
+    await expect(
+      page.getByText('Choose a trusted InterMED pilot JSON file.'),
+    ).toHaveCount(0);
+    await expect(page.getByLabel('Import from Files')).toBeDisabled();
+  } finally {
+    await server.close();
+  }
+});

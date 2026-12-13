@@ -33,6 +33,11 @@ These rolling downloads are linked by [ANMDMR](https://nomenclator.anm.ro/medica
 - For the EU dataset select Human, Centrally authorised, Active records with EUNumber and English Name and ActiveSubstance text. Preserve these labels and the EU number. No separate strength or form is mapped. Missing fields read “not provided”. Attribution is © European Union, European Commission, Union Register of medicinal products, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), selected and reformatted. EU authorisation cannot establish Romanian market availability.
 - Each source has separate stable IDs and provenance. Ingredient links are unresolved source text, with no cross-source equivalence. Verify labels against the downloads before use. The single UTF-8 JSON envelope has format `intermed-pilot-1`, a manifest for `intermed-pilot` and the exact serialized schema-v1 string in `text`. Checksums detect corruption and cannot authenticate the sender. Only import your own file. Limits are 2,000,000 bytes and 50 products.
 
+To smoke-test both generation scripts without downloading official data, run
+`python3 scripts/test-private-pilot.py` from the repository root with
+`openpyxl==3.1.5` and the repository dependencies installed. The test only
+uses fictional source rows and cleans up its temporary files.
+
 ## Device acceptance
 
 1. Transfer only pilot.json directly to **On My iPhone** in Files. Avoid synced folders. Open the pilot root in Safari and add to Home Screen. Launch from that icon online and wait for **Shell available offline** before importing. Safari and the installed app can have separate storage.
