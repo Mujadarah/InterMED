@@ -143,6 +143,33 @@ describe('local medication search', () => {
     ).toHaveLength(50);
   });
 
+  it('evicts the later of two exact sort-key ties when a better match arrives', () => {
+    const earlier = searchRecord('tied', 'Zeta Brand', {
+      ingredients: ['Fictivol'],
+      manufacturerNames: ['Earlier Manufacturer'],
+    });
+    const later = searchRecord('tied', 'Zéta Brand', {
+      ingredients: ['Fictivol'],
+      manufacturerNames: ['Later Manufacturer'],
+    });
+    const better = searchRecord('better', 'Alpha Brand', {
+      ingredients: ['Fictivol'],
+    });
+    const index = createMedicationSearchIndex([earlier, later, better]);
+
+    const page = searchMedicationIndex(index, 'fictivol', 2);
+
+    expect(page.total).toBe(3);
+    expect(page.truncated).toBe(true);
+    expect(page.matches.map((match) => match.rank)).toEqual(['exact', 'exact']);
+    expect(page.matches[0]?.record).toBe(better);
+    expect(page.matches[1]?.record).toBe(earlier);
+
+    const fullPage = searchMedicationIndex(index, 'fictivol', 3);
+    expect(fullPage.matches[1]?.record).toBe(earlier);
+    expect(fullPage.matches[2]?.record).toBe(later);
+  });
+
   it('matches CIM codes by exact and prefix with case folding, avoids partial matches, and ignores missing or blank CIM fields', () => {
     const index = createMedicationSearchIndex([
       searchRecord('cim-exact', 'Fictivol 500 mg', {
@@ -324,6 +351,235 @@ describe('local medication search', () => {
           rank: match.rank,
         })),
       );
+    }
+  });
+
+  it('matches a full-sort baseline oracle on empty, narrow, broad, diacritic, tie, and limit edge cases', () => {
+    type OracleRank = 'exact' | 'prefix' | 'partial';
+
+    function oracleTextRank(
+      terms: readonly string[],
+      foldedQuery: string,
+      allowPartial: boolean,
+    ): OracleRank | null {
+      let best: OracleRank | null = null;
+      for (const term of terms) {
+        if (term === foldedQuery) return 'exact';
+        if (best !== 'prefix' && term.startsWith(foldedQuery)) best = 'prefix';
+        else if (allowPartial && best === null && term.includes(foldedQuery))
+          best = 'partial';
+      }
+      return best;
+    }
+
+    function oracleRankOrder(rank: OracleRank): number {
+      return rank === 'exact' ? 0 : rank === 'prefix' ? 1 : 2;
+    }
+
+    function oracleSearch(
+      records: readonly MedicationSearchRecord[],
+      query: string,
+      limit = 50,
+    ) {
+      const foldedQuery = normalizeMedicationSearchQuery(query);
+      if (!foldedQuery) return { matches: [], total: 0, truncated: false };
+
+      const clampedLimit = Math.min(
+        50,
+        Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 50,
+      );
+
+      const allMatches: {
+        productId: string;
+        foldedName: string;
+        rank: OracleRank;
+      }[] = [];
+
+      for (const record of records) {
+        const entry = toMedicationSearchIndexEntry(record);
+        const candidates = [
+          oracleTextRank(entry.textTerms, foldedQuery, true),
+          oracleTextRank(entry.atcTerms, foldedQuery, false),
+          oracleTextRank(entry.cimTerms, foldedQuery, false),
+        ].filter((rank): rank is OracleRank => rank !== null);
+
+        if (candidates.length === 0) continue;
+        candidates.sort((a, b) => oracleRankOrder(a) - oracleRankOrder(b));
+        allMatches.push({
+          productId: entry.productId,
+          foldedName: entry.foldedCommercialName,
+          rank: candidates[0]!,
+        });
+      }
+
+      allMatches.sort(
+        (left, right) =>
+          oracleRankOrder(left.rank) - oracleRankOrder(right.rank) ||
+          compareStable(left.foldedName, right.foldedName) ||
+          compareStable(left.productId, right.productId),
+      );
+
+      return {
+        matches: allMatches
+          .slice(0, clampedLimit)
+          .map(({ productId, rank }) => ({ productId, rank })),
+        total: allMatches.length,
+        truncated: allMatches.length > clampedLimit,
+      };
+    }
+
+    const families = [
+      'Fictivol',
+      'Mărinox',
+      'Șintetica',
+      'Şintetica',
+      'Țiplex',
+      'Ţiplex',
+      'Îmagivol',
+      'Âmbra',
+      'Placebex',
+    ] as const;
+
+    // Build records in reverse/scrambled order so bounded top-K selection must
+    // evict and reorder across >50 matches in every rank bucket.
+    const records: MedicationSearchRecord[] = [
+      ...Array.from({ length: 70 }, (_, i) => {
+        const rev = (69 - i).toString().padStart(3, '0');
+        return searchRecord(
+          `exact-tie-${rev}`,
+          i % 3 === 0 ? 'Fictívöl' : 'Fictivol',
+          {
+            ingredients: [`Imaginary Compound ${i % 10}`],
+            atcCodes: [`SYN-A10BC${(i % 20).toString().padStart(2, '0')}`],
+            manufacturerNames: ['Fictional Laboratories'],
+            cim: presentField(`FICT-CIM-E${rev}`),
+          },
+        );
+      }),
+      ...Array.from({ length: 240 }, (_, i) => {
+        const rev = (239 - i).toString().padStart(3, '0');
+        const family = families[i % families.length]!;
+        const cimOption =
+          i % 4 === 0
+            ? { cim: presentField(`W99999${rev}`) }
+            : i % 4 === 1
+              ? { cim: unknownField('source-marked-unknown') }
+              : i % 4 === 2
+                ? { cim: presentField('   ') }
+                : {};
+        return searchRecord(`broad-${rev}`, `${family} Product ${rev}`, {
+          ingredients:
+            i % 15 === 0
+              ? ['Fictivol', `Compound ${rev}`]
+              : [`Imaginary Compound ${rev}`],
+          atcCodes:
+            i === 100
+              ? ['W99999']
+              : [`SYN-A10BC${(i % 25).toString().padStart(2, '0')}`],
+          manufacturerNames: ['Fictional Laboratories'],
+          ...cimOption,
+        });
+      }),
+      searchRecord('partial-w', 'Ultra W99999 Plus'),
+      searchRecord('exact-cim-w', 'Zeta W Brand', {
+        cim: presentField('W99999'),
+      }),
+    ];
+
+    const fullIndex = createMedicationSearchIndex(records);
+    const slimIndex = createSlimMedicationSearchIndex(
+      records.map(toMedicationSearchIndexEntry),
+    );
+
+    const queries = [
+      '',
+      '   \t\n  ',
+      'no-such-medication-xyz',
+      'fict-cim-e005',
+      'w99999',
+      'fictivol',
+      'Fictășî',
+      'șintetica',
+      'şin',
+      'țip',
+      'ŢIP',
+      'măr',
+      'îma',
+      'âmb',
+      'syn-a10',
+      'product',
+      'fict',
+      'a',
+    ];
+
+    const limits = [
+      0,
+      1,
+      5,
+      50,
+      100,
+      -3,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      12.9,
+    ];
+
+    for (const query of queries) {
+      for (const limit of limits) {
+        const expected = oracleSearch(records, query, limit);
+        const fullPage = searchMedicationIndex(fullIndex, query, limit);
+        const slimPage = searchSlimMedicationIndex(slimIndex, query, limit);
+
+        expect({
+          matches: fullPage.matches.map((m) => ({
+            productId: m.record.product.id,
+            rank: m.rank,
+          })),
+          total: fullPage.total,
+          truncated: fullPage.truncated,
+        }).toEqual(expected);
+
+        expect(slimPage).toEqual(expected);
+      }
+    }
+  });
+
+  it('bounds query-time sorting to the page limit on broad queries', () => {
+    const records = Array.from({ length: 300 }, (_, i) => {
+      const rev = (299 - i).toString().padStart(3, '0');
+      return searchRecord(`broad-sort-${rev}`, `Brand Product ${rev}`, {
+        atcCodes: ['SYN-A10BC01'],
+      });
+    });
+
+    const fullIndex = createMedicationSearchIndex(records);
+    const slimIndex = createSlimMedicationSearchIndex(
+      records.map(toMedicationSearchIndexEntry),
+    );
+
+    const originalSort = Array.prototype.sort;
+    let maxSortedLength = 0;
+    Array.prototype.sort = function (
+      this: unknown[],
+      compareFn?: (a: unknown, b: unknown) => number,
+    ) {
+      if (this.length > maxSortedLength) maxSortedLength = this.length;
+      return originalSort.call(this, compareFn);
+    };
+
+    try {
+      const fullPartial = searchMedicationIndex(fullIndex, 'product');
+      const slimPartial = searchSlimMedicationIndex(slimIndex, 'product');
+      const fullAtc = searchMedicationIndex(fullIndex, 'syn-a10');
+      const slimAtc = searchSlimMedicationIndex(slimIndex, 'syn-a10');
+
+      expect(fullPartial.total).toBe(300);
+      expect(slimPartial.total).toBe(300);
+      expect(fullAtc.total).toBe(300);
+      expect(slimAtc.total).toBe(300);
+      expect(maxSortedLength).toBeLessThanOrEqual(50);
+    } finally {
+      Array.prototype.sort = originalSort;
     }
   });
 });

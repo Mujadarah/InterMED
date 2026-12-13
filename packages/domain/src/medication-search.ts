@@ -201,13 +201,6 @@ export function createSlimMedicationSearchIndex(
     atcTerms: uniquePreFolded(entry.atcTerms),
     cimTerms: uniquePreFolded(entry.cimTerms),
   }));
-  // The tie-break order is independent of the query. Establish it once
-  // so even broad matches need only the first page of each rank.
-  normalized.sort(
-    (left, right) =>
-      compareStable(left.foldedCommercialName, right.foldedCommercialName) ||
-      compareStable(left.productId, right.productId),
-  );
   return { size: normalized.length, entries: normalized };
 }
 
@@ -215,59 +208,152 @@ function compareStable(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function textMatchRank(
-  terms: readonly string[],
-  query: string,
-  allowPartial: boolean,
-): MedicationSearchMatchRank | null {
-  let best: MedicationSearchMatchRank | null = null;
-  for (const term of terms) {
-    if (term === query) return 'exact';
-    if (best !== 'prefix' && term.startsWith(query)) best = 'prefix';
-    else if (allowPartial && best === null && term.includes(query))
-      best = 'partial';
+const RANK_EXACT = 0;
+const RANK_PREFIX = 1;
+const RANK_PARTIAL = 2;
+const RANK_NONE = 3;
+
+type NumericMatchRank = 0 | 1 | 2 | 3;
+
+interface SearchableEntry {
+  readonly foldedCommercialName: string;
+  readonly textTerms: readonly string[];
+  readonly atcTerms: readonly string[];
+  readonly cimTerms: readonly string[];
+}
+
+function matchEntryNumericRank(
+  entry: SearchableEntry,
+  foldedQuery: string,
+  queryLength: number,
+  firstCharCode: number,
+): NumericMatchRank {
+  let best: NumericMatchRank = RANK_NONE;
+  const textTerms = entry.textTerms;
+  for (let i = 0; i < textTerms.length; i += 1) {
+    const term = textTerms[i]!;
+    const pos = term.indexOf(foldedQuery);
+    if (pos === -1) continue;
+    if (pos === 0) {
+      if (term.length === queryLength) return RANK_EXACT;
+      best = RANK_PREFIX;
+    } else if (best === RANK_NONE) {
+      best = RANK_PARTIAL;
+    }
   }
+
+  const atcTerms = entry.atcTerms;
+  if (atcTerms.length > 0) {
+    if (best === RANK_PREFIX) {
+      for (let i = 0; i < atcTerms.length; i += 1) {
+        if (atcTerms[i] === foldedQuery) return RANK_EXACT;
+      }
+    } else {
+      for (let i = 0; i < atcTerms.length; i += 1) {
+        const term = atcTerms[i]!;
+        if (
+          term.charCodeAt(0) === firstCharCode &&
+          term.startsWith(foldedQuery)
+        ) {
+          if (term.length === queryLength) return RANK_EXACT;
+          best = RANK_PREFIX;
+        }
+      }
+    }
+  }
+
+  const cimTerms = entry.cimTerms;
+  if (cimTerms.length > 0) {
+    if (best === RANK_PREFIX) {
+      for (let i = 0; i < cimTerms.length; i += 1) {
+        if (cimTerms[i] === foldedQuery) return RANK_EXACT;
+      }
+    } else {
+      for (let i = 0; i < cimTerms.length; i += 1) {
+        const term = cimTerms[i]!;
+        if (
+          term.charCodeAt(0) === firstCharCode &&
+          term.startsWith(foldedQuery)
+        ) {
+          if (term.length === queryLength) return RANK_EXACT;
+          best = RANK_PREFIX;
+        }
+      }
+    }
+  }
+
   return best;
 }
 
-function rankOrder(rank: MedicationSearchMatchRank): number {
-  switch (rank) {
-    case 'exact':
-      return 0;
-    case 'prefix':
-      return 1;
-    case 'partial':
-      return 2;
-  }
-}
-
-function bestRank(
-  left: MedicationSearchMatchRank | null,
-  right: MedicationSearchMatchRank | null,
-): MedicationSearchMatchRank | null {
-  if (left === null) return right;
-  if (right === null) return left;
-  return rankOrder(left) <= rankOrder(right) ? left : right;
-}
-
-function matchEntryRank(
-  entry: {
-    readonly textTerms: readonly string[];
-    readonly atcTerms: readonly string[];
-    readonly cimTerms: readonly string[];
-  },
+function entryMatchesAny(
+  entry: SearchableEntry,
   foldedQuery: string,
-): MedicationSearchMatchRank | null {
-  let rank = textMatchRank(entry.textTerms, foldedQuery, true);
-  if (rank === 'exact') return 'exact';
-  if (entry.atcTerms.length > 0) {
-    rank = bestRank(rank, textMatchRank(entry.atcTerms, foldedQuery, false));
-    if (rank === 'exact') return 'exact';
+  firstCharCode: number,
+): boolean {
+  const textTerms = entry.textTerms;
+  for (let i = 0; i < textTerms.length; i += 1) {
+    if (textTerms[i]!.indexOf(foldedQuery) !== -1) return true;
   }
-  if (entry.cimTerms.length > 0) {
-    rank = bestRank(rank, textMatchRank(entry.cimTerms, foldedQuery, false));
+  const atcTerms = entry.atcTerms;
+  for (let i = 0; i < atcTerms.length; i += 1) {
+    const term = atcTerms[i]!;
+    if (term.charCodeAt(0) === firstCharCode && term.startsWith(foldedQuery))
+      return true;
   }
-  return rank;
+  const cimTerms = entry.cimTerms;
+  for (let i = 0; i < cimTerms.length; i += 1) {
+    const term = cimTerms[i]!;
+    if (term.charCodeAt(0) === firstCharCode && term.startsWith(foldedQuery))
+      return true;
+  }
+  return false;
+}
+
+function siftDownMaxHeap(
+  heap: number[],
+  startIndex: number,
+  comparePositions: (left: number, right: number) => number,
+): void {
+  const len = heap.length;
+  let idx = startIndex;
+  const item = heap[idx]!;
+  while (true) {
+    const leftIdx = (idx << 1) + 1;
+    if (leftIdx >= len) break;
+    const rightIdx = leftIdx + 1;
+    let largestIdx = leftIdx;
+    if (
+      rightIdx < len &&
+      comparePositions(heap[rightIdx]!, heap[leftIdx]!) > 0
+    ) {
+      largestIdx = rightIdx;
+    }
+    if (comparePositions(heap[largestIdx]!, item) <= 0) break;
+    heap[idx] = heap[largestIdx]!;
+    idx = largestIdx;
+  }
+  heap[idx] = item;
+}
+
+function pushBoundedTopK(
+  heap: number[],
+  position: number,
+  limit: number,
+  comparePositions: (left: number, right: number) => number,
+): void {
+  if (heap.length < limit) {
+    heap.push(position);
+    if (heap.length === limit) {
+      for (let i = (limit >> 1) - 1; i >= 0; i -= 1) {
+        siftDownMaxHeap(heap, i, comparePositions);
+      }
+    }
+    return;
+  }
+  if (comparePositions(position, heap[0]!) < 0) {
+    heap[0] = position;
+    siftDownMaxHeap(heap, 0, comparePositions);
+  }
 }
 
 function clampSearchLimit(limit: number): number {
@@ -277,12 +363,11 @@ function clampSearchLimit(limit: number): number {
   return Math.min(MAX_MEDICATION_SEARCH_RESULTS, requestedLimit);
 }
 
-function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
+function selectTopRanked<T extends SearchableEntry>(
   entries: readonly T[],
-  idOf: ((entry: T) => string) | null,
+  idOf: (entry: T) => string,
   foldedQuery: string,
   resultLimit: number,
-  matchRank: (entry: T, query: string) => MedicationSearchMatchRank | null,
 ): {
   readonly matches: readonly {
     readonly entry: T;
@@ -291,22 +376,64 @@ function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
   readonly total: number;
   readonly truncated: boolean;
 } {
-  const exact: T[] = [];
-  const prefix: T[] = [];
-  const partial: T[] = [];
+  const queryLength = foldedQuery.length;
+  const firstCharCode = foldedQuery.charCodeAt(0);
 
-  let total = 0;
-  for (const entry of entries) {
-    const rank = matchRank(entry, foldedQuery);
-    if (!rank) continue;
-    total++;
-    const bucket =
-      rank === 'exact' ? exact : rank === 'prefix' ? prefix : partial;
-    if (idOf || bucket.length < resultLimit) bucket.push(entry);
+  if (resultLimit === 0) {
+    let total = 0;
+    for (let i = 0; i < entries.length; i += 1) {
+      if (entryMatchesAny(entries[i]!, foldedQuery, firstCharCode)) total += 1;
+    }
+    return { matches: [], total, truncated: total > 0 };
   }
 
-  if (total === 0 || resultLimit === 0) {
-    return { matches: [], total, truncated: total > resultLimit };
+  // Keep original positions in the heaps so ties follow stable input order.
+  const exact: number[] = [];
+  const prefix: number[] = [];
+  const partial: number[] = [];
+  const comparePositions = (left: number, right: number): number => {
+    const leftEntry = entries[left]!;
+    const rightEntry = entries[right]!;
+    return (
+      compareStable(
+        leftEntry.foldedCommercialName,
+        rightEntry.foldedCommercialName,
+      ) ||
+      compareStable(idOf(leftEntry), idOf(rightEntry)) ||
+      left - right
+    );
+  };
+
+  let total = 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (exact.length === resultLimit && comparePositions(i, exact[0]!) >= 0) {
+      if (entryMatchesAny(entry, foldedQuery, firstCharCode)) total += 1;
+      continue;
+    }
+
+    const rank = matchEntryNumericRank(
+      entry,
+      foldedQuery,
+      queryLength,
+      firstCharCode,
+    );
+    if (rank === RANK_NONE) continue;
+    total += 1;
+
+    if (rank === RANK_EXACT) {
+      pushBoundedTopK(exact, i, resultLimit, comparePositions);
+    } else if (rank === RANK_PREFIX) {
+      if (exact.length < resultLimit) {
+        pushBoundedTopK(prefix, i, resultLimit, comparePositions);
+      }
+    } else if (exact.length + prefix.length < resultLimit) {
+      pushBoundedTopK(partial, i, resultLimit, comparePositions);
+    }
+  }
+
+  if (total === 0) {
+    return { matches: [], total: 0, truncated: false };
   }
 
   const selected: {
@@ -314,7 +441,7 @@ function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
     readonly rank: MedicationSearchMatchRank;
   }[] = [];
 
-  const buckets: readonly (readonly [MedicationSearchMatchRank, T[]])[] = [
+  const buckets: readonly (readonly [MedicationSearchMatchRank, number[]])[] = [
     ['exact', exact],
     ['prefix', prefix],
     ['partial', partial],
@@ -324,17 +451,10 @@ function selectTopRanked<T extends { readonly foldedCommercialName: string }>(
     if (bucket.length === 0) continue;
     const remaining = resultLimit - selected.length;
     if (remaining <= 0) break;
-    if (idOf)
-      bucket.sort(
-        (left, right) =>
-          compareStable(
-            left.foldedCommercialName,
-            right.foldedCommercialName,
-          ) || compareStable(idOf(left), idOf(right)),
-      );
+    bucket.sort(comparePositions);
     const take = Math.min(remaining, bucket.length);
     for (let i = 0; i < take; i += 1) {
-      selected.push({ entry: bucket[i]!, rank });
+      selected.push({ entry: entries[bucket[i]!]!, rank });
     }
   }
 
@@ -360,7 +480,6 @@ export function searchMedicationIndex(
     (entry) => entry.foldedId,
     foldedQuery,
     resultLimit,
-    matchEntryRank,
   );
 
   return {
@@ -386,10 +505,9 @@ export function searchSlimMedicationIndex(
   const resultLimit = clampSearchLimit(limit);
   const { matches, total, truncated } = selectTopRanked(
     index.entries,
-    null,
+    (entry) => entry.productId,
     foldedQuery,
     resultLimit,
-    matchEntryRank,
   );
 
   return {
