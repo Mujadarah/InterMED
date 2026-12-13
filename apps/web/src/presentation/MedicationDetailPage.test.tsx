@@ -301,16 +301,18 @@ it('adds a favorite from detail after storage confirms the write', async () => {
   renderPage(ready, { productDetail: async () => current }, undefined, service);
 
   const button = await screen.findByRole('button', {
-    name: 'Add to favorites',
+    name: 'Favorite',
   });
   expect(button).toHaveAttribute('aria-pressed', 'false');
+  expect(button).toHaveTextContent('Not saved');
   expect(button).toHaveClass('favorite-toggle');
   await user.click(button);
 
-  const removeButton = await screen.findByRole('button', {
-    name: 'Remove from favorites',
+  await waitFor(() => {
+    expect(button).toHaveAttribute('aria-pressed', 'true');
   });
-  expect(removeButton).toHaveAttribute('aria-pressed', 'true');
+  expect(button).toHaveAccessibleName('Favorite');
+  expect(button).toHaveTextContent('Saved');
   expect(addFavorite).toHaveBeenCalledWith({
     productId: current.product.id,
     lastKnownDisplayName: current.product.commercialName,
@@ -330,16 +332,17 @@ it('keeps the prior favorite state and explains a failed write', async () => {
   renderPage(ready, undefined, undefined, service);
 
   const button = await screen.findByRole('button', {
-    name: 'Add to favorites',
+    name: 'Favorite',
   });
   await user.click(button);
 
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Favorite could not be saved. Your previous state is unchanged.',
   );
-  expect(
-    screen.getByRole('button', { name: 'Add to favorites' }),
-  ).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.getByRole('button', { name: 'Favorite' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
 });
 
 it('removes an existing favorite only after storage confirms the write', async () => {
@@ -352,15 +355,18 @@ it('removes an existing favorite only after storage confirms the write', async (
   renderPage(ready, undefined, undefined, service);
 
   const button = await screen.findByRole('button', {
-    name: 'Remove from favorites',
+    name: 'Favorite',
   });
   expect(button).toHaveAttribute('aria-pressed', 'true');
+  expect(button).toHaveTextContent('Saved');
   await user.click(button);
 
   expect(removeFavorite).toHaveBeenCalledWith(detail().product.id);
-  expect(
-    await screen.findByRole('button', { name: 'Add to favorites' }),
-  ).toHaveAttribute('aria-pressed', 'false');
+  await waitFor(() => {
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+  });
+  expect(button).toHaveAccessibleName('Favorite');
+  expect(button).toHaveTextContent('Not saved');
   expect(screen.getByText('Removed from local favorites.')).toBeVisible();
 });
 
@@ -374,15 +380,66 @@ it('keeps an existing favorite selected when its removal fails', async () => {
   });
   renderPage(ready, undefined, undefined, service);
 
-  await user.click(
-    await screen.findByRole('button', { name: 'Remove from favorites' }),
-  );
+  await user.click(await screen.findByRole('button', { name: 'Favorite' }));
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Favorite could not be removed. Your previous state is unchanged.',
   );
-  expect(
-    screen.getByRole('button', { name: 'Remove from favorites' }),
-  ).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Favorite' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+it('keeps a stable accessible name and toggles both states via keyboard', async () => {
+  const user = userEvent.setup();
+  const current = detail();
+  let stored = false;
+  const service = emptyPreferences({
+    isFavorite: vi.fn(async () => stored),
+    addFavorite: vi.fn(async (input) => {
+      stored = true;
+      return {
+        ...input,
+        createdAt: '2026-10-09T00:00:00.000Z',
+        status: 'available' as const,
+      };
+    }),
+    removeFavorite: vi.fn(async () => {
+      stored = false;
+    }),
+  });
+  renderPage(ready, { productDetail: async () => current }, undefined, service);
+
+  const toggle = await screen.findByRole('button', { name: 'Favorite' });
+  expect(toggle).toHaveAccessibleName('Favorite');
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  expect(toggle).toHaveTextContent('Not saved');
+
+  toggle.focus();
+  expect(toggle).toHaveFocus();
+  await user.keyboard('{Enter}');
+
+  await waitFor(() => {
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  });
+  expect(toggle).toHaveAccessibleName('Favorite');
+  expect(toggle).toHaveTextContent('Saved');
+  expect(toggle).toHaveFocus();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Added to local favorites.',
+  );
+
+  await user.keyboard(' ');
+
+  await waitFor(() => {
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+  expect(toggle).toHaveAccessibleName('Favorite');
+  expect(toggle).toHaveTextContent('Not saved');
+  expect(toggle).toHaveFocus();
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Removed from local favorites.',
+  );
 });
 
 it('shows loading without opening a reader while the local store is opening', () => {
