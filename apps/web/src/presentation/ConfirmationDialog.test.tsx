@@ -275,7 +275,7 @@ it('renders optional details inside the aria-describedby container', () => {
     <ConfirmationDialog
       title="Restore medication favorites?"
       details={
-        <div className="restore-meta">
+        <div className="detail-card">
           <div>
             <strong>File:</strong> intermed-preferences-2026-12-01.json
           </div>

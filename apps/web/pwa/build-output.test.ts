@@ -62,8 +62,7 @@ const gzipBudgets = {
   'MedicationSearchPage-[hash].js': 4_000,
   'dexie-vendor-[hash].js': 35_700,
   'framework-vendor-[hash].js': 93_500,
-  // Includes restore backup metadata box and dialog button styles.
-  'index-[hash].css': 3_300,
+  'index-[hash].css': 3_200,
   // Split the original 45,500-byte entry allowance across shared chunks,
   // plus local backup validation/restore in LocalPreferencesSettings.
   'index-[hash].js': 31_000,

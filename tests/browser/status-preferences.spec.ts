@@ -245,9 +245,15 @@ test.describe('status page local preferences visibility', () => {
       exact: true,
     });
     const statusRegion = preferencesRegion.getByRole('status');
+    const restoreButton = preferencesRegion.getByRole('button', {
+      name: 'Restore favorites',
+    });
     const fileInput = preferencesRegion.getByLabel(
       'Choose InterMED preferences backup file',
     );
+    expect(
+      await statusRegion.evaluate((el) => el.closest('[aria-busy]') !== null),
+    ).toBe(false);
 
     // 0-favorite backup announces immediately without opening a confirmation dialog.
     const emptyBackup = buildBackupPayload('2026-12-01T10:00:00.000Z', []);
@@ -261,14 +267,17 @@ test.describe('status page local preferences visibility', () => {
     );
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
-    // Non-empty backup with duplicate shows file name, formatted UTC date, and counts.
+    // Non-empty backup with a long filename and duplicate wraps cleanly without overflow.
+    const longFileName =
+      'intermed-preferences-2026-12-01-very-long-unbroken-backup-filename-check.json';
     const populatedBackup = buildBackupPayload('2026-12-01T10:00:00.000Z', [
       'SP-FICTIVOL',
       'SP-PLACEBEX',
       'SP-FICTIVOL',
     ]);
+    await restoreButton.focus();
     await fileInput.setInputFiles({
-      name: 'intermed-preferences-2026-12-01.json',
+      name: longFileName,
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(populatedBackup)),
     });
@@ -277,9 +286,7 @@ test.describe('status page local preferences visibility', () => {
       name: 'Restore medication favorites?',
     });
     await expect(restoreDialog).toBeVisible();
-    await expect(restoreDialog).toContainText(
-      'File: intermed-preferences-2026-12-01.json',
-    );
+    await expect(restoreDialog).toContainText(`File: ${longFileName}`);
     await expect(restoreDialog).toContainText(
       'Exported: Dec 1, 2026, 10:00 UTC',
     );
@@ -291,6 +298,11 @@ test.describe('status page local preferences visibility', () => {
         () => document.documentElement.scrollWidth <= window.innerWidth,
       ),
     ).toBe(true);
+    expect(
+      await restoreDialog.evaluate(
+        (dialog) => dialog.scrollWidth <= dialog.clientWidth,
+      ),
+    ).toBe(true);
 
     await restoreDialog
       .getByRole('button', { name: 'Restore favorites' })
@@ -299,10 +311,11 @@ test.describe('status page local preferences visibility', () => {
     await expect(statusRegion).toHaveText(
       'Restored 2 medication favorites (0 already saved kept unchanged).',
     );
+    await expect(restoreButton).toBeFocused();
 
-    // Re-selecting the same backup reports 0 new and 2 already saved.
+    // Re-selecting the same backup reports 0 new and 2 already saved; Cancel returns focus.
     await fileInput.setInputFiles({
-      name: 'intermed-preferences-2026-12-01.json',
+      name: longFileName,
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(populatedBackup)),
     });
@@ -312,5 +325,6 @@ test.describe('status page local preferences visibility', () => {
     );
     await restoreDialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(restoreDialog).toHaveCount(0);
+    await expect(restoreButton).toBeFocused();
   });
 });

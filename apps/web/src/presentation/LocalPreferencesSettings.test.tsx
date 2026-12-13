@@ -227,6 +227,10 @@ it('previews backup counts, requires explicit confirmation, and announces restor
     'intermed-preferences-2026-10-09.json',
     { type: 'application/json' },
   );
+  const restoreButton = screen.getByRole('button', {
+    name: 'Restore favorites',
+  });
+  restoreButton.focus();
   const input = screen.getByLabelText(
     'Choose InterMED preferences backup file',
   );
@@ -247,6 +251,7 @@ it('previews backup counts, requires explicit confirmation, and announces restor
 
   await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(restoreFavorites).not.toHaveBeenCalled();
+  expect(restoreButton).toHaveFocus();
 
   await user.upload(input, file);
   const reopened = await screen.findByRole('alertdialog', {
@@ -260,6 +265,7 @@ it('previews backup counts, requires explicit confirmation, and announces restor
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Restored 1 medication favorite (1 already saved kept unchanged).',
   );
+  expect(restoreButton).toHaveFocus();
 });
 
 it('rejects malformed and oversized backup files with accessible alerts without writing', async () => {
@@ -378,30 +384,38 @@ it('disables preference actions and sets aria-busy while exporting preferences',
   );
 
   const region = screen.getByRole('region', { name: 'Local preferences' });
-  expect(region).toHaveAttribute('aria-busy', 'false');
+  const actions = region.querySelector('.preferences-actions');
+  expect(region).not.toHaveAttribute('aria-busy');
+  expect(actions).toHaveAttribute('aria-busy', 'false');
 
   const downloadButton = screen.getByRole('button', {
     name: 'Download preferences',
   });
+  const clearRecentButton = screen.getByRole('button', {
+    name: 'Clear recent searches',
+  });
   await user.click(downloadButton);
-  expect(region).toHaveAttribute('aria-busy', 'true');
+  expect(actions).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('status').closest('[aria-busy="true"]')).toBeNull();
   for (const button of within(region).getAllByRole('button')) {
     expect(button).toBeDisabled();
   }
   await user.click(downloadButton);
+  await user.click(clearRecentButton);
   expect(exportPreferences).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
 
   resolveExport();
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Preferences downloaded.',
   );
-  expect(region).toHaveAttribute('aria-busy', 'false');
+  expect(actions).toHaveAttribute('aria-busy', 'false');
   for (const button of within(region).getAllByRole('button')) {
     expect(button).toBeEnabled();
   }
 });
 
-it('disables preference actions, sets aria-busy, and announces reading while parsing a backup', async () => {
+it('disables preference actions, sets aria-busy outside status, and announces reading while parsing a backup', async () => {
   const user = userEvent.setup();
   let resolvePreview!: () => void;
   const previewFavoritesRestore = vi.fn(
@@ -441,6 +455,7 @@ it('disables preference actions, sets aria-busy, and announces reading while par
   );
 
   const region = screen.getByRole('region', { name: 'Local preferences' });
+  const actions = region.querySelector('.preferences-actions');
   const input = screen.getByLabelText(
     'Choose InterMED preferences backup file',
   );
@@ -450,8 +465,10 @@ it('disables preference actions, sets aria-busy, and announces reading while par
       type: 'application/json',
     }),
   );
-  expect(region).toHaveAttribute('aria-busy', 'true');
-  expect(screen.getByRole('status')).toHaveTextContent('Reading backup file…');
+  expect(actions).toHaveAttribute('aria-busy', 'true');
+  const statusNode = screen.getByRole('status');
+  expect(statusNode).toHaveTextContent('Reading backup file…');
+  expect(statusNode.closest('[aria-busy="true"]')).toBeNull();
   for (const button of within(region).getAllByRole('button')) {
     expect(button).toBeDisabled();
   }
@@ -460,10 +477,74 @@ it('disables preference actions, sets aria-busy, and announces reading while par
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Backup contained 0 favorites. No favorites were changed.',
   );
-  expect(region).toHaveAttribute('aria-busy', 'false');
+  expect(actions).toHaveAttribute('aria-busy', 'false');
   for (const button of within(region).getAllByRole('button')) {
     expect(button).toBeEnabled();
   }
+});
+
+it('blocks synchronous concurrent preference clicks via busyRef before React re-renders', async () => {
+  let resolveExport!: () => void;
+  const exportPreferences = vi.fn(
+    (exportedAt: string) =>
+      new Promise<{
+        format: 'intermed-preferences';
+        version: 1;
+        exportedAt: string;
+        favorites: [];
+        recentSearches: [];
+      }>((resolve) => {
+        resolveExport = () =>
+          resolve({
+            format: 'intermed-preferences',
+            version: 1,
+            exportedAt,
+            favorites: [],
+            recentSearches: [],
+          });
+      }),
+  );
+  const URLWithBlob = class extends URL {};
+  Object.assign(URLWithBlob, {
+    createObjectURL: vi.fn(() => 'blob:sync-guard'),
+    revokeObjectURL: vi.fn(),
+  });
+  vi.stubGlobal('URL', URLWithBlob);
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  render(
+    <LocalPreferencesSettings
+      preferences={preferences({ exportPreferences })}
+    />,
+  );
+
+  const downloadButton = screen.getByRole('button', {
+    name: 'Download preferences',
+  });
+  const clearRecentButton = screen.getByRole('button', {
+    name: 'Clear recent searches',
+  });
+  const clearAllButton = screen.getByRole('button', {
+    name: 'Clear all local data',
+  });
+  const restoreButton = screen.getByRole('button', {
+    name: 'Restore favorites',
+  });
+
+  // Fire clicks synchronously before React commits disabled={isBusy}.
+  downloadButton.click();
+  downloadButton.click();
+  clearRecentButton.click();
+  clearAllButton.click();
+  restoreButton.click();
+
+  expect(exportPreferences).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+
+  resolveExport();
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Preferences downloaded.',
+  );
 });
 
 it('explains writer-busy when another tab prevents restoring favorites', async () => {

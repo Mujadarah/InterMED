@@ -7,7 +7,6 @@ import {
 import { ConfirmationDialog } from './ConfirmationDialog';
 
 type Confirmation = 'clear-recent' | 'clear-all' | 'restore-favorites' | null;
-type PendingAction = 'export' | 'parse-backup' | null;
 
 interface PendingRestore {
   readonly fileName: string;
@@ -38,7 +37,7 @@ function RestoreBackupMetadata({
   readonly exportedAt: string;
 }) {
   return (
-    <div className="restore-meta">
+    <div className="detail-card">
       <div>
         <strong>File:</strong> {fileName}
       </div>
@@ -83,21 +82,21 @@ export function LocalPreferencesSettings({
   readonly preferences: PreferencesService;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const restoreButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const busyRef = useRef(false);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
   const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(
     null,
   );
-  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
+  const [isBusy, setIsBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const isBusy = pendingAction !== null;
 
   async function downloadPreferences() {
     if (busyRef.current) return;
     busyRef.current = true;
-    setPendingAction('export');
+    setIsBusy(true);
     setError('');
     setStatus('');
     try {
@@ -123,7 +122,7 @@ export function LocalPreferencesSettings({
       setError('Preferences could not be exported from this browser.');
     } finally {
       busyRef.current = false;
-      setPendingAction(null);
+      setIsBusy(false);
     }
   }
 
@@ -144,7 +143,7 @@ export function LocalPreferencesSettings({
       return;
     }
     busyRef.current = true;
-    setPendingAction('parse-backup');
+    setIsBusy(true);
     setStatus('Reading backup file…');
     try {
       const text = await readBackupFileText(file);
@@ -168,12 +167,14 @@ export function LocalPreferencesSettings({
       );
     } finally {
       busyRef.current = false;
-      setPendingAction(null);
+      setIsBusy(false);
     }
   }
 
   async function confirmRestoreFavorites() {
-    if (!pendingRestore) return;
+    if (!pendingRestore || busyRef.current) return;
+    busyRef.current = true;
+    setIsBusy(true);
     setError('');
     setStatus('');
     try {
@@ -203,10 +204,16 @@ export function LocalPreferencesSettings({
       setError(
         'Favorites could not be restored in this browser. No favorites were changed.',
       );
+    } finally {
+      busyRef.current = false;
+      setIsBusy(false);
     }
   }
 
   async function clearRecentSearches() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setIsBusy(true);
     setError('');
     try {
       await preferences.clearRecentSearches();
@@ -215,10 +222,16 @@ export function LocalPreferencesSettings({
     } catch {
       setConfirmation(null);
       setError('Recent searches could not be cleared from this browser.');
+    } finally {
+      busyRef.current = false;
+      setIsBusy(false);
     }
   }
 
   async function clearAllLocalData() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setIsBusy(true);
     setError('');
     setStatus('');
     try {
@@ -234,6 +247,9 @@ export function LocalPreferencesSettings({
     } catch {
       setConfirmation(null);
       setError('Local data could not be cleared from this browser.');
+    } finally {
+      busyRef.current = false;
+      setIsBusy(false);
     }
   }
 
@@ -241,7 +257,6 @@ export function LocalPreferencesSettings({
     <section
       className="local-preferences-settings"
       aria-labelledby="local-preferences-title"
-      aria-busy={isBusy}
     >
       <h2 id="local-preferences-title" ref={headingRef} tabIndex={-1}>
         Local preferences
@@ -251,7 +266,7 @@ export function LocalPreferencesSettings({
         not synced. Private mode, quota limits, clearing site data, or browser
         eviction can remove them.
       </p>
-      <div className="preferences-actions">
+      <div className="preferences-actions" aria-busy={isBusy}>
         <button
           type="button"
           disabled={isBusy}
@@ -260,9 +275,11 @@ export function LocalPreferencesSettings({
           Download preferences
         </button>
         <button
+          ref={restoreButtonRef}
           type="button"
           disabled={isBusy}
           onClick={() => {
+            if (busyRef.current) return;
             setError('');
             setStatus('');
             fileInputRef.current?.click();
@@ -283,6 +300,7 @@ export function LocalPreferencesSettings({
           type="button"
           disabled={isBusy}
           onClick={() => {
+            if (busyRef.current) return;
             setError('');
             setStatus('');
             setConfirmation('clear-recent');
@@ -294,6 +312,7 @@ export function LocalPreferencesSettings({
           type="button"
           disabled={isBusy}
           onClick={() => {
+            if (busyRef.current) return;
             setError('');
             setStatus('');
             setConfirmation('clear-all');
@@ -317,7 +336,7 @@ export function LocalPreferencesSettings({
           }
           message={formatRestorePreviewMessage(pendingRestore.preview)}
           confirmLabel="Restore favorites"
-          fallbackFocusRef={headingRef}
+          fallbackFocusRef={restoreButtonRef}
           onCancel={() => {
             setConfirmation(null);
             setPendingRestore(null);
