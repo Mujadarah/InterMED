@@ -598,6 +598,9 @@ test.describe.serial('medication search browser coverage', () => {
 
         expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.innerWidth + 1);
         expect(metrics.minLinkHeight).toBeGreaterThanOrEqual(44);
+        console.log(
+          `SEARCH_ROW_HEIGHT ${testInfo.project.name} ${viewport.width}px ${metrics.maxHeight}px`,
+        );
         expect(metrics.maxHeight).toBeLessThanOrEqual(viewport.maxCardHeight);
         expect(metrics.strengthWeight).toBeGreaterThanOrEqual(700);
       }

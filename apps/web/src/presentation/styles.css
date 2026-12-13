@@ -1,6 +1,6 @@
 :root {
   font-family: 'Segoe UI', 'Helvetica Neue', sans-serif;
-  color: #183642;
+  color: var(--ink);
   background: #f2f7f9;
   font-synthesis: none;
   line-height: 1.6;
@@ -20,19 +20,12 @@ a {
   color: var(--accent);
   text-underline-offset: 0.2em;
 }
-a:focus-visible,
-button:focus-visible,
-main:focus-visible,
-h1[tabindex='-1']:focus,
-h2[tabindex='-1']:focus {
+:is(a, button, main, input, select, summary):focus-visible,
+:is(h1, h2, dialog):focus {
   outline: 3px solid #8b4d09;
   outline-offset: 5px;
 }
-/* Radios and disclosure summaries are Tab stops with no other focus rule:
-   give them the same visible indicator instead of the browser default. */
-input:focus-visible,
-summary:focus-visible {
-  outline: 3px solid #8b4d09;
+:is(input, select, summary):focus-visible {
   outline-offset: 3px;
 }
 .shell {
@@ -71,7 +64,10 @@ nav {
   gap: 0.5rem 1.25rem;
   margin-left: auto;
 }
-nav a {
+nav a,
+.scope-note a,
+.search-status-actions a,
+.favorite-empty-state a {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
@@ -92,12 +88,6 @@ section {
    shell keeps its height (main already reserves 60vh) while the chunk loads. */
 .route-loading {
   color: var(--muted);
-}
-/* Recovery for a route chunk that could not be loaded: the alert styling is
-   deliberately absent, so it reads as a state of the page and not as a
-   clinical warning. */
-.route-error {
-  max-width: 46rem;
 }
 h1 {
   font-size: clamp(2rem, 5vw, 3.4rem);
@@ -122,15 +112,9 @@ p {
 .scope-note {
   margin-top: 2rem;
   border-left: 4px solid var(--accent);
-  background: #ffffff;
+  background: #fff;
   padding: 1.5rem;
   border-radius: 0 0.75rem 0.75rem 0;
-}
-.scope-note a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  font-weight: 600;
 }
 .mode-label {
   color: var(--muted);
@@ -277,12 +261,6 @@ button {
   font-weight: 650;
   padding: 0.55rem 1.15rem;
 }
-.search-status-actions a {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  font-weight: 600;
-}
 .dataset-status-actions {
   display: flex;
   flex-wrap: wrap;
@@ -330,8 +308,10 @@ button {
   inset: 0;
   border-radius: 0.55rem;
 }
-.search-result:has(.search-result-link:focus-visible),
-.search-result-link:focus-visible {
+:is(
+  .search-result:has(.search-result-link:focus-visible),
+  .search-result-link:focus-visible
+) {
   outline: 3px solid #8b4d09;
   outline-offset: 2px;
 }
@@ -352,9 +332,7 @@ button {
 .search-density {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
   gap: 0.5rem;
-  cursor: pointer;
 }
 .search-result-list-compact {
   gap: 0.4rem;
@@ -534,13 +512,6 @@ button {
   border-radius: 0.55rem;
 }
 
-.favorite-empty-state a {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  font-weight: 600;
-}
-
 .recent-search-panel,
 .local-preferences-settings {
   margin-top: 2rem;
@@ -613,12 +584,6 @@ dialog.confirmation-dialog::backdrop {
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / 25%);
 }
 
-.confirmation-dialog:focus,
-.confirmation-dialog:focus-visible {
-  outline: 3px solid #8b4d09;
-  outline-offset: 5px;
-}
-
 .confirmation-dialog h2 {
   margin-bottom: 0.75rem;
 }
@@ -653,34 +618,44 @@ dialog.confirmation-dialog::backdrop {
     grid-template-columns: 1fr;
     gap: 0.25rem;
   }
-  .medication-search-page {
-    overflow-wrap: anywhere;
+  .medication-search-page > :is(h1, p, dl, button, .search-control),
+  .search-control p {
+    margin: 0;
   }
-  .search-dataset-meta {
-    grid-template-columns: 1fr;
+  .search-result-list {
+    margin-top: 0;
+  }
+  :is(.header:has(~ main .search-control), .search-dataset-meta div) {
+    padding: 0;
+  }
+  .medication-search-page {
+    margin-top: -2rem;
+    overflow-wrap: anywhere;
   }
   .search-result {
     padding: 0.25rem 0.75rem 0.625rem;
   }
+  .medication-search-page > :is(p, dl, button, .search-control),
   .search-result-details {
+    font-size: 0.86rem;
+    line-height: 1.3;
+  }
+  :is(.search-dataset-meta, .search-result-details) {
     display: flex;
     flex-wrap: wrap;
     gap: 0.2rem 1rem;
     margin-top: 0;
-    font-size: 0.86rem;
-    line-height: 1.3;
   }
-  .search-result-details :is(dt, dd) {
+  :is(.search-dataset-meta, .search-result-details) :is(dt, dd) {
     display: inline;
   }
-  .search-result-details dt::after {
+  :is(.search-dataset-meta, .search-result-details) dt::after {
     content: ': ';
   }
   .search-result-details div:nth-child(2) dd {
     font-weight: 700;
   }
-  .detail-list,
-  .detail-list-compact {
+  .detail-list {
     grid-template-columns: 1fr;
   }
   .detail-card {
