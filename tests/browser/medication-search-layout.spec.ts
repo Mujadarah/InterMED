@@ -84,12 +84,16 @@ test.describe('medication search mobile above-the-fold layout', () => {
         };
       });
 
+      console.log(
+        `SEARCH_FOLD ${testInfo.project.name} ${JSON.stringify(foldMetrics)}`,
+      );
       expect(foldMetrics.scrollY).toBe(0);
       expect(foldMetrics.scrollWidth).toBeLessThanOrEqual(
         foldMetrics.innerWidth + 1,
       );
       expect(foldMetrics.compact?.height ?? 0).toBeGreaterThanOrEqual(44);
       expect(foldMetrics.input?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await expect(input).toHaveCSS('min-height', '48px');
       expect(foldMetrics.firstLink?.height ?? 0).toBeGreaterThanOrEqual(44);
 
       // Search input and first result link must both be fully above the 844px fold.
@@ -106,6 +110,8 @@ test.describe('medication search mobile above-the-fold layout', () => {
       ).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(input).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(firstCard.getByRole('link')).toBeFocused();
 
       // 320px width and 200% text scaling remain free of horizontal overflow.
       for (const width of [320, 390]) {
