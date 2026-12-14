@@ -55,6 +55,8 @@ export interface Preferences {
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
+const RESTORED_FAVORITE_FALLBACK_DISPLAY_NAME = 'Saved medication';
+
 interface NormalizedRestoreFavorite {
   readonly productId: MedicationProductId;
   readonly createdAt: string;
@@ -84,7 +86,7 @@ function normalizeRestoreInputs(
     normalized.push({
       productId: parsedId.id,
       createdAt: new Date(timestampMs).toISOString(),
-      fallbackDisplayName: `Saved medication (${parsedId.sourceRecordKey})`,
+      fallbackDisplayName: RESTORED_FAVORITE_FALLBACK_DISPLAY_NAME,
     });
   }
   return normalized;
