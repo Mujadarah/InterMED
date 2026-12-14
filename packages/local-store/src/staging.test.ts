@@ -1,8 +1,12 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
-import { MEDICATION_CATALOGUE_SCHEMA_VERSION } from '@intermed/domain';
+import {
+  MEDICATION_CATALOGUE_SCHEMA_VERSION,
+  MedicationDetailIntegrityError,
+} from '@intermed/domain';
 import type { DatasetStoreEvent } from './events';
 import type { DatasetWriterLock, WriterLease } from './locks';
+import * as retentionModule from './retention';
 import type { GenerationRecord } from './schema';
 import { STALE_STAGING_MS } from './store';
 import { SYNTHETIC_DATASET } from './synthetic-bundle';
@@ -710,6 +714,184 @@ it('recovers an evicted generation by re-downloading and replacing its rows', as
   expect(
     await rows.products.where('generationId').equals(beta.generationId).count(),
   ).toBeGreaterThan(0);
+});
+
+it('reconciles state to evicted mid-session when openReader observes deleted rows', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const rows = await testDatabase(name);
+  const listener = vi.fn();
+  const stop = store.subscribe(listener);
+
+  await rows.products.where('generationId').equals(alpha.generationId).delete();
+  listener.mockClear();
+
+  expect(await store.openReader()).toBeNull();
+  expect(store.getState()).toEqual({
+    status: 'evicted',
+    generationId: alpha.generationId,
+  });
+  expect(listener).toHaveBeenCalledTimes(1);
+  stop();
+});
+
+it('reconciles state to evicted mid-session when openPinnedReader observes deleted rows', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const rows = await testDatabase(name);
+
+  await rows.products.where('generationId').equals(alpha.generationId).delete();
+
+  expect(await store.openPinnedReader(alpha.generationId)).toBeNull();
+  expect(store.getState()).toEqual({
+    status: 'evicted',
+    generationId: alpha.generationId,
+  });
+});
+
+it('reconciles state to evicted mid-session when productDetail throws MedicationDetailIntegrityError', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const reader = (await store.openReader())!;
+  const rows = await testDatabase(name);
+
+  await rows.ingredients
+    .where('generationId')
+    .equals(alpha.generationId)
+    .delete();
+
+  await expect(
+    reader.productDetail(alpha.productIds['SP-FICTIVOL']!),
+  ).rejects.toThrow(MedicationDetailIntegrityError);
+  expect(store.getState()).toEqual({
+    status: 'evicted',
+    generationId: alpha.generationId,
+  });
+  reader.release();
+});
+
+it('reconciles state to evicted mid-session when searchRecordsByIds misses deleted product rows', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const reader = (await store.openReader())!;
+  const rows = await testDatabase(name);
+
+  await rows.products.where('generationId').equals(alpha.generationId).delete();
+
+  expect(
+    await reader.searchRecordsByIds([alpha.productIds['SP-FICTIVOL']!]),
+  ).toEqual([]);
+  expect(store.getState()).toEqual({
+    status: 'evicted',
+    generationId: alpha.generationId,
+  });
+  reader.release();
+});
+
+it('does not let a stale read-failure check overwrite a newer active generation', async () => {
+  const name = uniqueName();
+  const alpha = await bundle('alpha');
+  const beta = await bundle('beta');
+  let signalObserved: () => void = () => {};
+  const observed = new Promise<void>((resolve) => {
+    signalObserved = resolve;
+  });
+  let resumeCount: () => void = () => {};
+  const countMayResume = new Promise<void>((resolve) => {
+    resumeCount = resolve;
+  });
+  const createRetention = retentionModule.createRetention;
+  let delayFirstMissingCount = false;
+  const spy = vi
+    .spyOn(retentionModule, 'createRetention')
+    .mockImplementation((deps) => {
+      const retention = createRetention(deps);
+      return {
+        ...retention,
+        async countsMatch(generation, table) {
+          const matches = await retention.countsMatch(generation, table);
+          if (
+            !matches &&
+            generation.generationId === alpha.generationId &&
+            delayFirstMissingCount
+          ) {
+            delayFirstMissingCount = false;
+            signalObserved();
+            await countMayResume;
+          }
+          return matches;
+        },
+      };
+    });
+  const store = testStore({ name });
+  try {
+    await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+    const reader = (await store.openReader())!;
+    const rows = await testDatabase(name);
+    await rows.products
+      .where('generationId')
+      .equals(alpha.generationId)
+      .delete();
+    delayFirstMissingCount = true;
+
+    const search = reader.searchRecordsByIds([
+      alpha.productIds['SP-FICTIVOL']!,
+    ]);
+    await observed;
+    await store.updates.stageAndActivate(beta.manifest, beta.text);
+    const activated = store.getState();
+    expect(activated).toMatchObject({
+      status: 'ready',
+      generation: { generationId: beta.generationId },
+    });
+
+    resumeCount();
+    await expect(search).resolves.toEqual([]);
+    expect(store.getState()).toBe(activated);
+    reader.release();
+  } finally {
+    resumeCount();
+    store.close();
+    spy.mockRestore();
+  }
+});
+
+it('does not overwrite in-progress staging state when openReader fails mid-session', async () => {
+  const name = uniqueName();
+  const alpha = await bundle('alpha');
+  const beta = await bundle('beta');
+  let checkedDuringStaging = false;
+  const store = testStore({
+    name,
+    onStaged: async (progress) => {
+      if (progress.generationId !== beta.generationId || checkedDuringStaging)
+        return;
+      checkedDuringStaging = true;
+      const rows = await testDatabase(name);
+      await rows.products
+        .where('generationId')
+        .equals(alpha.generationId)
+        .delete();
+      expect(await store.openReader()).toBeNull();
+      expect(store.getState().status).toBe('staging');
+    },
+  });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  await store.updates.stageAndActivate(beta.manifest, beta.text);
+  expect(checkedDuringStaging).toBe(true);
+  expect(store.getState()).toMatchObject({
+    status: 'ready',
+    generation: { generationId: beta.generationId },
+  });
 });
 
 it('rejects a bundle whose embedded dataset version disagrees with its manifest', async () => {
