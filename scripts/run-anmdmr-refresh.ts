@@ -3,7 +3,11 @@ import { lstat, link, readFile, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { SourcePermissionRecord } from '@intermed/domain';
 import { downloadAnmdmrWorkbook } from './anmdmr-workbook-transport';
-import { refreshAnmdmrCatalogue } from '../packages/importer/src/anmdmr-refresh';
+import {
+  isWorkbookSha256,
+  readPrivateAnmdmrCatalogue,
+  refreshAnmdmrCatalogue,
+} from '../packages/importer/src/anmdmr-refresh';
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return (
@@ -51,15 +55,35 @@ async function main(): Promise<void> {
   const input = JSON.parse(await readFile(approvalPath, 'utf8')) as {
     readonly permission: SourcePermissionRecord;
     readonly workbookSha256: string;
+    readonly comparisonWorkbookSha256?: string;
   };
   if (
     typeof input.workbookSha256 !== 'string' ||
+    (input.comparisonWorkbookSha256 !== undefined &&
+      !isWorkbookSha256(input.comparisonWorkbookSha256)) ||
     typeof input.permission?.sourceVersion !== 'string'
   ) {
     throw new Error('Invalid private approval file');
   }
   const stagePath = (sha256: string) =>
     join(stagingDirectory, `${sha256}.json`);
+  const comparisonDigest = input.comparisonWorkbookSha256;
+  async function readStage(sha256: string, version?: string) {
+    const path = stagePath(sha256);
+    const info = await lstat(path);
+    if (
+      !info.isFile() ||
+      (info.mode & 0o077) !== 0 ||
+      info.size === 0 ||
+      info.size > 128 * 1024 * 1024
+    )
+      throw new Error('Invalid stage file');
+    return readPrivateAnmdmrCatalogue(
+      await readFile(path, 'utf8'),
+      sha256,
+      version,
+    );
+  }
   const result = await refreshAnmdmrCatalogue(
     {
       enabled: true,
@@ -73,15 +97,16 @@ async function main(): Promise<void> {
       sha256: (bytes) => createHash('sha256').update(bytes).digest('hex'),
       hasStagedWorkbook: async (sha256) => {
         try {
-          const info = await lstat(stagePath(sha256));
-          if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size === 0)
-            throw new Error('Invalid stage file');
+          await readStage(sha256, input.permission.sourceVersion);
           return true;
         } catch (error) {
           if (hasErrorCode(error, 'ENOENT')) return false;
           throw error;
         }
       },
+      ...(comparisonDigest === undefined
+        ? {}
+        : { readComparisonBaseline: () => readStage(comparisonDigest) }),
       stagePrivately: async (candidate) => {
         const temporaryPath = join(stagingDirectory, `.${randomUUID()}.tmp`);
         await writeFile(temporaryPath, JSON.stringify(candidate), {
@@ -91,8 +116,12 @@ async function main(): Promise<void> {
         try {
           // A hard link is atomic and never replaces an existing staged file.
           await link(temporaryPath, stagePath(candidate.workbookSha256)).catch(
-            (error: unknown) => {
+            async (error: unknown) => {
               if (!hasErrorCode(error, 'EEXIST')) throw error;
+              await readStage(
+                candidate.workbookSha256,
+                candidate.sourceVersion,
+              );
             },
           );
         } finally {
