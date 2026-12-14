@@ -138,11 +138,10 @@ it('links only available favorites and explains removed and unresolved entries',
   ]);
 
   expect(
-    await screen.findByRole('link', { name: 'Fictivol alpha' }),
-  ).toHaveAttribute(
-    'href',
-    `/medication/${encodeURIComponent(productId('SP-FICTIVOL'))}`,
-  );
+    (await screen.findByRole('link', { name: 'Fictivol alpha' })).getAttribute(
+      'href',
+    ),
+  ).toMatch(/^\/medication\/v1-[A-Za-z0-9_-]+$/);
   expect(
     screen.getByText(
       'Listed in this dataset. Authorization is not verified here.',

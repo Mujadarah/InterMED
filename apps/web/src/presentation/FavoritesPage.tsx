@@ -1,3 +1,4 @@
+import { medicationPath } from './medication-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router';
 import type { DatasetStateSource } from '@intermed/domain';
@@ -21,7 +22,7 @@ function FavoriteRow({
   readonly onRemove: (favorite: FavoriteListItem) => void;
 }) {
   const available = favorite.status === 'available';
-  const href = `/medication/${encodeURIComponent(favorite.productId)}`;
+  const href = medicationPath(favorite.productId);
   return (
     <li className="favorite-entry">
       <div className="favorite-entry-copy">

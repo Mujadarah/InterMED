@@ -1,3 +1,4 @@
+import { medicationPath } from './medication-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type {
@@ -128,7 +129,7 @@ function SearchResult({
   onCancelPendingWrite: () => void;
 }) {
   const product = row.match.record.product;
-  const path = `/medication/${encodeURIComponent(product.id)}`;
+  const path = medicationPath(product.id);
   const href = query.trim()
     ? {
         pathname: path,
