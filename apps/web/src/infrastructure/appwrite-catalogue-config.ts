@@ -5,7 +5,7 @@ import { looksLikeCredential, type PublishedDatasetConfig } from '../config.ts';
  * acceptance build. Never contains any API key, session, or JWT.
  */
 export interface AppwriteCatalogueSourceConfig {
-  /** Trusted Appwrite REST endpoint (same-origin path or `https://` base URL). */
+  /** Strictly same-origin catalogue read path (e.g. `/appwrite/v1`) under `connect-src 'self'`. */
   readonly endpoint: string;
   /** Public Appwrite project identifier (sent via `X-Appwrite-Project`). */
   readonly projectId: string;
@@ -79,25 +79,18 @@ function hasWhitespaceOrForbiddenUrlChars(value: string): boolean {
 }
 
 /**
- * Validate a trusted Appwrite endpoint for `shell-test-catalogue`:
- * - Either a safe same-origin path starting with `/` (e.g. `/appwrite/v1`), or
- * - An explicit `https://` URL with host and path, without credentials, query,
- *   or fragment.
+ * Validate a trusted same-origin Appwrite catalogue read path for
+ * `shell-test-catalogue` under unchanged `connect-src 'self'` CSP:
+ * - Must be a safe same-origin path starting with `/` (e.g. `/appwrite/v1`),
+ * - Never a protocol-relative (`//`) or cross-origin (`http://`, `https://`) URL,
+ * - No traversal (`..`), whitespace, query, fragment, backslash, or `@`.
  */
 export function isTrustedAppwriteEndpoint(value: string): boolean {
-  if (value.length === 0 || value.length > ENDPOINT_MAX_LENGTH) return false;
+  if (value.length <= 1 || value.length > ENDPOINT_MAX_LENGTH) return false;
   if (looksLikeCredential(value)) return false;
   if (hasWhitespaceOrForbiddenUrlChars(value)) return false;
-  if (value.includes('..')) return false;
-  if (value.startsWith('/')) {
-    return value.length > 1 && !value.startsWith('//');
-  }
-  if (value.startsWith('https://')) {
-    const rest = value.slice('https://'.length);
-    const slashIndex = rest.indexOf('/');
-    return slashIndex > 0;
-  }
-  return false;
+  if (value.includes('..') || value.includes('//')) return false;
+  return value.startsWith('/');
 }
 
 export function stripTrailingSlashes(endpoint: string): string {
@@ -110,18 +103,17 @@ export function stripTrailingSlashes(endpoint: string): string {
 
 /**
  * Resolve and validate the public Appwrite configuration for the opt-in
- * `shell-test-catalogue` build. Merges defaults -> build-time public overrides
- * -> `PublishedDatasetConfig` (from `VITE_*`), rejecting any credential-shaped
- * value or untrusted endpoint.
+ * `shell-test-catalogue` build. Enforces a strictly same-origin catalogue
+ * read path (for `connect-src 'self'` CSP compliance) and merges public
+ * resource identifiers, rejecting any credential-shaped value or cross-origin
+ * endpoint.
  */
 export function resolveAppwriteCatalogueConfig(
   publishedDatasets?: PublishedDatasetConfig,
   overrides?: AppwriteCatalogueSourceOverrides,
 ): AppwriteCatalogueSourceConfig {
   const endpoint =
-    publishedDatasets?.endpoint ??
-    overrides?.endpoint ??
-    DEFAULT_SHELL_TEST_APPWRITE_CONFIG.endpoint;
+    overrides?.endpoint ?? DEFAULT_SHELL_TEST_APPWRITE_CONFIG.endpoint;
   const projectId =
     publishedDatasets?.projectId ??
     overrides?.projectId ??

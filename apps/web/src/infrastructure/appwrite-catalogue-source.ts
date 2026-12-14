@@ -9,6 +9,7 @@ import type {
   PublishedDatasetReader,
 } from '@intermed/domain';
 import {
+  isTrustedAppwriteEndpoint,
   stripTrailingSlashes,
   type AppwriteCatalogueSourceConfig,
 } from './appwrite-catalogue-config';
@@ -41,8 +42,36 @@ export interface AppwriteCatalogueSourceOptions {
 }
 
 /**
- * Verify that a descriptor URL targets the expected immutable Appwrite Storage
- * file view endpoint for the configured trusted endpoint, bucket, and project.
+ * Verify that a TablesDB request URL targets ONLY the fixed same-origin
+ * `versionsTableId` or `bundlesTableId` rows endpoint for the configured
+ * database. Never permits cross-origin or arbitrary proxy paths.
+ */
+export function isTrustedAppwriteTablesDbUrl(
+  url: string,
+  config: Pick<
+    AppwriteCatalogueSourceConfig,
+    'endpoint' | 'databaseId' | 'versionsTableId' | 'bundlesTableId'
+  >,
+): boolean {
+  if (!isTrustedAppwriteEndpoint(config.endpoint)) return false;
+  if (url.includes('..') || url.includes('#') || url.includes('\\')) {
+    return false;
+  }
+  const base = stripTrailingSlashes(config.endpoint);
+  const database = encodeURIComponent(config.databaseId);
+  const versionsBase = `${base}/tablesdb/${database}/tables/${encodeURIComponent(config.versionsTableId)}/rows`;
+  const bundlesBase = `${base}/tablesdb/${database}/tables/${encodeURIComponent(config.bundlesTableId)}/rows`;
+  return (
+    url === versionsBase ||
+    url.startsWith(`${versionsBase}?`) ||
+    url === bundlesBase ||
+    url.startsWith(`${bundlesBase}?`)
+  );
+}
+
+/**
+ * Verify that a descriptor URL targets the expected immutable same-origin
+ * Appwrite Storage file view endpoint for the configured bucket and project.
  */
 export function isTrustedAppwriteBundleUrl(
   url: string,
@@ -51,6 +80,7 @@ export function isTrustedAppwriteBundleUrl(
     'endpoint' | 'projectId' | 'bundleBucketId'
   >,
 ): boolean {
+  if (!isTrustedAppwriteEndpoint(config.endpoint)) return false;
   const prefix = `${stripTrailingSlashes(config.endpoint)}/storage/buckets/${encodeURIComponent(config.bundleBucketId)}/files/`;
   const suffix = `/view?project=${encodeURIComponent(config.projectId)}`;
   if (!url.startsWith(prefix) || !url.endsWith(suffix)) return false;
@@ -137,6 +167,9 @@ export function createAppwriteCatalogueSource(
 } {
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const fetchLike: FetchLike = async (url, init) => {
+    if (!isTrustedAppwriteTablesDbUrl(url, options.config)) {
+      throw new Error('Untrusted Appwrite TablesDB URL');
+    }
     const response = await fetchFn(url, {
       method: init?.method ?? 'GET',
       cache: 'no-store',

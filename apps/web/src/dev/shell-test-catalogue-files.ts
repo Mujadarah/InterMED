@@ -5,6 +5,7 @@ import {
 } from '@intermed/local-store';
 import {
   DEFAULT_SHELL_TEST_APPWRITE_CONFIG,
+  isPublicResourceId,
   type AppwriteCatalogueSourceConfig,
 } from '../infrastructure/appwrite-catalogue-source';
 
@@ -310,6 +311,13 @@ export function dispatchAppwriteContractRequest(
     try {
       fileId = decodeURIComponent(encodedFileId);
     } catch {
+      return {
+        status: 400,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify({ message: 'Malformed file identifier' }),
+      };
+    }
+    if (!isPublicResourceId(fileId)) {
       return {
         status: 400,
         contentType: 'application/json; charset=utf-8',

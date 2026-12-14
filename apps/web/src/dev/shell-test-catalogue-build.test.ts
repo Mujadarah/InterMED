@@ -113,6 +113,60 @@ describe('Appwrite-contract fixture', () => {
     );
     expect(wrongProject?.status).toBe(401);
   });
+
+  it('denies non-catalogue routes, malformed fileIds, and non-GET methods (never a generic proxy)', async () => {
+    const v1 = await prepareAppwriteCatalogueVersion();
+    const state = buildAppwriteContractState([v1]);
+    const projectHeaders = {
+      'X-Appwrite-Project': DEFAULT_SHELL_TEST_APPWRITE_CONFIG.projectId,
+    };
+
+    for (const blockedPath of [
+      '/appwrite/v1/account',
+      '/appwrite/v1/tablesdb/other-db/tables/dataset-versions/rows',
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/other-table/rows',
+      '/appwrite/v1/storage/buckets/other-bucket/files/synthetic-bundle-shell-test-v1/view',
+    ]) {
+      const response = dispatchAppwriteContractRequest(
+        {
+          method: 'GET',
+          pathname: blockedPath,
+          searchParams: new URLSearchParams({
+            project: DEFAULT_SHELL_TEST_APPWRITE_CONFIG.projectId,
+          }),
+          headers: projectHeaders,
+        },
+        state,
+      );
+      expect(response?.status, blockedPath).toBe(404);
+    }
+
+    const traversalFile = dispatchAppwriteContractRequest(
+      {
+        method: 'GET',
+        pathname:
+          '/appwrite/v1/storage/buckets/published-datasets/files/..%2Fsecret/view',
+        searchParams: new URLSearchParams({
+          project: DEFAULT_SHELL_TEST_APPWRITE_CONFIG.projectId,
+        }),
+        headers: projectHeaders,
+      },
+      state,
+    );
+    expect(traversalFile?.status).toBe(400);
+
+    const postMethod = dispatchAppwriteContractRequest(
+      {
+        method: 'POST',
+        pathname:
+          '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows',
+        searchParams: new URLSearchParams(),
+        headers: projectHeaders,
+      },
+      state,
+    );
+    expect(postMethod?.status).toBe(405);
+  });
 });
 
 describe('shellTestCataloguePlugin', () => {

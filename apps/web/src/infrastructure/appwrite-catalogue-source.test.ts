@@ -7,6 +7,7 @@ import {
   isPublicResourceId,
   isTrustedAppwriteBundleUrl,
   isTrustedAppwriteEndpoint,
+  isTrustedAppwriteTablesDbUrl,
   resolveAppwriteCatalogueConfig,
 } from './appwrite-catalogue-source';
 
@@ -30,7 +31,7 @@ describe('resolveAppwriteCatalogueConfig', () => {
     );
   });
 
-  it('merges explicit public IDs and strips trailing slashes from endpoint', () => {
+  it('merges explicit public IDs, keeps strictly same-origin endpoint, and strips trailing slashes', () => {
     expect(
       resolveAppwriteCatalogueConfig(
         {
@@ -39,13 +40,14 @@ describe('resolveAppwriteCatalogueConfig', () => {
           publishedBucketId: 'published-datasets',
         },
         {
+          endpoint: '/catalogue/v1/',
           databaseId: 'custom-db',
           versionsTableId: 'custom-versions',
           bundlesTableId: 'custom-bundles',
         },
       ),
     ).toEqual({
-      endpoint: 'https://fra.cloud.appwrite.io/v1',
+      endpoint: '/catalogue/v1',
       projectId: 'intermed-dev',
       databaseId: 'custom-db',
       versionsTableId: 'custom-versions',
@@ -54,16 +56,18 @@ describe('resolveAppwriteCatalogueConfig', () => {
     });
   });
 
-  it('rejects untrusted endpoints and credential-shaped values', () => {
+  it('rejects cross-origin endpoints, traversal paths, and credential-shaped values', () => {
     const fakeKey = ['standard', '_', 'f'.repeat(32)].join('');
     for (const badEndpoint of [
       '',
+      '/',
       'http://fra.cloud.appwrite.io/v1',
+      'https://fra.cloud.appwrite.io/v1',
       '//evil.example/v1',
+      '/appwrite//v1',
       '/appwrite/../secret',
-      'https://user:pass@fra.cloud.appwrite.io/v1',
-      'https://fra.cloud.appwrite.io/v1?key=1',
-      `https://fra.cloud.appwrite.io/${fakeKey}`,
+      '/appwrite/v1?key=1',
+      `/appwrite/${fakeKey}`,
     ]) {
       expect(isTrustedAppwriteEndpoint(badEndpoint), badEndpoint).toBe(false);
       expect(() =>
@@ -76,6 +80,33 @@ describe('resolveAppwriteCatalogueConfig', () => {
       expect(() =>
         resolveAppwriteCatalogueConfig(undefined, { projectId: badId }),
       ).toThrow('Invalid public Appwrite resource identifier');
+    }
+  });
+});
+
+describe('isTrustedAppwriteTablesDbUrl', () => {
+  it('accepts only the two configured same-origin TablesDB catalogue tables', () => {
+    const config = DEFAULT_SHELL_TEST_APPWRITE_CONFIG;
+    expect(
+      isTrustedAppwriteTablesDbUrl(
+        '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows?queries[0]=%7B%7D',
+        config,
+      ),
+    ).toBe(true);
+    expect(
+      isTrustedAppwriteTablesDbUrl(
+        '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-bundles/rows?queries[0]=%7B%7D',
+        config,
+      ),
+    ).toBe(true);
+    for (const badUrl of [
+      'https://fra.cloud.appwrite.io/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows',
+      '/appwrite/v1/account',
+      '/appwrite/v1/tablesdb/other-db/tables/dataset-versions/rows',
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/other-table/rows',
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows/../other',
+    ]) {
+      expect(isTrustedAppwriteTablesDbUrl(badUrl, config), badUrl).toBe(false);
     }
   });
 });
