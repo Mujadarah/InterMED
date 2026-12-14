@@ -11,6 +11,7 @@ import {
 import type { PreviewStore } from '../application/services';
 import {
   buildInteractionPairCards,
+  recordHasDetails,
   type CitationView,
   type InteractionPairCardModel,
   type InteractionRecordView,
@@ -41,39 +42,46 @@ function formatCitation(citation: CitationView): string {
 }
 
 function RecordEvidenceDetails({ record }: { record: InteractionRecordView }) {
+  const sourceLabelId = useId();
   return (
-    <dl className="detail-list detail-list-compact">
-      {record.evidenceQuality && (
-        <div>
-          <dt>Evidence quality</dt>
-          <dd>{record.evidenceQuality}</dd>
-        </div>
-      )}
-      {record.mechanism && (
-        <div>
-          <dt>Mechanism</dt>
-          <dd>{record.mechanism}</dd>
-        </div>
-      )}
-      {record.clinicalEffect && (
-        <div>
-          <dt>Consequence</dt>
-          <dd>{record.clinicalEffect}</dd>
-        </div>
-      )}
-      {record.citations.length > 0 && (
-        <div>
-          <dt>Citations</dt>
-          <dd>
-            <ul className="interaction-citations">
-              {record.citations.map((citation) => (
-                <li key={citation.id}>{formatCitation(citation)}</li>
-              ))}
-            </ul>
-          </dd>
-        </div>
-      )}
-    </dl>
+    <div role="group" aria-labelledby={sourceLabelId}>
+      <p id={sourceLabelId} className="interaction-source-tag">
+        Source: {record.sourceId.replaceAll('\u001f', ' / ')} ·{' '}
+        {record.sourceVersion}
+      </p>
+      <dl className="detail-list detail-list-compact">
+        {record.evidenceQuality && (
+          <div>
+            <dt>Evidence quality</dt>
+            <dd>{record.evidenceQuality}</dd>
+          </div>
+        )}
+        {record.mechanism && (
+          <div>
+            <dt>Mechanism</dt>
+            <dd>{record.mechanism}</dd>
+          </div>
+        )}
+        {record.clinicalEffect && (
+          <div>
+            <dt>Consequence</dt>
+            <dd>{record.clinicalEffect}</dd>
+          </div>
+        )}
+        {record.citations.length > 0 && (
+          <div>
+            <dt>Citations</dt>
+            <dd>
+              <ul className="interaction-citations">
+                {record.citations.map((citation) => (
+                  <li key={citation.id}>{formatCitation(citation)}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
   );
 }
 
@@ -143,7 +151,7 @@ function InteractionResultCard({ card }: { card: InteractionPairCardModel }) {
               className="interaction-details-panel"
               hidden={!expanded}
             >
-              {card.records.map((record) => (
+              {card.records.filter(recordHasDetails).map((record) => (
                 <RecordEvidenceDetails key={record.id} record={record} />
               ))}
             </div>

@@ -41,6 +41,7 @@ export interface InteractionRecordView {
   readonly clinicalEffect?: string;
   readonly mechanism?: string;
   readonly evidenceQuality?: string;
+  readonly sourceId: DrugInteraction['sourceId'];
   readonly sourceVersion: string;
   readonly citations: readonly CitationView[];
 }
@@ -211,12 +212,13 @@ function toRecordView(
     ...(clinicalEffect ? { clinicalEffect } : {}),
     ...(mechanism ? { mechanism } : {}),
     ...(evidenceQuality ? { evidenceQuality } : {}),
+    sourceId: record.sourceId,
     sourceVersion: record.sourceVersion,
     citations,
   };
 }
 
-function recordHasDetails(record: InteractionRecordView): boolean {
+export function recordHasDetails(record: InteractionRecordView): boolean {
   return Boolean(
     record.evidenceQuality ||
     record.mechanism ||

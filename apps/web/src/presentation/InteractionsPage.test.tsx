@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -870,4 +877,89 @@ it('distinguishes no interaction found, not assessed (without green reassurance)
   );
   expect(screen.getByText('Single-source inconsistency')).toBeVisible();
   expect(screen.queryByText('Sources disagree')).not.toBeInTheDocument();
+});
+
+it('labels each conflicting evidence block by source even when source versions match', async () => {
+  const user = userEvent.setup();
+  const pair = canonicalPair(fictivolinum.id, placebexium.id);
+  const alpha = mustTestSourceId('source.synthetic.ddi.alpha');
+  const beta = mustTestSourceId('source.synthetic.ddi.beta');
+  const data = makeEvaluationData({
+    status: 'reported',
+    interactions: [
+      makeInteractionRecord({
+        id: 'alpha-record',
+        sourceId: alpha,
+        sourceVersion: 'v1',
+        mechanism: 'Alpha fictional mechanism',
+        evidenceIds: ['alpha-citation'],
+      }),
+      makeInteractionRecord({
+        id: 'beta-record',
+        sourceId: beta,
+        sourceVersion: 'v1',
+        severity: 'Fixture band B',
+        mechanism: 'Beta fictional mechanism',
+        evidenceIds: ['beta-citation'],
+      }),
+    ],
+    evidence: [
+      makeEvidenceItem({
+        id: 'alpha-citation',
+        interactionId: 'alpha-record',
+        sourceId: alpha,
+        sourceVersion: 'v1',
+        title: 'Alpha fictional citation',
+      }),
+      makeEvidenceItem({
+        id: 'beta-citation',
+        interactionId: 'beta-record',
+        sourceId: beta,
+        sourceVersion: 'v1',
+        title: 'Beta fictional citation',
+      }),
+    ],
+    disagreements: [
+      {
+        pair,
+        reasons: ['severity-terms-differ'],
+        severityTerms: [
+          {
+            providerId: 'alpha',
+            sourceId: alpha,
+            sourceVersion: 'v1',
+            severity: 'Fixture band A',
+          },
+          {
+            providerId: 'beta',
+            sourceId: beta,
+            sourceVersion: 'v1',
+            severity: 'Fixture band B',
+          },
+        ],
+      },
+    ],
+  });
+  render(<Evaluation data={data} />);
+  expect(screen.getByText('Sources disagree')).toBeVisible();
+  const alphaLabel = /source\.synthetic\.ddi\.alpha.*v1/;
+  const betaLabel = /source\.synthetic\.ddi\.beta.*v1/;
+  expect(
+    screen.queryByRole('group', { name: alphaLabel }),
+  ).not.toBeInTheDocument();
+  await user.click(
+    screen.getByRole('button', { name: /show evidence details/i }),
+  );
+  const alphaEvidence = within(screen.getByRole('group', { name: alphaLabel }));
+  const betaEvidence = within(screen.getByRole('group', { name: betaLabel }));
+  expect(alphaEvidence.getByText('Alpha fictional mechanism')).toBeVisible();
+  expect(alphaEvidence.getByText(/Alpha fictional citation/)).toBeVisible();
+  expect(
+    alphaEvidence.queryByText(/Beta fictional citation/),
+  ).not.toBeInTheDocument();
+  expect(betaEvidence.getByText('Beta fictional mechanism')).toBeVisible();
+  expect(betaEvidence.getByText(/Beta fictional citation/)).toBeVisible();
+  expect(
+    betaEvidence.queryByText(/Alpha fictional citation/),
+  ).not.toBeInTheDocument();
 });
