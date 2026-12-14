@@ -108,9 +108,11 @@ export interface GenerationRecord {
    * `staging` records are incomplete: their catalogue rows may be half
    * written and they are never readable or activatable. `staged` records are
    * complete and verified against their published counts, ready for
-   * activation; `ready` records have been active at least once.
+   * activation; `ready` records have been active at least once; `deleting`
+   * records have been retired for chunked garbage collection and are never
+   * readable or activatable.
    */
-  readonly status: 'staging' | 'staged' | 'ready';
+  readonly status: 'staging' | 'staged' | 'ready' | 'deleting';
   readonly stagedAt: string;
   /** First time this generation became readable after staging. Never moves. */
   readonly readyAt: string | null;

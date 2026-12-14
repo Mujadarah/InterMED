@@ -53,7 +53,12 @@ function yieldToEventLoop(): Promise<void> {
 
 /** Outcome of one guarded staging write batch. */
 type StageWrite =
-  'written' | 'lease-lost' | 'cleared' | 'cleared-quiet' | 'count-mismatch';
+  | 'written'
+  | 'lease-lost'
+  | 'cleared'
+  | 'cleared-quiet'
+  | 'count-mismatch'
+  | 'deleting';
 
 type StageOutcome =
   | { readonly ok: true; readonly generationId: string }
@@ -133,11 +138,21 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     };
   }
 
-  async function cleanupPartial(generationId: string): Promise<void> {
+  async function cleanupPartial(
+    generationId: string,
+    lease: WriterLease,
+  ): Promise<void> {
     const db = deps.requireDatabase();
     const record = await db.generations.get(generationId);
     if (!record || record.status === 'ready') return;
-    await deps.retention.deleteGenerationRows(generationId);
+    const meta = await db.meta.get('dataset-state');
+    if (
+      meta?.activeGenerationId === generationId ||
+      meta?.previousGenerationId === generationId ||
+      deps.retention.isPinned(generationId)
+    )
+      return;
+    await deps.retention.deleteGenerationRows(generationId, lease);
   }
 
   /**
@@ -151,6 +166,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     if (outcome === 'cleared-quiet') return deps.refresh();
     if (outcome === 'lease-lost') return deps.fail('writer-busy');
     if (outcome === 'count-mismatch') return deps.fail('count-mismatch');
+    if (outcome === 'deleting') return deps.fail('interrupted');
     return deps.fail('local-data-cleared');
   }
 
@@ -170,7 +186,6 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       (await deps.retention.countsMatch(existing))
     )
       return { ok: true, generationId };
-    if (existing) await deps.retention.deleteGenerationRows(generationId);
     const manifestProblem = checkManifest(manifest, deps.dataset);
     if (manifestProblem)
       return { ok: false, state: await deps.fail(manifestProblem) };
@@ -186,6 +201,34 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       await checkBundle(manifest, bundleText);
     if (!validated.ok)
       return { ok: false, state: await deps.fail(validated.reason) };
+    let isReferencedRepair = false;
+    if (existing) {
+      if (deps.retention.isPinned(generationId))
+        return { ok: false, state: await abortStaging('lease-lost') };
+      const meta = await db.meta.get('dataset-state');
+      const isReferenced =
+        meta?.activeGenerationId === generationId ||
+        meta?.previousGenerationId === generationId;
+      if (isReferenced) {
+        // Never tombstone or sweep an active or previous generation. Reject
+        // `deleting` records without deletion and verify identity/checksum
+        // before starting or resuming an in-place repair via `bulkPut`.
+        if (
+          existing.status === 'deleting' ||
+          existing.dataset !== manifest.dataset ||
+          existing.checksum !== manifest.checksum
+        )
+          return { ok: false, state: await deps.fail('interrupted') };
+        isReferencedRepair = true;
+      } else {
+        const cleaned = await deps.retention.deleteGenerationRows(
+          generationId,
+          lease,
+        );
+        if (!cleaned)
+          return { ok: false, state: await abortStaging('lease-lost') };
+      }
+    }
     const synthetic = validated.synthetic;
     // Hold a shallow mutable view of the validated snapshot and drop the
     // validation wrapper so each collection becomes eligible for GC as soon as
@@ -219,8 +262,8 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       synthetic,
       status: 'staging',
       stagedAt: new Date(deps.now()).toISOString(),
-      readyAt: null,
-      lastUsedAt: null,
+      readyAt: isReferencedRepair ? (existing?.readyAt ?? null) : null,
+      lastUsedAt: isReferencedRepair ? (existing?.lastUsedAt ?? null) : null,
     };
     try {
       // Every staging write batch is guarded (Codex #4, Greptile G1): the
@@ -234,6 +277,9 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
           if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared-quiet';
           if (!(await lease.revalidate(transaction.writerLock)))
             return 'lease-lost';
+          if (deps.retention.isPinned(generationId)) return 'lease-lost';
+          const currentRecord = await transaction.generations.get(generationId);
+          if (currentRecord?.status === 'deleting') return 'deleting';
           await transaction.generations.put(record);
           return 'written';
         },
@@ -249,6 +295,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
             async (transaction): Promise<StageWrite> => {
               const staged = await transaction.generations.get(generationId);
               if (!staged) return 'cleared';
+              if (staged.status === 'deleting') return 'deleting';
               const meta = await transaction.meta.get('dataset-state');
               if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
               if (!(await lease.revalidate(transaction.writerLock)))
@@ -278,6 +325,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
               async (transaction): Promise<StageWrite> => {
                 const staged = await transaction.generations.get(generationId);
                 if (!staged) return 'cleared';
+                if (staged.status === 'deleting') return 'deleting';
                 const meta = await transaction.meta.get('dataset-state');
                 if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
                 if (!(await lease.revalidate(transaction.writerLock)))
@@ -309,12 +357,15 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       // `staged` and thus activatable.
       const completed = await db.transaction(
         'rw',
-        [db.writerLock, db.generations, ...catalogueTables(db)],
+        [db.writerLock, db.generations, db.meta, ...catalogueTables(db)],
         async (transaction): Promise<StageWrite> => {
           if (!(await lease.revalidate(transaction.writerLock)))
             return 'lease-lost';
+          const meta = await transaction.meta.get('dataset-state');
+          if ((meta?.clearEpoch ?? 0) !== clearEpoch) return 'cleared';
           const staged = await transaction.generations.get(generationId);
           if (!staged) return 'cleared';
+          if (staged.status === 'deleting') return 'deleting';
           if (
             !(await deps.retention.countsMatch(record, (name) =>
               scopedCatalogueTable(transaction, name),
@@ -330,7 +381,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       if (completed !== 'written')
         return { ok: false, state: await abortStaging(completed) };
     } catch (error) {
-      await cleanupPartial(generationId);
+      await cleanupPartial(generationId, lease);
       if (isQuotaError(error)) {
         await deps.writeStatus('storage-quota', 'storage-quota');
         return {
@@ -379,6 +430,10 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
           }
           const staged = await transaction.generations.get(generationId);
           if (!staged) throw new Error('The staged generation is missing');
+          if (staged.status === 'deleting') {
+            abort = 'deleting';
+            throw new Error('The generation is being deleted');
+          }
           if (staged.status === 'staging') {
             abort = 'incomplete';
             throw new Error('The staged generation is incomplete');
@@ -413,25 +468,29 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       if (abort === 'cleared') return deps.refresh();
       if (abort === 'lease-lost') return deps.fail('writer-busy');
       if (abort === 'count-mismatch') return deps.fail('count-mismatch');
-      await cleanupPartial(generationId);
+      if (abort === 'deleting') return deps.fail('interrupted');
+      await cleanupPartial(generationId, lease);
       return deps.fail('interrupted');
     }
     // The pointer switch committed: the activation succeeded. Refresh and
     // broadcast first, then run maintenance in isolation (Codex review fix #2).
     const activated = await deps.refresh();
     deps.events.post({ type: 'activated', generationId });
-    await postCommit(generationId);
+    await postCommit(generationId, lease);
     return activated;
   }
 
   /** Refresh, broadcast and run post-commit maintenance for one generation. */
-  async function postCommit(generationId: string): Promise<void> {
+  async function postCommit(
+    generationId: string,
+    lease: WriterLease,
+  ): Promise<void> {
     await deps.maintenance.run(
       { kind: 'preference-reconciliation', generationId },
       () => deps.preferences.reconcilePreferences(generationId),
     );
     await deps.maintenance.run({ kind: 'generation-gc' }, async () => {
-      await deps.retention.collectGenerations();
+      await deps.retention.collectGenerations(lease);
     });
   }
 
