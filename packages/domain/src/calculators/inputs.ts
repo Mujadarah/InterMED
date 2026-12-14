@@ -8,6 +8,36 @@ import type {
   InputValidationError,
 } from './types';
 
+export type NumericParseOutcome =
+  | { readonly kind: 'valid'; readonly value: number }
+  | { readonly kind: 'ambiguous-comma'; readonly message: string }
+  | { readonly kind: 'mixed-separators'; readonly message: string }
+  | { readonly kind: 'invalid-number' };
+
+const AMBIGUOUS_COMMA_MESSAGE =
+  'Ambiguous comma format. Use a dot before three fractional digits and omit thousands separators.';
+
+const MIXED_SEPARATORS_MESSAGE =
+  'Mixed dot and comma separators are not allowed. Use a single dot or comma for decimals and omit thousands separators.';
+
+/** Preserve existing numeric input, and only accept unambiguous comma decimals. */
+export function parseCalculatorNumber(raw: string): NumericParseOutcome {
+  const token = raw.trim();
+  if (token.includes(',') && token.includes('.')) {
+    return { kind: 'mixed-separators', message: MIXED_SEPARATORS_MESSAGE };
+  }
+  if (token.includes(',')) {
+    if (/^[+-]?\d{1,3},\d{3}$/.test(token)) {
+      return { kind: 'ambiguous-comma', message: AMBIGUOUS_COMMA_MESSAGE };
+    }
+    if (!/^\d+,\d+$/.test(token)) return { kind: 'invalid-number' };
+  }
+  const parsed = Number(token.replace(',', '.'));
+  return Number.isFinite(parsed)
+    ? { kind: 'valid', value: parsed }
+    : { kind: 'invalid-number' };
+}
+
 export interface CalculationInputValidationOutcome {
   readonly normalizedValues: Record<string, number | undefined>;
   readonly categoryValues: Record<string, string | undefined>;
@@ -253,6 +283,23 @@ function readAllowedUnit(
   return { valid: true, unit };
 }
 
+function formatBound(value: number): string {
+  if (!Number.isFinite(value) || Number.isInteger(value)) {
+    return String(value);
+  }
+  if (Math.abs(value) >= 0.01) {
+    return String(Number(value.toFixed(2)));
+  }
+  return String(Number(value.toPrecision(2)));
+}
+
+function formatPlausibleRangeMessage(
+  unit: string,
+  range: { readonly min: number; readonly max: number },
+): string {
+  return `Input value is outside the plausible range for ${unit} (${formatBound(range.min)} to ${formatBound(range.max)} ${unit}).`;
+}
+
 function validatePlausibleRange(
   definition: QuantityInputDefinition,
   value: number,
@@ -276,7 +323,7 @@ function validatePlausibleRange(
         error: inputError(
           definition.id,
           'out-of-range',
-          `Input value is outside its declared plausible range for ${unit}.`,
+          formatPlausibleRangeMessage(unit, range),
         ),
       }
     : undefined;
@@ -343,7 +390,7 @@ function convertedInputOutcome(
       error: inputError(
         definition.id,
         'out-of-range',
-        `Input value is outside its declared plausible range for ${definition.canonicalUnit}.`,
+        formatPlausibleRangeMessage(definition.canonicalUnit, canonicalRange),
       ),
     };
   }

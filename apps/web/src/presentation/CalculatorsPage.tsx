@@ -6,6 +6,7 @@ import {
   COCKCROFT_GAULT_FORMULA,
   FormulaRegistry,
   MOSTELLER_BSA_FORMULA,
+  parseCalculatorNumber,
 } from '@intermed/domain';
 import type {
   CalculationInput,
@@ -17,33 +18,26 @@ import type {
 import { reviewForVersion } from '../application/formula-review';
 import { useRouteHeadingFocus } from './route-focus';
 
-const DEFINITIONS = {
-  bmi: BMI_FORMULA,
-  'bsa-mosteller': MOSTELLER_BSA_FORMULA,
-  'egfr-ckd-epi-2021-cr': CKD_EPI_2021_CREATININE_FORMULA,
-  'crcl-cockcroft-gault': COCKCROFT_GAULT_FORMULA,
-} satisfies Record<string, FormulaDefinition>;
-
-type CalculatorId = keyof typeof DEFINITIONS;
-
-const CALCULATOR_CHOICES: readonly {
-  readonly id: CalculatorId;
-  readonly label: string;
-}[] = [
-  { id: 'bmi', label: 'Body mass index (adult)' },
+const CALCULATORS = [
+  { id: 'bmi', label: 'Body mass index (adult)', definition: BMI_FORMULA },
   {
     id: 'bsa-mosteller',
     label: 'Body surface area, Mosteller (adult estimate)',
+    definition: MOSTELLER_BSA_FORMULA,
   },
   {
     id: 'egfr-ckd-epi-2021-cr',
     label: 'eGFR, CKD-EPI 2021 creatinine (adult)',
+    definition: CKD_EPI_2021_CREATININE_FORMULA,
   },
   {
     id: 'crcl-cockcroft-gault',
     label: 'Creatinine clearance, Cockcroft–Gault (adult)',
+    definition: COCKCROFT_GAULT_FORMULA,
   },
-];
+] as const;
+
+type CalculatorId = (typeof CALCULATORS)[number]['id'];
 
 function choiceLabelFor(label: string, definition: FormulaDefinition): string {
   if (reviewForVersion(definition) !== 'unreviewed') return label;
@@ -52,27 +46,11 @@ function choiceLabelFor(label: string, definition: FormulaDefinition): string {
     : `${label} (unreviewed)`;
 }
 
-function reviewMarkerOf(definition: FormulaDefinition): string {
-  return reviewForVersion(definition) === 'unreviewed'
-    ? 'UNREVIEWED'
-    : 'CLINICALLY REVIEWED';
-}
-
 function resultLabelFor(formulaId: string): string | null {
   if (formulaId === 'crcl-cockcroft-gault') {
     return 'Creatinine clearance (unindexed)';
   }
-  if (formulaId === 'egfr-ckd-epi-2021-cr') {
-    return 'eGFR';
-  }
-  return null;
-}
-
-function weightConventionEcho(
-  result: CalculationResult,
-): CalculationInputEcho | undefined {
-  if (result.status !== 'ok') return undefined;
-  return result.inputEcho.find((echo) => echo.inputId === 'weightConvention');
+  return formulaId === 'egfr-ckd-epi-2021-cr' ? 'eGFR' : null;
 }
 
 const DECIMAL_ENTRY_HINT =
@@ -93,27 +71,16 @@ function unitLabelText(inputId: string): string {
 
 function helpText(input: FormulaInputDefinition): string {
   if (input.kind === 'category') return 'Choose one option.';
-  switch (input.id) {
-    case 'weight':
-      return `Enter the weight as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
-    case 'height':
-      return `Enter the height as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
-    case 'age':
-      return 'Whole years, 18 or older for this release. No patient identifiers.';
-    case 'creatinine':
-      return `Enter the serum creatinine as a number, without patient identifiers. ${DECIMAL_ENTRY_HINT}`;
-    default:
-      return `Enter the ${input.label} as a number, without patient identifiers.`;
+  if (input.id === 'age') {
+    return 'Whole years, 18 or older for this release. No patient identifiers.';
   }
-}
-
-/** Preserve existing numeric input, and only accept unambiguous comma decimals. */
-function readCalculatorNumber(raw: string): number {
-  const token = raw.trim();
-  if (!token.includes(',')) return Number(token);
-  if (!/^\d+,\d+$/.test(token) || /^\d{1,3},\d{3}$/.test(token))
-    return Number.NaN;
-  return Number(token.replace(',', '.'));
+  const names: Record<string, string> = {
+    weight: 'weight',
+    height: 'height',
+    creatinine: 'serum creatinine',
+  };
+  const name = names[input.id];
+  return `Enter the ${name ?? input.label} as a number, without patient identifiers.${name ? ` ${DECIMAL_ENTRY_HINT}` : ''}`;
 }
 
 function runCalculation(
@@ -126,6 +93,7 @@ function runCalculation(
   const registry = new FormulaRegistry();
   registry.register(definition);
   const inputs: Record<string, CalculationInput | undefined> = {};
+  const parseErrorMessages = new Map<string, string>();
   for (const input of definition.inputs) {
     if (input.kind === 'category') {
       const selected = selections[input.id];
@@ -140,17 +108,39 @@ function runCalculation(
       inputs[input.id] = undefined;
       continue;
     }
-    inputs[input.id] = {
-      value: readCalculatorNumber(raw),
-      unit: units[input.id] ?? input.canonicalUnit,
-    };
+    const parsed = parseCalculatorNumber(raw);
+    if (parsed.kind === 'valid') {
+      inputs[input.id] = {
+        value: parsed.value,
+        unit: units[input.id] ?? input.canonicalUnit,
+      };
+    } else {
+      if (parsed.kind !== 'invalid-number') {
+        parseErrorMessages.set(input.id, parsed.message);
+      }
+      inputs[input.id] = {
+        value: Number.NaN,
+        unit: units[input.id] ?? input.canonicalUnit,
+      };
+    }
   }
-  return calculateFormula(registry, {
+  const result = calculateFormula(registry, {
     formulaId: definition.formulaId,
     formulaVersion: definition.formulaVersion,
     inputs,
     ...(confirmedChecks.length > 0 ? { confirmedChecks } : {}),
   });
+  if (result.status === 'invalid-input' && parseErrorMessages.size > 0) {
+    return {
+      ...result,
+      errors: result.errors.map((error) => {
+        if (error.code !== 'invalid-value') return error;
+        const formatMessage = parseErrorMessages.get(error.inputId);
+        return formatMessage ? { ...error, message: formatMessage } : error;
+      }),
+    };
+  }
+  return result;
 }
 
 function echoDescription(echo: CalculationInputEcho) {
@@ -187,7 +177,9 @@ function echoDescription(echo: CalculationInputEcho) {
  */
 export function CalculatorsPage() {
   const [calculatorId, setCalculatorId] = useState<CalculatorId>('bmi');
-  const definition = DEFINITIONS[calculatorId];
+  const definition = (
+    CALCULATORS.find((item) => item.id === calculatorId) ?? CALCULATORS[0]
+  ).definition;
 
   const [rawValues, setRawValues] = useState<Record<string, string>>({});
   const [units, setUnits] = useState<Record<string, string>>({});
@@ -198,14 +190,16 @@ export function CalculatorsPage() {
   // heading takes the pending route focus once it is in the document.
   useRouteHeadingFocus();
 
-  const form = useRef<HTMLFormElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (result?.status === 'invalid-input' || result?.status === 'unit-error') {
-      form.current
-        ?.querySelector<HTMLElement>(
-          'input[aria-invalid="true"], select[aria-invalid="true"], fieldset[aria-invalid="true"] input',
-        )
-        ?.focus();
+    const selector =
+      result?.status === 'invalid-input' || result?.status === 'unit-error'
+        ? 'input[aria-invalid="true"], select[aria-invalid="true"], fieldset[aria-invalid="true"] input'
+        : result?.status === 'confirmation-required'
+          ? '.calculator-confirmation'
+          : null;
+    if (selector) {
+      pageRef.current?.querySelector<HTMLElement>(selector)?.focus();
     }
   }, [result]);
 
@@ -219,22 +213,14 @@ export function CalculatorsPage() {
 
   const fieldErrors = useMemo(() => {
     const messages: Record<string, string[]> = {};
-    if (!result) return messages;
-    if (result.status === 'invalid-input') {
-      for (const error of result.errors) {
-        messages[error.inputId] = [
-          ...(messages[error.inputId] ?? []),
-          error.message,
-        ];
-      }
-    }
-    if (result.status === 'unit-error') {
-      for (const error of result.unitErrors) {
-        messages[error.inputId] = [
-          ...(messages[error.inputId] ?? []),
-          error.message,
-        ];
-      }
+    const list =
+      result?.status === 'invalid-input'
+        ? result.errors
+        : result?.status === 'unit-error'
+          ? result.unitErrors
+          : [];
+    for (const error of list) {
+      (messages[error.inputId] ??= []).push(error.message);
     }
     return messages;
   }, [result]);
@@ -259,10 +245,9 @@ export function CalculatorsPage() {
     // cleared otherwise. Values for inputs the next calculator does not have
     // are cleared so they cannot leak into another calculator. The previous
     // result belonged to the other calculator.
-    const nextDefinition = DEFINITIONS[next];
-    const currentById = new Map(
-      definition.inputs.map((item) => [item.id, item]),
-    );
+    const nextDefinition = (
+      CALCULATORS.find((item) => item.id === next) ?? CALCULATORS[0]
+    ).definition;
     const nextRaw: Record<string, string> = {};
     const nextUnits: Record<string, string> = {};
     const nextSelections: Record<string, string> = {};
@@ -273,7 +258,7 @@ export function CalculatorsPage() {
         continue;
       }
       const raw = rawValues[input.id] ?? '';
-      const current = currentById.get(input.id);
+      const current = definition.inputs.find((item) => item.id === input.id);
       const unit =
         units[input.id] ??
         (current && current.kind !== 'category'
@@ -307,18 +292,29 @@ export function CalculatorsPage() {
   // Once calculated, the badge reflects the returned result (which pins the
   // exact formula id and version); before any calculation it reflects the
   // selected definition.
-  const reviewBadge = result ? result.reviewMarker : reviewMarkerOf(definition);
+  const isUnreviewed = reviewForVersion(definition) === 'unreviewed';
+  const reviewBadge = result
+    ? result.reviewMarker
+    : isUnreviewed
+      ? 'UNREVIEWED'
+      : 'CLINICALLY REVIEWED';
   const okResultLabel =
     result?.status === 'ok' ? resultLabelFor(result.formulaId) : null;
   const conventionEcho =
-    result?.status === 'ok' ? weightConventionEcho(result) : undefined;
+    result?.status === 'ok'
+      ? result.inputEcho.find((echo) => echo.inputId === 'weightConvention')
+      : undefined;
   const conventionLabel = conventionEcho?.selectedOptionLabel ?? undefined;
   const showWeightConventionNote =
     conventionEcho?.selectedOptionId === 'ideal' ||
     conventionEcho?.selectedOptionId === 'adjusted';
 
   return (
-    <section className="calculators-page" aria-labelledby="calculators-title">
+    <section
+      ref={pageRef}
+      className="calculators-page"
+      aria-labelledby="calculators-title"
+    >
       <h1 id="calculators-title" tabIndex={-1}>
         Calculators
       </h1>
@@ -332,7 +328,6 @@ export function CalculatorsPage() {
       </p>
 
       <form
-        ref={form}
         className="calculator-form"
         onSubmit={(event) => {
           event.preventDefault();
@@ -342,7 +337,7 @@ export function CalculatorsPage() {
         <fieldset className="calculator-choice">
           <legend>Choose a calculator</legend>
           <div className="calculator-choice-list">
-            {CALCULATOR_CHOICES.map((choice) => (
+            {CALCULATORS.map((choice) => (
               <label key={choice.id}>
                 <input
                   type="radio"
@@ -351,7 +346,7 @@ export function CalculatorsPage() {
                   checked={calculatorId === choice.id}
                   onChange={() => selectCalculator(choice.id)}
                 />{' '}
-                {choiceLabelFor(choice.label, DEFINITIONS[choice.id])}
+                {choiceLabelFor(choice.label, choice.definition)}
               </label>
             ))}
           </div>
@@ -411,30 +406,36 @@ export function CalculatorsPage() {
             const unit = units[input.id] ?? input.canonicalUnit;
             const isUnitError =
               result?.status === 'unit-error' && Boolean(inputErrors);
+            const hasUnits = input.allowedUnits.length > 1;
+            const valueInput = (
+              <input
+                id={fieldId}
+                type="text"
+                inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
+                autoComplete="off"
+                value={raw}
+                aria-invalid={
+                  inputErrors && (!hasUnits || !isUnitError)
+                    ? 'true'
+                    : undefined
+                }
+                aria-describedby={describedBy}
+                onChange={(event) => {
+                  const entered = event.currentTarget.value;
+                  setRawValues((previous) => ({
+                    ...previous,
+                    [input.id]: entered,
+                  }));
+                  clearResult();
+                }}
+              />
+            );
             return (
               <div key={input.id} className="calculator-field">
                 <label htmlFor={fieldId}>{fieldLabelText(input)}</label>
-                {input.allowedUnits.length > 1 ? (
+                {hasUnits ? (
                   <div className="calculator-value-unit">
-                    <input
-                      id={fieldId}
-                      type="text"
-                      inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
-                      autoComplete="off"
-                      value={raw}
-                      aria-invalid={
-                        inputErrors && !isUnitError ? 'true' : undefined
-                      }
-                      aria-describedby={describedBy}
-                      onChange={(event) => {
-                        const entered = event.currentTarget.value;
-                        setRawValues((previous) => ({
-                          ...previous,
-                          [input.id]: entered,
-                        }));
-                        clearResult();
-                      }}
-                    />
+                    {valueInput}
                     <label className="calculator-unit-label" htmlFor={unitId}>
                       {unitLabelText(input.id)}
                     </label>
@@ -460,23 +461,7 @@ export function CalculatorsPage() {
                     </select>
                   </div>
                 ) : (
-                  <input
-                    id={fieldId}
-                    type="text"
-                    inputMode={input.id === 'age' ? 'numeric' : 'decimal'}
-                    autoComplete="off"
-                    value={raw}
-                    aria-invalid={inputErrors ? 'true' : undefined}
-                    aria-describedby={describedBy}
-                    onChange={(event) => {
-                      const entered = event.currentTarget.value;
-                      setRawValues((previous) => ({
-                        ...previous,
-                        [input.id]: entered,
-                      }));
-                      clearResult();
-                    }}
-                  />
+                  valueInput
                 )}
                 <p id={helpId} className="calculator-help">
                   {helpText(input)}
@@ -551,7 +536,7 @@ export function CalculatorsPage() {
           )}
 
           {result?.status === 'confirmation-required' && (
-            <div className="calculator-confirmation">
+            <div className="calculator-confirmation" tabIndex={-1}>
               <p>These values need explicit confirmation before calculation:</p>
               <ul>
                 {result.checks.map((check) => (
@@ -566,34 +551,24 @@ export function CalculatorsPage() {
         </div>
 
         <div className="calculator-errors" role="alert" aria-atomic="true">
-          {result?.status === 'invalid-input' && (
+          {(result?.status === 'invalid-input' ||
+            result?.status === 'unit-error') && (
             <>
-              <p>These inputs cannot be calculated:</p>
+              <p>
+                {result.status === 'invalid-input'
+                  ? 'These inputs cannot be calculated:'
+                  : 'These units cannot be used:'}
+              </p>
               <ul>
-                {result.errors.map((error, index) => {
-                  const label = inputLabels.get(error.inputId) ?? error.inputId;
-                  return (
-                    <li key={`${error.inputId}-${index}`}>
-                      {label}: {error.message}
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          )}
-
-          {result?.status === 'unit-error' && (
-            <>
-              <p>These units cannot be used:</p>
-              <ul>
-                {result.unitErrors.map((error, index) => {
-                  const label = inputLabels.get(error.inputId) ?? error.inputId;
-                  return (
-                    <li key={`${error.inputId}-${index}`}>
-                      {label}: {error.message}
-                    </li>
-                  );
-                })}
+                {(result.status === 'invalid-input'
+                  ? result.errors
+                  : result.unitErrors
+                ).map((error, index) => (
+                  <li key={`${error.inputId}-${index}`}>
+                    {inputLabels.get(error.inputId) ?? error.inputId}:{' '}
+                    {error.message}
+                  </li>
+                ))}
               </ul>
             </>
           )}
@@ -616,7 +591,7 @@ export function CalculatorsPage() {
       <section className="calculator-meta" aria-label="Formula information">
         <p className="review-badge">Review status: {reviewBadge}</p>
         <h2>
-          {reviewForVersion(definition) === 'unreviewed'
+          {isUnreviewed
             ? definition.title
             : definition.title.replace(' candidate)', ')')}
         </h2>
