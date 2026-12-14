@@ -172,6 +172,7 @@ export {
 
 export {
   calculateFormula,
+  parseCalculatorNumber,
   FORMULA_APPROVALS,
   hasFormulaApproval,
   getFormulaVersionId,
@@ -223,6 +224,7 @@ export type {
   PendingFormulaApproval,
   InputValidationCode,
   InputValidationError,
+  NumericParseOutcome,
   PopulationGuard,
   PopulationLimitHit,
   UnitConversionRecord,

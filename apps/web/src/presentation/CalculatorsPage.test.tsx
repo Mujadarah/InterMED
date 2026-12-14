@@ -839,3 +839,134 @@ it('clears entered values, selections, units and results without changing the ac
     ).getByText(/No result yet/, { exact: false }),
   ).toBeVisible();
 });
+
+it('shows explicit ambiguous-comma guidance for Weight and Serum creatinine instead of a generic finite-number error', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await useCentimetres(user);
+  await calculate(user, { weight: '70,125', height: '175', age: '45' });
+
+  const weightInput = screen.getByLabelText('Weight');
+  expect(weightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveFocus();
+  expect(screen.queryByText(/^Result:/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Input value must be a finite number/i),
+  ).not.toBeInTheDocument();
+
+  const expectedMessage =
+    'Ambiguous comma format. Use a dot before three fractional digits and omit thousands separators.';
+  expect(document.getElementById('calculator-weight-error')).toHaveTextContent(
+    expectedMessage,
+  );
+  expect(
+    within(screen.getByRole('alert')).getByText(`Weight: ${expectedMessage}`),
+  ).toBeVisible();
+
+  await selectCalculator(user, 'eGFR, CKD-EPI 2021 creatinine (adult)');
+  await fillRenalInputs(user, { creatinine: '1,125', age: '60' });
+  await user.click(screen.getByRole('radio', { name: 'Female' }));
+  await user.click(screen.getByRole('button', { name: 'Calculate' }));
+
+  const creatinineInput = screen.getByLabelText('Serum creatinine');
+  expect(creatinineInput).toHaveAttribute('aria-invalid', 'true');
+  expect(creatinineInput).toHaveFocus();
+  expect(screen.queryByText(/^Result:/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Input value must be a finite number/i),
+  ).not.toBeInTheDocument();
+  expect(
+    document.getElementById('calculator-creatinine-error'),
+  ).toHaveTextContent(expectedMessage);
+  expect(
+    within(screen.getByRole('alert')).getByText(
+      `Serum creatinine: ${expectedMessage}`,
+    ),
+  ).toBeVisible();
+});
+
+it('shows explicit mixed-separator guidance and blocks calculation for 1.000,5', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await useCentimetres(user);
+  await calculate(user, { weight: '1.000,5', height: '175', age: '45' });
+
+  const weightInput = screen.getByLabelText('Weight');
+  expect(weightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveFocus();
+  expect(screen.queryByText(/^Result:/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/Input value must be a finite number/i),
+  ).not.toBeInTheDocument();
+
+  const expectedMessage =
+    'Mixed dot and comma separators are not allowed. Use a single dot or comma for decimals and omit thousands separators.';
+  expect(document.getElementById('calculator-weight-error')).toHaveTextContent(
+    expectedMessage,
+  );
+  expect(
+    within(screen.getByRole('alert')).getByText(`Weight: ${expectedMessage}`),
+  ).toBeVisible();
+});
+
+it('merges format parse errors with domain out-of-range errors showing accepted unit bounds', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await calculate(user, { weight: '70,125', height: '175', age: '45' });
+
+  const weightInput = screen.getByLabelText('Weight');
+  const heightInput = screen.getByLabelText('Height');
+  expect(weightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(heightInput).toHaveAttribute('aria-invalid', 'true');
+  expect(weightInput).toHaveFocus();
+
+  const ambiguousMessage =
+    'Ambiguous comma format. Use a dot before three fractional digits and omit thousands separators.';
+  const heightRangeMessage =
+    'Input value is outside the plausible range for m (0.5 to 2.72 m).';
+
+  expect(document.getElementById('calculator-weight-error')).toHaveTextContent(
+    ambiguousMessage,
+  );
+  expect(document.getElementById('calculator-height-error')).toHaveTextContent(
+    heightRangeMessage,
+  );
+
+  const alertRegion = screen.getByRole('alert');
+  expect(
+    within(alertRegion).getByText(`Weight: ${ambiguousMessage}`),
+  ).toBeVisible();
+  expect(
+    within(alertRegion).getByText(`Height: ${heightRangeMessage}`),
+  ).toBeVisible();
+
+  await calculate(user, { weight: '999', height: '1.75', age: '45' });
+  expect(document.getElementById('calculator-weight-error')).toHaveTextContent(
+    'Input value is outside the plausible range for kg (1 to 500 kg).',
+  );
+});
+
+it('moves focus to the confirmation container on soft-check submit so Tab reaches the confirm button', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await calculate(user, { weight: '260', height: '1.75', age: '45' });
+
+  const confirmation = document.querySelector<HTMLElement>(
+    '.calculator-confirmation',
+  );
+  expect(confirmation).not.toBeNull();
+  expect(confirmation).toHaveFocus();
+
+  await user.tab();
+  const confirmButton = screen.getByRole('button', {
+    name: 'I confirm these values',
+  });
+  expect(confirmButton).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+  expect(screen.getByText(/Result:.*kg\/m²/, { exact: false })).toBeVisible();
+});

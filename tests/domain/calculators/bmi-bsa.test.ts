@@ -1164,6 +1164,83 @@ describe('Milestone 11 BMI and BSA candidates', () => {
       }
     });
 
+    it('includes formatted plausible range bounds in out-of-range errors while comparing exact unrounded bounds', () => {
+      const heightMetres = calculate(bmiFormula, {
+        ...baseInputs(),
+        height: { value: 175, unit: 'm' },
+      });
+      expect(heightMetres.status).toBe('invalid-input');
+      expect(heightMetres.errors).toEqual([
+        expect.objectContaining({
+          inputId: 'height',
+          code: 'out-of-range',
+          message:
+            'Input value is outside the plausible range for m (0.5 to 2.72 m).',
+        }),
+      ]);
+
+      const weightKg = calculate(bmiFormula, {
+        ...baseInputs(),
+        weight: { value: 999, unit: 'kg' },
+      });
+      expect(weightKg.status).toBe('invalid-input');
+      expect(weightKg.errors).toEqual([
+        expect.objectContaining({
+          inputId: 'weight',
+          code: 'out-of-range',
+          message:
+            'Input value is outside the plausible range for kg (1 to 500 kg).',
+        }),
+      ]);
+
+      // Display-rounded minimum for lb is 2.2, but exact minimum is 2.2046226218487757;
+      // 2.2 lb must still be rejected by the unrounded comparison.
+      const weightLbBelowExactMin = calculate(bmiFormula, {
+        ...baseInputs(),
+        weight: { value: 2.2, unit: 'lb' },
+      });
+      expect(weightLbBelowExactMin.status).toBe('invalid-input');
+      expect(weightLbBelowExactMin.errors).toEqual([
+        expect.objectContaining({
+          inputId: 'weight',
+          code: 'out-of-range',
+          message:
+            'Input value is outside the plausible range for lb. Try 2.21 to 1102.31 lb.',
+        }),
+      ]);
+
+      for (const suggested of [2.21, 1102.31]) {
+        const result = calculate(bmiFormula, {
+          ...baseInputs(),
+          weight: { value: suggested, unit: 'lb' },
+        });
+        expect(result.status).not.toBe('invalid-input');
+        expect(result.status).not.toBe('unit-error');
+      }
+
+      const heightInAboveMax = calculate(bmiFormula, {
+        ...baseInputs(),
+        height: { value: 150, unit: 'in' },
+      });
+      expect(heightInAboveMax.status).toBe('invalid-input');
+      expect(heightInAboveMax.errors).toEqual([
+        expect.objectContaining({
+          inputId: 'height',
+          code: 'out-of-range',
+          message:
+            'Input value is outside the plausible range for in. Try 19.69 to 107.08 in.',
+        }),
+      ]);
+      for (const suggested of [19.69, 107.08]) {
+        const result = calculate(bmiFormula, {
+          ...baseInputs(),
+          height: { value: suggested, unit: 'in' },
+        });
+        expect(result.status).not.toBe('invalid-input');
+        expect(result.status).not.toBe('unit-error');
+      }
+    });
+
     it('rejects missing, zero, and negative anthropometric inputs', () => {
       for (const formula of [bmiFormula, bsaFormula]) {
         const missing = calculate(formula, {});

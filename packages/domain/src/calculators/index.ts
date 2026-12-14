@@ -1,4 +1,6 @@
 export { calculateFormula } from './calculate';
+export { parseCalculatorNumber } from './inputs';
+export type { NumericParseOutcome } from './inputs';
 export { FormulaRegistrationError, FormulaRegistry } from './registry';
 export {
   FORMULA_APPROVALS,

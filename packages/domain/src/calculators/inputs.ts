@@ -8,6 +8,36 @@ import type {
   InputValidationError,
 } from './types';
 
+export type NumericParseOutcome =
+  | { readonly kind: 'valid'; readonly value: number }
+  | { readonly kind: 'ambiguous-comma'; readonly message: string }
+  | { readonly kind: 'mixed-separators'; readonly message: string }
+  | { readonly kind: 'invalid-number' };
+
+const AMBIGUOUS_COMMA_MESSAGE =
+  'Ambiguous comma format. Use a dot before three fractional digits and omit thousands separators.';
+
+const MIXED_SEPARATORS_MESSAGE =
+  'Mixed dot and comma separators are not allowed. Use a single dot or comma for decimals and omit thousands separators.';
+
+/** Preserve existing numeric input, and only accept unambiguous comma decimals. */
+export function parseCalculatorNumber(raw: string): NumericParseOutcome {
+  const token = raw.trim();
+  if (token.includes(',') && token.includes('.')) {
+    return { kind: 'mixed-separators', message: MIXED_SEPARATORS_MESSAGE };
+  }
+  if (token.includes(',')) {
+    if (/^[+-]?\d{1,3},\d{3}$/.test(token)) {
+      return { kind: 'ambiguous-comma', message: AMBIGUOUS_COMMA_MESSAGE };
+    }
+    if (!/^\d+,\d+$/.test(token)) return { kind: 'invalid-number' };
+  }
+  const parsed = Number(token.replace(',', '.'));
+  return Number.isFinite(parsed)
+    ? { kind: 'valid', value: parsed }
+    : { kind: 'invalid-number' };
+}
+
 export interface CalculationInputValidationOutcome {
   readonly normalizedValues: Record<string, number | undefined>;
   readonly categoryValues: Record<string, string | undefined>;
@@ -253,6 +283,33 @@ function readAllowedUnit(
   return { valid: true, unit };
 }
 
+function formatPlausibleRangeMessage(
+  unit: string,
+  range: { readonly min: number; readonly max: number },
+): string {
+  const { min, max } = range;
+  const message = `Input value is outside the plausible range for ${unit}`;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return `${message}.`;
+
+  // Round toward the interior so a suggested value is not rejected by the
+  // exact bound. These are suggestions, not replacements for those bounds.
+  const roundedMin = Number(min.toFixed(2));
+  const roundedMax = Number(max.toFixed(2));
+  const suggestedMin =
+    roundedMin < min ? Number((roundedMin + 0.01).toFixed(2)) : roundedMin;
+  const suggestedMax =
+    roundedMax > max ? Number((roundedMax - 0.01).toFixed(2)) : roundedMax;
+  if (
+    (suggestedMin !== min || suggestedMax !== max) &&
+    min <= suggestedMin &&
+    suggestedMin <= suggestedMax &&
+    suggestedMax <= max
+  ) {
+    return `${message}. Try ${suggestedMin} to ${suggestedMax} ${unit}.`;
+  }
+  return `${message} (${min} to ${max} ${unit}).`;
+}
+
 function validatePlausibleRange(
   definition: QuantityInputDefinition,
   value: number,
@@ -276,7 +333,7 @@ function validatePlausibleRange(
         error: inputError(
           definition.id,
           'out-of-range',
-          `Input value is outside its declared plausible range for ${unit}.`,
+          formatPlausibleRangeMessage(unit, range),
         ),
       }
     : undefined;
@@ -343,7 +400,7 @@ function convertedInputOutcome(
       error: inputError(
         definition.id,
         'out-of-range',
-        `Input value is outside its declared plausible range for ${definition.canonicalUnit}.`,
+        formatPlausibleRangeMessage(definition.canonicalUnit, canonicalRange),
       ),
     };
   }
