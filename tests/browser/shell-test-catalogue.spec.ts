@@ -80,9 +80,14 @@ async function verifyProductionCspAndNonProxy(
   );
   expect(headerContentSecurityPolicy).toContain("connect-src 'self'");
   const rootHtml = await rootResponse.text();
-  expect(rootHtml.replaceAll('&#39;', "'")).toContain(
-    `<meta http-equiv="Content-Security-Policy" content="${metaContentSecurityPolicy}">`,
+  const cspMetaMatch = rootHtml.match(
+    /<meta[^>]*http-equiv="Content-Security-Policy"[^>]*content="([^"]*)"[^>]*>/,
   );
+  expect(cspMetaMatch?.[1]).toBeDefined();
+  const emittedMetaCsp = (cspMetaMatch?.[1] ?? '')
+    .replaceAll('&#39;', "'")
+    .replaceAll('&quot;', '"');
+  expect(emittedMetaCsp).toBe(metaContentSecurityPolicy);
 
   const nonProxyAccount = await request.get(
     `${serverUrl}/appwrite/v1/account`,
