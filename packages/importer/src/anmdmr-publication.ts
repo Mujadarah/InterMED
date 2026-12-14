@@ -13,6 +13,7 @@ import { ANMDMR_DEFAULT_SOURCE_KEY } from './anmdmr-xlsx-adapter';
 import {
   ANMDMR_DATASET,
   hasExplicitAnmdmrUses,
+  isWorkbookSha256,
   type PrivateAnmdmrStage,
 } from './anmdmr-refresh';
 import {
@@ -146,6 +147,34 @@ function createIdentityCatalogue(
 
 type AnmdmrReleasePorts = Omit<PublishPorts, 'readCandidate' | 'readReview'>;
 
+function readReviewedStage(
+  stagedBytes: Uint8Array,
+  approval: AnmdmrReleaseApproval,
+  sourceVersion: string,
+): {
+  stage: PrivateAnmdmrStage;
+  candidate: MedicationCatalogueSnapshot;
+} | null {
+  let stage: PrivateAnmdmrStage;
+  try {
+    stage = JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(stagedBytes),
+    ) as PrivateAnmdmrStage;
+  } catch {
+    return null;
+  }
+  if (
+    stage?.workbookSha256 !== approval.workbookSha256 ||
+    !isWorkbookSha256(stage.workbookSha256) ||
+    stage.sourceVersion !== sourceVersion
+  )
+    return null;
+  const raw = deserializeCatalogue(JSON.stringify(stage.catalogue));
+  if (!raw.ok) return null;
+  const candidate = createIdentityCatalogue(raw.snapshot, approval);
+  return candidate ? { stage, candidate } : null;
+}
+
 /** Promote an exact private, reviewed stage through the existing atomic publisher.
  * The scheduled fetcher cannot call this without a separate, trusted approval.
  */
@@ -181,25 +210,15 @@ export async function publishReviewedAnmdmrCatalogue({
   )
     return blocked('unreviewed-stage');
 
-  let stage: PrivateAnmdmrStage;
-  try {
-    stage = JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(stagedBytes),
-    ) as PrivateAnmdmrStage;
-  } catch {
-    return blocked('invalid-stage');
-  }
-  if (
-    stage?.workbookSha256 !== approval.workbookSha256 ||
-    !/^[a-f0-9]{64}$/.test(stage.workbookSha256) ||
-    stage.sourceVersion !== config.sourceVersion
-  )
-    return blocked('invalid-stage');
-  const raw = deserializeCatalogue(JSON.stringify(stage.catalogue));
-  if (!raw.ok) return blocked('invalid-stage');
-  const candidate = createIdentityCatalogue(raw.snapshot, approval);
-  const version = candidate?.datasetVersions[0];
-  if (!candidate || !version) return blocked('invalid-stage');
+  const reviewed = readReviewedStage(
+    stagedBytes,
+    approval,
+    config.sourceVersion,
+  );
+  if (!reviewed) return blocked('invalid-stage');
+  const { stage, candidate } = reviewed;
+  const version = candidate.datasetVersions[0];
+  if (!version) return blocked('invalid-stage');
   if (
     version.coverage !== 'complete' &&
     approval.acceptsQuarantinedRows !== true

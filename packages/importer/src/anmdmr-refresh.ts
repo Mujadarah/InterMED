@@ -68,6 +68,16 @@ export type AnmdmrRefreshResult =
       readonly quarantinedRows: number;
     };
 
+/** SHA-256 from the private approval record: strictly 64 lowercase hex characters. */
+export function isWorkbookSha256(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length !== 64) return false;
+  for (const character of value) {
+    const code = character.charCodeAt(0);
+    if ((code < 48 || code > 57) && (code < 97 || code > 102)) return false;
+  }
+  return true;
+}
+
 export function hasExplicitAnmdmrUses(
   permission: SourcePermissionRecord | null,
 ): permission is SourcePermissionRecord {
@@ -106,7 +116,7 @@ export async function refreshAnmdmrCatalogue(
   const importedAt = settings.now();
   if (!allowed(settings, importedAt))
     return { status: 'blocked', reason: 'rights' };
-  if (!/^[a-f0-9]{64}$/.test(settings.workbookSha256))
+  if (!isWorkbookSha256(settings.workbookSha256))
     return { status: 'blocked', reason: 'workbook-not-approved' };
   let download: WorkbookDownload;
   try {
