@@ -142,7 +142,7 @@ it('does not touch local storage for a query that normalizes to empty', async ()
   expect(openReader).not.toHaveBeenCalled();
 });
 
-it('aborts cold index build and releases reader when the sole caller aborts', async () => {
+it('reuses one in-flight cold index build across rapid typing aborts', async () => {
   const doc = searchDocument();
   const readCompletion: {
     finish?: (entries: readonly MedicationSearchIndexEntry[]) => void;
@@ -161,22 +161,207 @@ it('aborts cold index build and releases reader when the sole caller aborts', as
     activeGenerationId: () => 'generation-a',
     openReader,
   });
+
+  const queries = ['f', 'fi', 'fic', 'fict', 'fictivol'] as const;
+  const priorSearches: Promise<unknown>[] = [];
+  let activeController: AbortController | null = null;
+  let finalSearch: ReturnType<typeof service.search> | null = null;
+
+  for (let index = 0; index < queries.length; index += 1) {
+    activeController?.abort();
+    activeController = new AbortController();
+    const request = service.search(queries[index]!, activeController.signal);
+    if (index < queries.length - 1) {
+      priorSearches.push(request);
+      if (index === 0)
+        await vi.waitFor(() =>
+          expect(searchIndexEntries).toHaveBeenCalledOnce(),
+        );
+    } else {
+      finalSearch = request;
+    }
+  }
+
+  for (const prior of priorSearches) {
+    await expect(prior).rejects.toMatchObject({ name: 'AbortError' });
+  }
+
+  readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
+  await expect(finalSearch!).resolves.toMatchObject({
+    generationId: 'generation-a',
+    total: 1,
+    truncated: false,
+  });
+  expect(openReader).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).toHaveBeenCalledOnce();
+  expect(release).not.toHaveBeenCalled();
+});
+
+it('produces identical results, ranks, total, and truncation between interrupted cold typing and a clean search', async () => {
+  const fixtures: MedicationSearchRecord[] = Array.from(
+    { length: 65 },
+    (_, index) => {
+      const suffix = index.toString().padStart(3, '0');
+      const name =
+        index < 55 ? `Fictivol Forte ${suffix}` : `Placebex Depot ${suffix}`;
+      return searchDocument(`SP-SYN-${suffix}`, name);
+    },
+  );
+  const entries = fixtures.map(toMedicationSearchIndexEntry);
+
+  const cleanService = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader: vi.fn(async () => reader('generation-a', fixtures, vi.fn())),
+  });
+  const cleanResult = await cleanService.search('fictivol');
+
+  const readCompletion: {
+    finish?: (value: readonly MedicationSearchIndexEntry[]) => void;
+  } = {};
+  const searchIndexEntries = vi.fn(
+    () =>
+      new Promise<readonly MedicationSearchIndexEntry[]>((resolve) => {
+        readCompletion.finish = resolve;
+      }),
+  );
+  const openReader = vi.fn(async () =>
+    reader('generation-a', fixtures, vi.fn(), { searchIndexEntries }),
+  );
+  const interruptedService = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader,
+  });
+
+  const controller1 = new AbortController();
+  const first = interruptedService.search('f', controller1.signal);
+  await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledOnce());
+  controller1.abort();
+  await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+
+  const controller2 = new AbortController();
+  const second = interruptedService.search('fict', controller2.signal);
+  controller2.abort();
+  await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+
+  const final = interruptedService.search('fictivol');
+  readCompletion.finish?.(entries);
+  const interruptedResult = await final;
+
+  expect(openReader).toHaveBeenCalledOnce();
+  expect(searchIndexEntries).toHaveBeenCalledOnce();
+  expect(interruptedResult.total).toBe(cleanResult.total);
+  expect(interruptedResult.truncated).toBe(cleanResult.truncated);
+  expect(interruptedResult.truncated).toBe(true);
+  expect(interruptedResult.results).toEqual(cleanResult.results);
+  expect(
+    interruptedResult.results.map((match) => ({
+      productId: match.record.product.id,
+      rank: match.rank,
+    })),
+  ).toEqual(
+    cleanResult.results.map((match) => ({
+      productId: match.record.product.id,
+      rank: match.rank,
+    })),
+  );
+});
+
+it('aborts an in-flight build and releases its reader pin without leaks when datasetState changes or clears', async () => {
+  const docA = searchDocument('SP-GEN-A', 'Fictivol Alpha');
+  const docB = searchDocument('SP-GEN-B', 'Fictivol Beta');
+  const readCompletionA: {
+    finish?: (entries: readonly MedicationSearchIndexEntry[]) => void;
+  } = {};
+  const searchIndexEntriesA = vi.fn(
+    () =>
+      new Promise<readonly MedicationSearchIndexEntry[]>((resolve) => {
+        readCompletionA.finish = resolve;
+      }),
+  );
+  const releaseA = vi.fn();
+  const releaseB = vi.fn();
+  let currentGenerationId: string | null = 'generation-a';
+  const dataset = stateSource({ status: 'opening' });
+  const openReader = vi.fn(async () => {
+    if (currentGenerationId === 'generation-a')
+      return reader('generation-a', [docA], releaseA, {
+        searchIndexEntries: searchIndexEntriesA,
+      });
+    if (currentGenerationId === 'generation-b')
+      return reader('generation-b', [docB], releaseB);
+    return null;
+  });
+  const service = createMedicationSearchService({
+    activeGenerationId: () => currentGenerationId,
+    openReader,
+    datasetState: dataset.source,
+  });
+
+  const controllerA = new AbortController();
+  const searchA = service.search('fictivol', controllerA.signal);
+  await vi.waitFor(() => expect(searchIndexEntriesA).toHaveBeenCalledOnce());
+
+  // Even after the caller aborts, changing generation must abort the in-flight build and release its pin.
+  controllerA.abort();
+  await expect(searchA).rejects.toMatchObject({ name: 'AbortError' });
+
+  currentGenerationId = 'generation-b';
+  dataset.set({ status: 'opening' });
+
+  readCompletionA.finish?.([toMedicationSearchIndexEntry(docA)]);
+  await vi.waitFor(() => expect(releaseA).toHaveBeenCalledOnce());
+
+  const resultB = await service.search('fictivol');
+  expect(resultB.generationId).toBe('generation-b');
+  expect(
+    resultB.results.map((match) => match.record.product.commercialName),
+  ).toEqual(['Fictivol Beta']);
+  expect(releaseB).not.toHaveBeenCalled();
+
+  // Clearing the dataset releases generation B's pin.
+  currentGenerationId = null;
+  dataset.set({ status: 'never-downloaded' });
+  expect(releaseB).toHaveBeenCalledOnce();
+});
+
+it('evicts the cached index and releases its reader pin after idleEvictionMs when all callers abort', async () => {
+  vi.useFakeTimers();
+  const doc = searchDocument();
+  const readCompletion: {
+    finish?: (entries: readonly MedicationSearchIndexEntry[]) => void;
+  } = {};
+  const searchIndexEntries = vi.fn(
+    () =>
+      new Promise<readonly MedicationSearchIndexEntry[]>((resolve) => {
+        readCompletion.finish = resolve;
+      }),
+  );
+  const release = vi.fn();
+  const openReader = vi.fn(async () =>
+    reader('generation-a', [doc], release, { searchIndexEntries }),
+  );
+  const service = createMedicationSearchService({
+    activeGenerationId: () => 'generation-a',
+    openReader,
+    idleEvictionMs: 1_000,
+  });
+
   const controller = new AbortController();
-  const staleSearch = service.search('old query', controller.signal);
+  const abortedSearch = service.search('fictivol', controller.signal);
   await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledOnce());
 
   controller.abort();
-  await expect(staleSearch).rejects.toMatchObject({ name: 'AbortError' });
+  await expect(abortedSearch).rejects.toMatchObject({ name: 'AbortError' });
 
+  // Build completes with no active waiters; it caches and schedules idle eviction.
   readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
-  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(release).not.toHaveBeenCalled();
 
-  // Because the aborted build was not cached, a subsequent search starts fresh.
-  const nextSearch = service.search('fictivol');
-  await vi.waitFor(() => expect(searchIndexEntries).toHaveBeenCalledTimes(2));
-  readCompletion.finish?.([toMedicationSearchIndexEntry(doc)]);
-  await expect(nextSearch).resolves.toMatchObject({ total: 1 });
-  expect(openReader).toHaveBeenCalledTimes(2);
+  vi.advanceTimersByTime(1_000);
+  expect(release).toHaveBeenCalledOnce();
 });
 
 it('keeps a shared build running when one of two callers aborts', async () => {
