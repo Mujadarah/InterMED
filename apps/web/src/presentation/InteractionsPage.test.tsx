@@ -6,10 +6,15 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   canonicalPair,
+  deriveStableId,
+  MISSING,
   presentField,
+  type DataSourceId,
   type DatasetStateSource,
   type DatasetUpdateState,
+  type DrugInteraction,
   type GenerationReader,
+  type InteractionEvidence,
   type LocalDatasetGeneration,
   type MedicationProductDetail,
   type MedicationProductId,
@@ -552,4 +557,317 @@ it('sets tabIndex={0} on the search link so WebKit includes it in forward Tab tr
   });
   expect(searchLink).toHaveAttribute('href', '/search');
   expect(searchLink).toHaveAttribute('tabindex', '0');
+});
+
+function mustTestSourceId(key: string): DataSourceId {
+  const derived = deriveStableId('DataSource', 'intermed', key);
+  if (!derived.ok) throw new Error('Invalid test source key');
+  return derived.id;
+}
+
+function makeInteractionRecord(
+  overrides: Partial<DrugInteraction> = {},
+): DrugInteraction {
+  const [ingredientAId, ingredientBId] = canonicalPair(
+    fictivolinum.id,
+    placebexium.id,
+  );
+  return {
+    id: 'syn-ddi-card-1',
+    ingredientAId,
+    ingredientBId,
+    severity: 'Fixture band A',
+    clinicalEffect: 'Fictional consequence for card display.',
+    contextLimitations: [],
+    evidenceIds: ['syn-ev-1'],
+    sourceId: checkerSource.sourceId,
+    sourceVersion: checkerSource.sourceVersion,
+    datasetVersionId,
+    lastUpdated: '2026-10-08T00:00:00.000Z',
+    recordStatus: 'current',
+    updateHistory: [],
+    ...overrides,
+  };
+}
+
+function makeEvidenceItem(
+  overrides: Partial<InteractionEvidence> = {},
+): InteractionEvidence {
+  return {
+    id: 'syn-ev-1',
+    interactionId: 'syn-ddi-card-1',
+    sourceId: checkerSource.sourceId,
+    title: 'Synthetic citation 101',
+    organization: 'Fictional Review Board',
+    publicationDate: '2026-09-01',
+    sourceVersion: checkerSource.sourceVersion,
+    retrievedAt: '2026-10-08T00:00:00.000Z',
+    reviewStatus: 'unreviewed',
+    ...overrides,
+  };
+}
+
+it('renders drug pair, route only when provided, severity, and concise consequence without inferring missing fields', () => {
+  const pair = canonicalPair(fictivolinum.id, placebexium.id);
+  const record = makeInteractionRecord();
+  const base = makeEvaluationData({
+    status: 'reported',
+    evaluatedPairCoverage: [
+      {
+        pair,
+        status: 'reported',
+        sourceId: checkerSource.sourceId,
+        sourceVersion: checkerSource.sourceVersion,
+        providerId: checkerSource.providerId,
+      },
+    ],
+    selectedProductToIngredientMappings: [
+      { productId: productAlpha.id, ingredientIds: [fictivolinum.id] },
+      { productId: productBeta.id, ingredientIds: [placebexium.id] },
+    ],
+    interactions: [record],
+  });
+
+  // Both products provide the same route -> displayed cleanly.
+  const withRoute = {
+    ...base,
+    products: [
+      { ...productAlpha, route: presentField('oral-fictional') },
+      { ...productBeta, route: presentField('oral-fictional') },
+    ],
+  };
+  const view = render(<Evaluation data={withRoute} />);
+  expect(
+    screen.getByRole('heading', {
+      level: 3,
+      name: 'Fictivolinum + Placebexium',
+    }),
+  ).toBeVisible();
+  expect(screen.getByText('Route: oral-fictional')).toBeVisible();
+  expect(screen.getByText(/Severity: Fixture band A/)).toBeVisible();
+  expect(
+    screen.getByText('Fictional consequence for card display.', {
+      selector: 'p.interaction-consequence',
+    }),
+  ).toBeVisible();
+
+  // Only one product provides a route -> attributed only to that ingredient, never inferred for the other.
+  view.rerender(
+    <Evaluation
+      data={{
+        ...base,
+        products: [
+          { ...productAlpha, route: presentField('oral-fictional') },
+          { ...productBeta, route: MISSING },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText('Route: Fictivolinum: oral-fictional')).toBeVisible();
+
+  // Neither product provides a route, and severity/consequence are omitted -> none inferred.
+  const minimalRecord: DrugInteraction = {
+    id: 'syn-ddi-minimal',
+    ingredientAId: pair[0],
+    ingredientBId: pair[1],
+    contextLimitations: [],
+    evidenceIds: [],
+    sourceId: checkerSource.sourceId,
+    sourceVersion: checkerSource.sourceVersion,
+    datasetVersionId,
+    lastUpdated: '2026-10-08T00:00:00.000Z',
+    recordStatus: 'current',
+    updateHistory: [],
+  };
+  view.rerender(
+    <Evaluation
+      data={{
+        ...base,
+        products: [
+          { ...productAlpha, route: MISSING },
+          { ...productBeta, route: MISSING },
+        ],
+        evaluation: {
+          ...base.evaluation,
+          interactions: [minimalRecord],
+          evidence: [],
+        },
+      }}
+    />,
+  );
+  expect(screen.queryByText(/Route:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Severity:/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: /evidence details/i }),
+  ).not.toBeInTheDocument();
+});
+
+it('toggles expandable evidence details via keyboard, separates evidence quality from severity, and omits unsupplied fields', async () => {
+  const user = userEvent.setup();
+  const pair = canonicalPair(fictivolinum.id, placebexium.id);
+  const fullRecord = makeInteractionRecord({
+    severity: 'Fixture band A',
+    evidenceLevel: 'Synthetic grade II',
+    mechanism: 'Fictional enzyme pathway overlap.',
+    clinicalEffect: 'Fictional consequence for card display.',
+  });
+  const citation = makeEvidenceItem();
+  const data = makeEvaluationData({
+    status: 'reported',
+    evaluatedPairCoverage: [
+      {
+        pair,
+        status: 'reported',
+        sourceId: checkerSource.sourceId,
+        sourceVersion: checkerSource.sourceVersion,
+        providerId: checkerSource.providerId,
+      },
+    ],
+    interactions: [fullRecord],
+    evidence: [citation],
+  });
+
+  const view = render(<Evaluation data={data} />);
+  const toggle = screen.getByRole('button', {
+    name: 'Show evidence details for Fictivolinum + Placebexium',
+  });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const panelId = toggle.getAttribute('aria-controls');
+  expect(panelId).toBeTruthy();
+  const panel = document.getElementById(panelId!);
+  expect(panel).not.toBeNull();
+  expect(panel).toHaveAttribute('hidden');
+
+  toggle.focus();
+  await user.keyboard('{Enter}');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(panel).not.toHaveAttribute('hidden');
+  expect(panel).toHaveTextContent('Evidence quality');
+  expect(panel).toHaveTextContent('Synthetic grade II');
+  expect(panel).not.toHaveTextContent('Fixture band A');
+  expect(panel).toHaveTextContent('Mechanism');
+  expect(panel).toHaveTextContent('Fictional enzyme pathway overlap.');
+  expect(panel).toHaveTextContent('Synthetic citation 101');
+  expect(panel).toHaveTextContent('Fictional Review Board');
+
+  await user.keyboard(' ');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(panel).toHaveAttribute('hidden');
+
+  // Rerender without evidenceLevel or mechanism -> omitted rather than inferred.
+  view.rerender(
+    <Evaluation
+      data={{
+        ...data,
+        evaluation: {
+          ...data.evaluation,
+          interactions: [makeInteractionRecord()],
+          evidence: [citation],
+        },
+      }}
+    />,
+  );
+  await user.click(toggle);
+  expect(panel).not.toHaveTextContent('Evidence quality');
+  expect(panel).not.toHaveTextContent('Mechanism');
+  expect(panel).toHaveTextContent('Synthetic citation 101');
+});
+
+it('distinguishes no interaction found, not assessed (without green reassurance), multi-source disagreement, and single-source inconsistency', () => {
+  const pair = canonicalPair(fictivolinum.id, placebexium.id);
+  const secondSourceId = mustTestSourceId('source.synthetic.ddi.second');
+
+  // 1. Evaluated covered-no-record with matching fresh source -> "No interaction found in checked sources".
+  const view = render(<Evaluation data={makeEvaluationData()} />);
+  expect(
+    screen.getByText('No interaction found in checked sources'),
+  ).toBeVisible();
+  expect(screen.queryByText('Not assessed')).not.toBeInTheDocument();
+
+  // 2. Stale covered-no-record -> falls back to "Not assessed" with neutral non-green state attribute/class.
+  view.rerender(
+    <Evaluation
+      data={makeEvaluationData({
+        evaluatedPairCoverage: [
+          {
+            pair,
+            status: 'covered-no-record',
+            sourceId: checkerSource.sourceId,
+            sourceVersion: checkerSource.sourceVersion,
+            providerId: checkerSource.providerId,
+            stale: true,
+          },
+        ],
+      })}
+    />,
+  );
+  const notAssessedBadge = screen.getByText('Not assessed');
+  expect(notAssessedBadge).toBeVisible();
+  expect(notAssessedBadge).toHaveClass('interaction-state-badge--not-assessed');
+  expect(notAssessedBadge.className).not.toMatch(/green|safe|success/i);
+  expect(
+    screen.queryByText('No interaction found in checked sources'),
+  ).not.toBeInTheDocument();
+
+  // 3. Multi-source disagreement (>=2 distinct sourceIds) -> "Sources disagree".
+  view.rerender(
+    <Evaluation
+      data={makeEvaluationData({
+        disagreements: [
+          {
+            pair,
+            reasons: ['severity-terms-differ'],
+            severityTerms: [
+              {
+                providerId: checkerSource.providerId,
+                sourceId: checkerSource.sourceId,
+                sourceVersion: 'v1',
+                severity: 'Fixture band A',
+              },
+              {
+                providerId: 'synthetic-ddi-second',
+                sourceId: secondSourceId,
+                sourceVersion: 'v2',
+                severity: 'Fixture band B',
+              },
+            ],
+          },
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText('Sources disagree')).toBeVisible();
+  expect(
+    screen.queryByText('Single-source inconsistency'),
+  ).not.toBeInTheDocument();
+
+  // 4. Single-source differing terms (same sourceId) -> NOT conflated with "Sources disagree".
+  view.rerender(
+    <Evaluation
+      data={makeEvaluationData({
+        disagreements: [
+          {
+            pair,
+            reasons: ['severity-terms-differ'],
+            severityTerms: [
+              {
+                providerId: checkerSource.providerId,
+                sourceId: checkerSource.sourceId,
+                sourceVersion: 'v1',
+                severity: 'Fixture band A',
+              },
+              {
+                providerId: checkerSource.providerId,
+                sourceId: checkerSource.sourceId,
+                sourceVersion: 'v2',
+                severity: 'Fixture band B',
+              },
+            ],
+          },
+        ],
+      })}
+    />,
+  );
+  expect(screen.getByText('Single-source inconsistency')).toBeVisible();
+  expect(screen.queryByText('Sources disagree')).not.toBeInTheDocument();
 });
