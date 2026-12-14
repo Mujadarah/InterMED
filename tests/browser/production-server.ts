@@ -6,10 +6,35 @@ import { resolve, extname } from 'node:path';
 import type { Socket } from 'node:net';
 import { renderWorker } from '../../apps/web/pwa/worker';
 import type { ShellRelease } from '../../apps/web/pwa/shell-build';
-import {
-  buildSecurityHeaders,
-  buildSwSecurityHeaders,
-} from '../../apps/web/security-headers';
+import { renderHeadersFile } from '../../apps/web/security-headers';
+
+function resolveHeadersFile(
+  headersFile: string,
+  requestPath: string,
+): Record<string, string> {
+  const effective: Record<string, string[]> = {};
+  let matches = false;
+  for (const line of headersFile.split('\n')) {
+    if (line.trim() === '') continue;
+    if (!line.startsWith(' ')) {
+      const rule = line.trim();
+      matches = rule.endsWith('*')
+        ? requestPath.startsWith(rule.slice(0, -1))
+        : requestPath === rule;
+      continue;
+    }
+    if (!matches) continue;
+    const separator = line.indexOf(':');
+    const name = line.slice(0, separator).trim();
+    (effective[name] ??= []).push(line.slice(separator + 1).trim());
+  }
+  return Object.fromEntries(
+    Object.entries(effective).map(([name, values]) => [
+      name,
+      values.join(', '),
+    ]),
+  );
+}
 
 /** Node-only test controls: no admin endpoints are served to the application. */
 export async function productionServer(
@@ -33,6 +58,7 @@ export async function productionServer(
   // them fast; destroying only on 'request' leaves the rest hanging, and
   // WebKit's fresh-page navigation can stall behind such a socket.
   const sockets = new Set<Socket>();
+  const renderedHeaders = options?.securityHeaders ? renderHeadersFile() : '';
   const server = createServer(async (request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
     requests.push(request.url ?? '/');
@@ -44,12 +70,16 @@ export async function productionServer(
       });
       response.end(bytes);
     };
-    response.setHeader('Cache-Control', 'no-store');
     if (options?.securityHeaders) {
-      const headers =
-        path === '/sw.js' ? buildSwSecurityHeaders() : buildSecurityHeaders();
-      for (const [name, value] of Object.entries(headers))
+      const headers = resolveHeadersFile(renderedHeaders, path);
+      let hasCacheControl = false;
+      for (const [name, value] of Object.entries(headers)) {
+        if (name.toLowerCase() === 'cache-control') hasCacheControl = true;
         response.setHeader(name, value);
+      }
+      if (!hasCacheControl) response.setHeader('Cache-Control', 'no-store');
+    } else {
+      response.setHeader('Cache-Control', 'no-store');
     }
     if (failure === 'offline') {
       request.socket.destroy();

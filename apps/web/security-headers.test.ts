@@ -87,16 +87,31 @@ it('carries the CSP, HSTS, and X-Frame-Options on /sw.js with no-cache', () => {
   expect(sw['Cache-Control']).toBe('no-cache');
 });
 
-it('renders _headers with every header on /* and the CSP on /sw.js', () => {
+it('renders _headers with shared headers on /* and only delta headers on /sw.js', () => {
   const file = renderHeadersFile();
   const headers = buildSecurityHeaders();
-  const sw = buildSwSecurityHeaders();
+  const swMarker = '\n/sw.js\n';
+  const splitIndex = file.indexOf(swMarker);
   expect(file.startsWith('/*\n')).toBe(true);
-  expect(file).toContain('/sw.js\n');
-  for (const [name, value] of Object.entries(headers))
-    expect(file).toContain(`  ${name}: ${value}`);
-  for (const [name, value] of Object.entries(sw))
-    expect(file).toContain(`  ${name}: ${value}`);
+  expect(splitIndex).toBeGreaterThan(0);
+
+  const rootBlockLines = file
+    .slice('/*\n'.length, splitIndex)
+    .split('\n')
+    .filter(Boolean);
+  const swBlockLines = file
+    .slice(splitIndex + swMarker.length)
+    .split('\n')
+    .filter(Boolean);
+
+  expect(rootBlockLines).toEqual(
+    Object.entries(headers).map(([name, value]) => `  ${name}: ${value}`),
+  );
+  expect(swBlockLines).toEqual(['  Cache-Control: no-cache']);
+  for (const name of Object.keys(headers))
+    expect(swBlockLines.some((line) => line.startsWith(`  ${name}:`))).toBe(
+      false,
+    );
 });
 
 it('exposes a neutral manifest agreeing with buildSecurityHeaders()', () => {
