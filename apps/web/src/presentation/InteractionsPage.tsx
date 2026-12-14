@@ -55,6 +55,7 @@ export default function InteractionsPage({
     result?.ids === selection && result.generationId === generationId
       ? result
       : null;
+  const checking = Boolean(generationId && selection.length > 0 && !current);
   async function load() {
     setFailed(false);
     setPending(true);
@@ -103,9 +104,6 @@ export default function InteractionsPage({
               Clear selection
             </button>
           )}
-          {selection.length > 0 && !current && (
-            <p role="status">Checking examples…</p>
-          )}
           {current && !current.data && (
             <p role="alert">
               Not evaluated. Clear the selection and check the local dataset.
@@ -135,6 +133,9 @@ export default function InteractionsPage({
           )}
         </>
       )}
+      <div role="status" aria-live="polite">
+        {checking && <p>Checking examples…</p>}
+      </div>
     </section>
   );
 }
@@ -151,13 +152,15 @@ export function Evaluation({ data }: { data: Result }) {
           Duplicate exposure to {name(item.ingredientId)}
         </p>
       ))}
-      {(!evaluation.coverageComplete ||
-        !evaluation.evaluatedPairCoverage.length) && (
-        <p role="status">
-          Not all inputs or pairs were evaluated.{' '}
-          {evaluation.incompleteReasons.join(', ')}
-        </p>
-      )}
+      <div role="status" aria-live="polite">
+        {(!evaluation.coverageComplete ||
+          !evaluation.evaluatedPairCoverage.length) && (
+          <p>
+            Not all inputs or pairs were evaluated.{' '}
+            {evaluation.incompleteReasons.join(', ')}
+          </p>
+        )}
+      </div>
       <ul>
         {evaluation.evaluatedPairCoverage.map((entry) => (
           <li key={entry.pair.join('|')}>
