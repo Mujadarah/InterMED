@@ -74,7 +74,7 @@ jobs:
       - name: Reproducible install
         run: npm ci --no-fund
       - name: Dependency audit (fail on high or critical)
-        run: npm audit --audit-level=high
+        run: npm run audit:lockfiles -- --audit-level=high
       - name: Run fast quality gates
         run: npm run check:fast
   browser-tests:
@@ -253,4 +253,4 @@ jobs:
       - name: Reproducible install
         run: npm ci --no-fund
       - name: Dependency audit (fail on low or higher)
-        run: npm audit --audit-level=low
+        run: npm run audit:lockfiles -- --audit-level=low

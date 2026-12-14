@@ -2,6 +2,7 @@ import {
   copyFileSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -21,6 +22,164 @@ import {
   resolveToolchainPaths,
   validateBootstrapLockfile,
 } from '../infra/appwrite/pinned-toolchain.mjs';
+import { repositoryRoot } from './support/appwrite-config';
+
+interface RuntimePinSnapshot {
+  readonly nodeVersionFile: string;
+  readonly nvmrcFile: string;
+  readonly packageManager: string;
+  readonly engineNode: string;
+  readonly engineNpm: string;
+  readonly pinnedNodeVersion: string;
+  readonly pinnedNpmVersion: string;
+  readonly muslArtifactUrl: string;
+  readonly muslTopFolder: string;
+  readonly platformLocks: readonly {
+    readonly name: string;
+    readonly manifestDeps: Record<string, string>;
+    readonly lockRootDeps: Record<string, string>;
+    readonly lockPackageVersions: Record<string, string>;
+  }[];
+}
+
+function collectRuntimePinMismatches(snapshot: RuntimePinSnapshot): string[] {
+  const errors: string[] = [];
+  const expectedNode = snapshot.pinnedNodeVersion;
+  const expectedNpm = snapshot.pinnedNpmVersion;
+
+  if (snapshot.nodeVersionFile !== expectedNode) {
+    errors.push(
+      `.node-version (${snapshot.nodeVersionFile}) !== pinned NODE_VERSION (${expectedNode})`,
+    );
+  }
+  if (snapshot.nvmrcFile !== expectedNode) {
+    errors.push(
+      `.nvmrc (${snapshot.nvmrcFile}) !== pinned NODE_VERSION (${expectedNode})`,
+    );
+  }
+  if (snapshot.engineNode !== expectedNode) {
+    errors.push(
+      `package.json engines.node (${snapshot.engineNode}) !== pinned NODE_VERSION (${expectedNode})`,
+    );
+  }
+  if (snapshot.engineNpm !== expectedNpm) {
+    errors.push(
+      `package.json engines.npm (${snapshot.engineNpm}) !== pinned NPM_VERSION (${expectedNpm})`,
+    );
+  }
+  if (snapshot.packageManager !== `npm@${expectedNpm}`) {
+    errors.push(
+      `package.json packageManager (${snapshot.packageManager}) !== npm@${expectedNpm}`,
+    );
+  }
+  const expectedTopFolder = `node-v${expectedNode}-linux-x64-musl`;
+  if (snapshot.muslTopFolder !== expectedTopFolder) {
+    errors.push(
+      `LINUX_X64_MUSL_ARTIFACT.topFolder (${snapshot.muslTopFolder}) !== ${expectedTopFolder}`,
+    );
+  }
+  const expectedUrl = `https://nodejs.org/dist/v${expectedNode}/${expectedTopFolder}.tar.gz`;
+  if (snapshot.muslArtifactUrl !== expectedUrl) {
+    errors.push(
+      `LINUX_X64_MUSL_ARTIFACT.url (${snapshot.muslArtifactUrl}) !== ${expectedUrl}`,
+    );
+  }
+
+  for (const lock of snapshot.platformLocks) {
+    if (lock.manifestDeps.npm !== expectedNpm) {
+      errors.push(
+        `${lock.name}/package.json dependencies.npm (${lock.manifestDeps.npm}) !== ${expectedNpm}`,
+      );
+    }
+    if (lock.lockRootDeps.npm !== expectedNpm) {
+      errors.push(
+        `${lock.name}/package-lock.json root dependencies.npm (${lock.lockRootDeps.npm}) !== ${expectedNpm}`,
+      );
+    }
+    if (lock.lockPackageVersions.npm !== expectedNpm) {
+      errors.push(
+        `${lock.name}/package-lock.json node_modules/npm (${lock.lockPackageVersions.npm}) !== ${expectedNpm}`,
+      );
+    }
+    for (const [dep, version] of Object.entries(lock.manifestDeps)) {
+      if (!dep.startsWith('node-')) continue;
+      if (version !== expectedNode) {
+        errors.push(
+          `${lock.name}/package.json dependencies.${dep} (${version}) !== ${expectedNode}`,
+        );
+      }
+      if (lock.lockRootDeps[dep] !== expectedNode) {
+        errors.push(
+          `${lock.name}/package-lock.json root dependencies.${dep} (${lock.lockRootDeps[dep]}) !== ${expectedNode}`,
+        );
+      }
+      if (lock.lockPackageVersions[dep] !== expectedNode) {
+        errors.push(
+          `${lock.name}/package-lock.json node_modules/${dep} (${lock.lockPackageVersions[dep]}) !== ${expectedNode}`,
+        );
+      }
+    }
+  }
+  return errors;
+}
+
+function loadRepositoryRuntimePins(): RuntimePinSnapshot {
+  const pkg = JSON.parse(
+    readFileSync(join(repositoryRoot, 'package.json'), 'utf8'),
+  ) as {
+    packageManager?: string;
+    engines?: { node?: string; npm?: string };
+  };
+  const toolchainLockRoot = join(
+    repositoryRoot,
+    'infra',
+    'appwrite',
+    'toolchain-lock',
+  );
+  const platformDirs = readdirSync(toolchainLockRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  const platformLocks = platformDirs.map((name) => {
+    const dir = join(toolchainLockRoot, name);
+    const manifest = JSON.parse(
+      readFileSync(join(dir, 'package.json'), 'utf8'),
+    ) as { dependencies?: Record<string, string> };
+    const lockfile = JSON.parse(
+      readFileSync(join(dir, 'package-lock.json'), 'utf8'),
+    ) as {
+      packages?: Record<
+        string,
+        { dependencies?: Record<string, string>; version?: string }
+      >;
+    };
+    const manifestDeps = manifest.dependencies ?? {};
+    const lockRootDeps = lockfile.packages?.['']?.dependencies ?? {};
+    const lockPackageVersions: Record<string, string> = {};
+    for (const dep of Object.keys(manifestDeps)) {
+      lockPackageVersions[dep] =
+        lockfile.packages?.[`node_modules/${dep}`]?.version ?? '';
+    }
+    return { name, manifestDeps, lockRootDeps, lockPackageVersions };
+  });
+
+  return {
+    nodeVersionFile: readFileSync(
+      join(repositoryRoot, '.node-version'),
+      'utf8',
+    ).trim(),
+    nvmrcFile: readFileSync(join(repositoryRoot, '.nvmrc'), 'utf8').trim(),
+    packageManager: pkg.packageManager ?? '',
+    engineNode: pkg.engines?.node ?? '',
+    engineNpm: pkg.engines?.npm ?? '',
+    pinnedNodeVersion: NODE_VERSION,
+    pinnedNpmVersion: NPM_VERSION,
+    muslArtifactUrl: LINUX_X64_MUSL_ARTIFACT.url,
+    muslTopFolder: LINUX_X64_MUSL_ARTIFACT.topFolder,
+    platformLocks,
+  };
+}
 
 const fixtureNodePath = join(tmpdir(), 'intermed-toolchain', 'node');
 const fixtureNpmCliPath = join(
@@ -452,6 +611,52 @@ describe('Appwrite pinned toolchain launcher', () => {
     );
     expect(paths).toBe(
       'C:\\toolchain\\node_modules\\.bin;C:\\toolchain\\node_modules\\node-win-x64\\bin;C:\\host\\node_modules\\.bin;C:\\host',
+    );
+  });
+
+  it('keeps NODE_VERSION and NPM_VERSION aligned across .node-version, .nvmrc, root package.json, pinned-toolchain.mjs, and all platform lockfiles', () => {
+    const snapshot = loadRepositoryRuntimePins();
+    expect(snapshot.platformLocks.map((lock) => lock.name)).toEqual([
+      'linux-x64',
+      'win32-x64',
+    ]);
+    expect(collectRuntimePinMismatches(snapshot)).toEqual([]);
+  });
+
+  it('flags runtime pin drift across .node-version, root package.json, pinned-toolchain.mjs, or platform lockfiles', () => {
+    const baseline = loadRepositoryRuntimePins();
+
+    expect(
+      collectRuntimePinMismatches({
+        ...baseline,
+        nodeVersionFile: '24.20.0',
+      }),
+    ).toContain(
+      `.node-version (24.20.0) !== pinned NODE_VERSION (${NODE_VERSION})`,
+    );
+
+    expect(
+      collectRuntimePinMismatches({
+        ...baseline,
+        engineNpm: '11.18.0',
+        packageManager: 'npm@11.18.0',
+      }),
+    ).toEqual(
+      expect.arrayContaining([
+        `package.json engines.npm (11.18.0) !== pinned NPM_VERSION (${NPM_VERSION})`,
+        `package.json packageManager (npm@11.18.0) !== npm@${NPM_VERSION}`,
+      ]),
+    );
+
+    const driftedLocks = structuredClone(baseline.platformLocks);
+    driftedLocks[0]!.lockPackageVersions.npm = '11.18.0';
+    expect(
+      collectRuntimePinMismatches({
+        ...baseline,
+        platformLocks: driftedLocks,
+      }),
+    ).toContain(
+      `linux-x64/package-lock.json node_modules/npm (11.18.0) !== ${NPM_VERSION}`,
     );
   });
 });

@@ -334,7 +334,7 @@ describe('release-artifacts workflow contract', () => {
       'node scripts/package-release-artifacts.mjs',
     );
     expect(pkg.scripts['check:fast']).toBe(
-      'npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm audit --audit-level=low && npm run build && npm run scan:dist',
+      'npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm run audit:lockfiles -- --audit-level=low && npm run build && npm run scan:dist',
     );
   });
 });

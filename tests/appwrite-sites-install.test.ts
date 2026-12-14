@@ -9,25 +9,13 @@ import {
 } from './support/appwrite-config';
 
 /**
- * Resolves the working directory for a site's build and install steps.
- *
- * For the CLI 28.1.0 development variant, the path is resolved relative to the
- * config file directory (`infra/appwrite`), matching CLI 28.1.0
- * `ResolveResourcePath("sites", path)`.
- *
- * For the documented per-app production variant, the path is resolved relative
- * to the repository root (representing the Git repository root directory).
+ * Resolves the working directory for a site's build and install steps relative
+ * to the config file directory (`infra/appwrite`), matching CLI 28.1.0
+ * `ResolveResourcePath("sites", path)` across both development and production.
  */
-function siteWorkingDir(
-  environment: string,
-  configRelativePath: string,
-  sitePath: string,
-): string {
-  if (environment === 'development') {
-    const configDir = dirname(join(repositoryRoot, configRelativePath));
-    return resolve(configDir, sitePath);
-  }
-  return resolve(repositoryRoot, sitePath);
+function siteWorkingDir(configRelativePath: string, sitePath: string): string {
+  const configDir = dirname(join(repositoryRoot, configRelativePath));
+  return resolve(configDir, sitePath);
 }
 
 /**
@@ -83,11 +71,7 @@ describe('Sites configuration and install commands', () => {
       expect(sites.length).toBeGreaterThan(0);
 
       for (const { resource } of sites) {
-        const workingDir = siteWorkingDir(
-          environment,
-          configPath,
-          String(resource.path),
-        );
+        const workingDir = siteWorkingDir(configPath, String(resource.path));
         const installDir = installRoot(
           workingDir,
           String(resource.installCommand),
@@ -97,28 +81,22 @@ describe('Sites configuration and install commands', () => {
           String(resource.outputDirectory),
         );
 
+        expect(resource.path).toBe('../..');
+        expect(workingDir).toBe(repositoryRoot);
+        expect(resource.installCommand).toBe(
+          'node infra/appwrite/pinned-toolchain.mjs install',
+        );
+        expect(resource.buildCommand).toBe(
+          'node infra/appwrite/pinned-toolchain.mjs build',
+        );
+        expect(resource.outputDirectory).toBe('./apps/web/dist');
+
         if (environment === 'development') {
           expect(resource.$id).toBe('intermed-web-dev');
           expect(resource.name).toBe('InterMED web (development)');
-          expect(resource.path).toBe('../..');
-          expect(workingDir).toBe(repositoryRoot);
-          expect(resource.installCommand).toBe(
-            'node infra/appwrite/pinned-toolchain.mjs install',
-          );
-          expect(resource.buildCommand).toBe(
-            'node infra/appwrite/pinned-toolchain.mjs build',
-          );
-          expect(resource.outputDirectory).toBe('./apps/web/dist');
         } else {
           expect(resource.$id).toBe('intermed-web-prod');
           expect(resource.name).toBe('InterMED web (production)');
-          expect(resource.path).toBe('apps/web');
-          expect(workingDir).toBe(resolve(repositoryRoot, 'apps/web'));
-          expect(resource.installCommand).toBe(
-            'npm ci --prefix ../.. --no-fund',
-          );
-          expect(resource.buildCommand).toBe('npm run build');
-          expect(resource.outputDirectory).toBe('./dist');
         }
 
         expect(resource.framework).toBe('other');
@@ -155,26 +133,32 @@ describe('Sites configuration and install commands', () => {
     expect(pkgJson.engines?.npm).toBe('11.19.0');
     expect(npmrc).toContain('engine-strict=true');
 
-    // The development site uses the explicit-path launcher to provide the exact
-    // declared toolchain without relying on the runner's PATH.
-    const devConfig = await loadAppwriteConfig(appwriteConfigPaths.development);
-    const devSite = appwriteResources(devConfig).find(
-      (entry) =>
-        entry.kind === 'sites' && entry.resource.$id === 'intermed-web-dev',
-    )?.resource;
-    expect(devSite).toBeDefined();
-
+    // Both development and production site configs use the explicit-path
+    // launcher to provide the exact declared toolchain without relying on PATH.
     const expectedInstallCommand =
       'node infra/appwrite/pinned-toolchain.mjs install';
     const expectedBuildCommand =
       'node infra/appwrite/pinned-toolchain.mjs build';
 
-    expect(devSite?.installCommand).toBe(expectedInstallCommand);
-    expect(devSite?.buildCommand).toBe(expectedBuildCommand);
-    expect(devSite?.buildRuntime).toBe('node-22');
-
-    expect(devSite?.installCommand).not.toContain('npx');
-    expect(devSite?.buildCommand).not.toContain('npx');
+    for (const [environment, configPath] of Object.entries(
+      appwriteConfigPaths,
+    )) {
+      const config = await loadAppwriteConfig(configPath);
+      const expectedSiteId =
+        environment === 'development'
+          ? 'intermed-web-dev'
+          : 'intermed-web-prod';
+      const site = appwriteResources(config).find(
+        (entry) =>
+          entry.kind === 'sites' && entry.resource.$id === expectedSiteId,
+      )?.resource;
+      expect(site, environment).toBeDefined();
+      expect(site?.installCommand, environment).toBe(expectedInstallCommand);
+      expect(site?.buildCommand, environment).toBe(expectedBuildCommand);
+      expect(site?.buildRuntime, environment).toBe('node-22');
+      expect(site?.installCommand, environment).not.toContain('npx');
+      expect(site?.buildCommand, environment).not.toContain('npx');
+    }
 
     const launcher = readFileSync(
       join(repositoryRoot, 'infra/appwrite/pinned-toolchain.mjs'),
@@ -187,16 +171,8 @@ describe('Sites configuration and install commands', () => {
     expect(launcher).toContain("'ci', '--no-fund'");
   });
 
-  it('applies the development site archive exclusions without hiding source files', async () => {
-    const devConfig = await loadAppwriteConfig(appwriteConfigPaths.development);
-    const devSite = appwriteResources(devConfig).find(
-      (entry) =>
-        entry.kind === 'sites' && entry.resource.$id === 'intermed-web-dev',
-    )?.resource;
-    expect(devSite).toBeDefined();
-
-    const ignoreRules = devSite?.ignore;
-    expect(ignoreRules).toEqual([
+  it('applies the site archive exclusions in both development and production without hiding source files', async () => {
+    const expectedIgnoreRules = [
       '.git',
       '**/.git',
       'node_modules',
@@ -227,8 +203,24 @@ describe('Sites configuration and install commands', () => {
       '**/.claude',
       '.worktrees',
       '**/.worktrees',
-    ]);
-    expect(ignoreRules).toBeDefined();
+    ];
+
+    for (const [environment, configPath] of Object.entries(
+      appwriteConfigPaths,
+    )) {
+      const config = await loadAppwriteConfig(configPath);
+      const expectedSiteId =
+        environment === 'development'
+          ? 'intermed-web-dev'
+          : 'intermed-web-prod';
+      const site = appwriteResources(config).find(
+        (entry) =>
+          entry.kind === 'sites' && entry.resource.$id === expectedSiteId,
+      )?.resource;
+      expect(site, environment).toBeDefined();
+      expect(site?.ignore, environment).toEqual(expectedIgnoreRules);
+    }
+    const ignoreRules = expectedIgnoreRules;
 
     const ignoredPaths = [
       '.git/config',
