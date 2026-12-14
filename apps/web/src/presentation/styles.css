@@ -559,15 +559,12 @@ button {
 }
 
 .preferences-actions button,
-.confirmation-actions button {
+.confirmation-actions button,
+.preferences-status:empty {
   margin: 0;
 }
 
-.preferences-status:empty {
-  display: none;
-}
-
-dialog.confirmation-dialog::backdrop {
+.confirmation-dialog::backdrop {
   background: rgb(12 28 34 / 55%);
 }
 
@@ -582,6 +579,7 @@ dialog.confirmation-dialog::backdrop {
   border: 2px solid var(--accent);
   border-radius: 0.65rem;
   box-shadow: 0 1.25rem 3rem rgb(0 0 0 / 25%);
+  overflow-wrap: anywhere;
 }
 
 .confirmation-dialog h2 {

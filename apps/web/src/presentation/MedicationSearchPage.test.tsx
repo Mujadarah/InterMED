@@ -750,7 +750,9 @@ it('leaves an empty query local and reports a no-match result', async () => {
     search: vi.fn(async () => response([])),
   };
   renderPage({ status: 'ready', generation }, search);
-  expect(screen.getByRole('status')).toHaveTextContent(/Enter a name/);
+  const recentRegion = screen.getByRole('region', { name: 'Recent searches' });
+  expect(within(recentRegion).getByRole('status')).toBeEmptyDOMElement();
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(/Enter a name/);
   expect(search.search).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByRole('searchbox'), {

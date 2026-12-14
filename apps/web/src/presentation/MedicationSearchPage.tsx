@@ -602,11 +602,9 @@ export function MedicationSearchPage({
           aria-labelledby="recent-search-title"
         >
           <h2 id="recent-search-title">Recent searches</h2>
-          {recentNotice && (
-            <p className="preferences-status" role="status" aria-live="polite">
-              {recentNotice}
-            </p>
-          )}
+          <p className="preferences-status" role="status" aria-live="polite">
+            {recentNotice}
+          </p>
           {recentError && <p role="alert">{recentError}</p>}
           {recentLoading && <p aria-live="polite">Reading recent searches.</p>}
           {currentRecentLoad?.status === 'error' && !recentError && (
