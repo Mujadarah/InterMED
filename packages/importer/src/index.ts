@@ -8,3 +8,5 @@ export * from './parser-facade';
 export * from './diff';
 export * from './stage';
 export * from './publisher';
+export * from './xlsx-reader';
+export * from './anmdmr-xlsx-adapter';
