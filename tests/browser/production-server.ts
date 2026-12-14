@@ -245,7 +245,13 @@ self.addEventListener('message', event => {
     transfers,
     revision: (
       value:
-        'a' | 'b' | 'c' | 'harness' | 'catalogue-pilot' | 'clinical-preview',
+        | 'a'
+        | 'b'
+        | 'c'
+        | 'harness'
+        | 'catalogue-pilot'
+        | 'clinical-preview'
+        | 'dataset-preview',
     ) => {
       revision = value;
     },
