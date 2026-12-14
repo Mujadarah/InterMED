@@ -327,10 +327,11 @@ export function createPreferencesService(
         };
       });
     },
-    isFavorite: async (productId) =>
-      (await store.listFavorites()).some(
-        (favorite) => favorite.productId === productId,
-      ),
+    isFavorite: async (productId) => {
+      const parsed = parseStableId('MedicationProduct', productId);
+      if (!parsed.ok) return false;
+      return store.hasFavorite(parsed.id);
+    },
     addFavorite: (input) => store.addFavorite(input),
     removeFavorite: (productId) => store.removeFavorite(productId),
     listRecentSearches: () => store.listRecentSearches(),

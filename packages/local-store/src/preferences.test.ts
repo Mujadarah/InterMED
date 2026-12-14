@@ -1170,3 +1170,235 @@ it('preserves older accepted identifier formats and uses a constant safe fallbac
     expect(tombstone.lastKnownDisplayName).toBe('Saved medication');
   }
 });
+
+it('scopes addFavorite reconciliation to the added product without scanning all favorites or marking the generation reconciled', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  // Seed unrelated favorites and clear reconciledGenerationId to simulate a
+  // pending full-generation reconciliation.
+  const unrelatedIds: MedicationProductId[] = [];
+  for (let i = 0; i < 10; i += 1) {
+    const id = deriveStableId(
+      'MedicationProduct',
+      'synthetic-source',
+      `SP-UNRELATED-${i}`,
+    );
+    if (!id.ok) throw new Error('Could not derive synthetic id');
+    unrelatedIds.push(id.id);
+    await store.preferences.addFavorite({
+      productId: id.id,
+      lastKnownDisplayName: `Unrelated ${i}`,
+      lastKnownDatasetVersionId: alpha.generationId,
+    });
+  }
+  const db = await testDatabase(name);
+  await db.meta.update('dataset-state', { reconciledGenerationId: null });
+
+  const originalGetAll = IDBObjectStore.prototype.getAll;
+  const originalGet = IDBObjectStore.prototype.get;
+  let favoritesGetAllCalls = 0;
+  const productLookupKeys: unknown[] = [];
+
+  const getAllSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'getAll')
+    .mockImplementation(function (this: IDBObjectStore, query, count) {
+      if (this.name === 'favorites') favoritesGetAllCalls += 1;
+      return originalGetAll.call(this, query, count);
+    });
+  const getSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'get')
+    .mockImplementation(function (this: IDBObjectStore, key) {
+      if (this.name === 'products') productLookupKeys.push(key);
+      return originalGet.call(this, key);
+    });
+
+  try {
+    const added = await store.preferences.addFavorite({
+      productId: alpha.productIds['SP-FICTIVOL']!,
+      lastKnownDisplayName: 'Fictivol alpha',
+      lastKnownDatasetVersionId: alpha.generationId,
+    });
+
+    expect(added.status).toBe('available');
+    expect(favoritesGetAllCalls).toBe(0);
+    expect(productLookupKeys).toEqual([
+      [alpha.generationId, alpha.productIds['SP-FICTIVOL']!],
+    ]);
+    const meta = (await db.meta.get('dataset-state'))!;
+    expect(meta.reconciledGenerationId).toBeNull();
+  } finally {
+    getAllSpy.mockRestore();
+    getSpy.mockRestore();
+  }
+});
+
+it('checks favorite membership via primary-key lookup without scanning the favorites table', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  const fictivolId = alpha.productIds['SP-FICTIVOL']!;
+  const placebexId = alpha.productIds['SP-PLACEBEX']!;
+  await store.preferences.addFavorite({
+    productId: fictivolId,
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+
+  const originalGetAll = IDBObjectStore.prototype.getAll;
+  let favoritesGetAllCalls = 0;
+  const getAllSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'getAll')
+    .mockImplementation(function (this: IDBObjectStore, query, count) {
+      if (this.name === 'favorites') favoritesGetAllCalls += 1;
+      return originalGetAll.call(this, query, count);
+    });
+
+  try {
+    expect(await store.preferences.hasFavorite(fictivolId)).toBe(true);
+    expect(await store.preferences.hasFavorite(placebexId)).toBe(false);
+    expect(favoritesGetAllCalls).toBe(0);
+  } finally {
+    getAllSpy.mockRestore();
+  }
+
+  await store.preferences.removeFavorite(fictivolId);
+  expect(await store.preferences.hasFavorite(fictivolId)).toBe(false);
+});
+
+it('restores favorites without scanning unrelated favorites during merge or reconciliation', async () => {
+  const store = testStore();
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+
+  const unrelatedId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-EXISTING-UNRELATED',
+  );
+  if (!unrelatedId.ok) throw new Error('Could not derive synthetic id');
+  await store.preferences.addFavorite({
+    productId: unrelatedId.id,
+    lastKnownDisplayName: 'Unrelated existing',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+
+  const originalGetAll = IDBObjectStore.prototype.getAll;
+  const originalGet = IDBObjectStore.prototype.get;
+  let favoritesGetAllCalls = 0;
+  const productLookupKeys: unknown[] = [];
+
+  const getAllSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'getAll')
+    .mockImplementation(function (this: IDBObjectStore, query, count) {
+      if (this.name === 'favorites') favoritesGetAllCalls += 1;
+      return originalGetAll.call(this, query, count);
+    });
+  const getSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'get')
+    .mockImplementation(function (this: IDBObjectStore, key) {
+      if (this.name === 'products') productLookupKeys.push(key);
+      return originalGet.call(this, key);
+    });
+
+  try {
+    const result = await store.preferences.restoreFavorites([
+      {
+        productId: alpha.productIds['SP-FICTIVOL']!,
+        createdAt: '2026-05-01T10:00:00.000Z',
+      },
+    ]);
+
+    expect(result).toEqual({
+      status: 'restored',
+      addedCount: 1,
+      existingCount: 0,
+    });
+    expect(favoritesGetAllCalls).toBe(0);
+    expect(productLookupKeys).toEqual([
+      [alpha.generationId, alpha.productIds['SP-FICTIVOL']!],
+    ]);
+  } finally {
+    getAllSpy.mockRestore();
+    getSpy.mockRestore();
+  }
+});
+
+it('isolates a mid-batch tombstone QuotaExceededError so remaining favorites still reconcile', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  const beta = await bundle('beta', {
+    products: [{ key: 'SP-SYNTHETICA', name: 'Synthetica' }],
+  });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const fictivolId = alpha.productIds['SP-FICTIVOL']!;
+  const placebexId = alpha.productIds['SP-PLACEBEX']!;
+  await store.preferences.addFavorite({
+    productId: fictivolId,
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+  await store.preferences.addFavorite({
+    productId: placebexId,
+    lastKnownDisplayName: 'Placebex alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+
+  const originalPut = IDBObjectStore.prototype.put;
+  let failedFictivol = false;
+  const putSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'put')
+    .mockImplementation(function (this: IDBObjectStore, value, key) {
+      if (
+        this.name === 'tombstones' &&
+        typeof value === 'object' &&
+        value !== null &&
+        'productId' in value &&
+        (value as { productId?: unknown }).productId === fictivolId
+      ) {
+        failedFictivol = true;
+        throw Object.assign(new Error('Synthetic mid-batch quota'), {
+          name: 'QuotaExceededError',
+        });
+      }
+      return originalPut.call(this, value, key);
+    });
+
+  try {
+    await store.updates.stageAndActivate(beta.manifest, beta.text);
+    expect(failedFictivol).toBe(true);
+    expect(
+      (await store.preferences.listFavorites()).map((entry) => [
+        entry.productId,
+        entry.status,
+      ]),
+    ).toEqual([
+      [fictivolId, 'available'],
+      [placebexId, 'removed'],
+    ]);
+    expect(
+      (await store.preferences.listProductTombstones()).map(
+        (row) => row.productId,
+      ),
+    ).toEqual([placebexId]);
+    expect(store.maintenance.getStatus()).toMatchObject({
+      pending: true,
+      lastFailure: { reason: 'storage-quota' },
+    });
+    const meta = (await (await testDatabase(name)).meta.get('dataset-state'))!;
+    expect(meta.reconciledGenerationId).not.toBe(beta.generationId);
+  } finally {
+    putSpy.mockRestore();
+  }
+
+  await store.maintenance.retry();
+  expect(store.maintenance.getStatus().pending).toBe(false);
+  expect(
+    (await store.preferences.listFavorites()).map((entry) => entry.status),
+  ).toEqual(['removed', 'removed']);
+  expect(await store.preferences.listProductTombstones()).toHaveLength(2);
+});

@@ -9,6 +9,7 @@ import {
   type FavoriteEntry,
   type LocalPreferencesStore,
   type MedicationProductId,
+  type ProductTombstone,
   type RecentSearchEntry,
   type RestoreFavoriteInput,
   type RestoreFavoritesResult,
@@ -24,6 +25,7 @@ import {
   scopedCatalogueTable,
   type GenerationRecord,
   type LocalDatasetDatabase,
+  type RowKey,
 } from './schema';
 
 /** Maximum number of recent queries retained for one browser profile. */
@@ -117,6 +119,41 @@ async function pruneRecentSearches(
   return retained;
 }
 
+async function runBulkIsolated<T extends { readonly index: number }>(
+  items: readonly T[],
+  runBulk: () => Promise<unknown>,
+  runSingle: (item: T) => Promise<unknown>,
+  onFail: (index: number, error: unknown) => void,
+): Promise<void> {
+  if (items.length === 0) return;
+  try {
+    await runBulk();
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'failuresByPos' in error &&
+      typeof error.failuresByPos === 'object' &&
+      error.failuresByPos !== null
+    ) {
+      for (const [pos, cause] of Object.entries(error.failuresByPos)) {
+        const failed = items[Number(pos)];
+        if (failed) onFail(failed.index, cause);
+      }
+      return;
+    }
+    await Promise.allSettled(
+      items.map(async (item) => {
+        try {
+          await runSingle(item);
+        } catch (itemError) {
+          onFail(item.index, itemError);
+        }
+      }),
+    );
+  }
+}
+
 export function createPreferences(deps: PreferencesDeps): Preferences {
   /**
    * Make the local favorites match one generation: stable id lookups only, in
@@ -125,14 +162,14 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
    */
   async function reconcilePreferences(
     generationId: string,
-    restoredIds?: ReadonlySet<MedicationProductId>,
+    targetIds?: ReadonlySet<MedicationProductId>,
   ): Promise<void> {
     await deps.onMaintenance?.({
       kind: 'preference-reconciliation',
       generationId,
     });
     const db = deps.requireDatabase();
-    const failures: string[] = [];
+    let failures: string[] = [];
     let quotaFailure = false;
     await db.transaction(
       'rw',
@@ -145,50 +182,122 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         const meta = await transaction.meta.get('dataset-state');
         const active = meta?.activeGenerationId ?? null;
         if (active !== generationId) return;
-        const favorites = await transaction.favorites.toArray();
-        for (const favorite of favorites) {
-          if (
-            restoredIds &&
-            (!restoredIds.has(favorite.productId) ||
-              favorite.status !== 'unresolved')
-          )
-            continue;
+        const favorites: FavoriteEntry[] = targetIds
+          ? targetIds.size === 0
+            ? []
+            : (await transaction.favorites.bulkGet([...targetIds])).filter(
+                (favorite): favorite is FavoriteEntry =>
+                  favorite !== undefined && favorite.status === 'unresolved',
+              )
+          : await transaction.favorites.toArray();
+        const productKeys: RowKey[] = favorites.map((favorite) => [
+          generationId,
+          favorite.productId,
+        ]);
+        const productRows =
+          productKeys.length > 0
+            ? await transaction.products.bulkGet(productKeys)
+            : [];
+        const failedIndices = new Set<number>();
+        const onFail = (index: number, error: unknown): void => {
+          failedIndices.add(index);
+          if (isQuotaError(error)) quotaFailure = true;
+        };
+
+        const availableBatch: Array<{
+          readonly index: number;
+          readonly key: MedicationProductId;
+          readonly changes: Partial<FavoriteEntry>;
+        }> = [];
+        const removedBatch: Array<{
+          readonly index: number;
+          readonly key: MedicationProductId;
+          readonly tombstone: ProductTombstone;
+        }> = [];
+
+        for (const [index, favorite] of favorites.entries()) {
           // One product's failure must never stop the others (Codacy item 3).
           try {
             // Stable product id lookup: a favorite is never remapped.
-            const row = await transaction.products.get([
-              generationId,
-              favorite.productId,
-            ]);
+            const row = productRows[index];
             if (row) {
-              await transaction.favorites.update(favorite.productId, {
-                status: 'available',
-                lastKnownDisplayName: row.entity.commercialName,
-                lastKnownDatasetVersionId: row.entity.datasetVersionId,
+              availableBatch.push({
+                index,
+                key: favorite.productId,
+                changes: {
+                  status: 'available',
+                  lastKnownDisplayName: row.entity.commercialName,
+                  lastKnownDatasetVersionId: row.entity.datasetVersionId,
+                },
               });
-              // The same stable product id is back: its tombstone is stale
-              // (Codacy review fix 2).
-              await transaction.tombstones.delete(favorite.productId);
             } else {
-              await transaction.tombstones.put({
-                productId: favorite.productId,
-                lastKnownDisplayName: favorite.lastKnownDisplayName,
-                removedAt: new Date(deps.now()).toISOString(),
-              });
-              // Only rows that still exist are updated: a favorite removed
-              // while this ran stays removed.
-              await transaction.favorites.update(favorite.productId, {
-                status: 'removed',
+              removedBatch.push({
+                index,
+                key: favorite.productId,
+                tombstone: {
+                  productId: favorite.productId,
+                  lastKnownDisplayName: favorite.lastKnownDisplayName,
+                  removedAt: new Date(deps.now()).toISOString(),
+                },
               });
             }
           } catch (error) {
-            failures.push(favorite.productId);
-            if (isQuotaError(error)) quotaFailure = true;
+            onFail(index, error);
           }
         }
-        // A backup checks only its own unresolved entries. Only a successful
-        // full run can mark reconciliation complete for the generation.
-        if (!restoredIds && failures.length === 0)
+
+        await runBulkIsolated(
+          removedBatch,
+          () =>
+            transaction.tombstones.bulkPut(
+              removedBatch.map((item) => item.tombstone),
+            ),
+          (item) => transaction.tombstones.put(item.tombstone),
+          onFail,
+        );
+
+        const favoriteUpdateBatch = [
+          ...availableBatch,
+          ...removedBatch
+            .filter((item) => !failedIndices.has(item.index))
+            .map((item) => ({
+              index: item.index,
+              key: item.key,
+              changes: { status: 'removed' as const },
+            })),
+        ];
+
+        // Only rows that still exist are updated: a favorite removed while
+        // this ran stays removed.
+        await runBulkIsolated(
+          favoriteUpdateBatch,
+          () => transaction.favorites.bulkUpdate(favoriteUpdateBatch),
+          (item) => transaction.favorites.update(item.key, item.changes),
+          onFail,
+        );
+
+        // The same stable product id is back: its tombstone is stale
+        // (Codacy review fix 2).
+        const tombstonesToDelete = availableBatch.filter(
+          (item) => !failedIndices.has(item.index),
+        );
+        await runBulkIsolated(
+          tombstonesToDelete,
+          () =>
+            transaction.tombstones.bulkDelete(
+              tombstonesToDelete.map((item) => item.key),
+            ),
+          (item) => transaction.tombstones.delete(item.key),
+          onFail,
+        );
+
+        failures = [...failedIndices]
+          .sort((a, b) => a - b)
+          .map((index) => favorites[index]!.productId);
+        // A scoped reconciliation checks only its own unresolved entries. Only
+        // a successful full run can mark reconciliation complete for the
+        // generation.
+        if (!targetIds && failures.length === 0)
           await transaction.meta.update('dataset-state', {
             reconciledGenerationId: generationId,
           });
@@ -211,6 +320,12 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       await deps.open();
       return deps.requireDatabase().favorites.toArray();
     },
+    hasFavorite: async (productId) => {
+      await deps.open();
+      return (
+        (await deps.requireDatabase().favorites.get(productId)) !== undefined
+      );
+    },
     addFavorite: async (input) => {
       await deps.open();
       const db = deps.requireDatabase();
@@ -223,7 +338,11 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       };
       await db.favorites.put(entry);
       const record = await deps.currentGenerationRecord();
-      if (record) await reconcilePreferences(record.generationId);
+      if (record)
+        await reconcilePreferences(
+          record.generationId,
+          new Set([input.productId]),
+        );
       return (await db.favorites.get(input.productId)) ?? entry;
     },
     removeFavorite: async (productId) => {
@@ -244,31 +363,36 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
           [db.writerLock, db.favorites],
           async (transaction) => {
             if (!(await lease.revalidate(transaction.writerLock))) return null;
-            const existing = await transaction.favorites.toArray();
-            const existingById = new Map(
-              existing.map((entry) => [entry.productId, entry]),
-            );
+            const existingRows =
+              normalized.length > 0
+                ? await transaction.favorites.bulkGet(
+                    normalized.map((item) => item.productId),
+                  )
+                : [];
             const unresolvedIds = new Set<MedicationProductId>();
+            const newEntries: FavoriteEntry[] = [];
             let addedCount = 0;
             let existingCount = 0;
-            for (const item of normalized) {
-              const saved = existingById.get(item.productId);
+            for (const [index, item] of normalized.entries()) {
+              const saved = existingRows[index];
               if (saved) {
                 existingCount += 1;
                 if (saved.status === 'unresolved')
                   unresolvedIds.add(item.productId);
                 continue;
               }
-              const entry: FavoriteEntry = {
+              newEntries.push({
                 productId: item.productId,
                 createdAt: item.createdAt,
                 lastKnownDisplayName: item.fallbackDisplayName,
                 lastKnownDatasetVersionId: null,
                 status: 'unresolved',
-              };
-              await transaction.favorites.add(entry);
+              });
               unresolvedIds.add(item.productId);
               addedCount += 1;
+            }
+            if (newEntries.length > 0) {
+              await transaction.favorites.bulkAdd(newEntries);
             }
             return { addedCount, existingCount, unresolvedIds };
           },
