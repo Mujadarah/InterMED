@@ -55,12 +55,18 @@ that adapter. Never bypass it by directly replacing public files or rows.
 Build `npm --workspace @intermed/web run build:shell-test-anmdmr` with all six
 public `INTERMED_SHELL_TEST_*` settings defined: endpoint, project ID, database
 ID, versions table ID, bundles table ID and bucket ID. The endpoint must be a
-same-origin path, not an external hostname. This is a fixture-free artifact;
-the trusted host must route only the required catalogue read paths to the
-isolated Shell Test project. Keep the existing CSP's `connect-src 'self'`; never
-put an Appwrite write key or authenticated proxy in the browser. Confirm the
-routing and read-only access against the intended Shell Test host before
-turning on source publication. No such hosted routing or grant is deployed here.
+same-origin path or the exact Frankfurt Appwrite regional API for the
+isolated Shell Test project. Only that explicit hosted build may add the
+regional API to its connection policy. Normal builds retain the same-origin
+policy. Never include Appwrite credentials in the browser. Any anonymous
+release should grant read access only to the selected bundle, descriptor and
+manifest, never to the bucket or tables. Verify that staged records remain
+private and the app can download the intended immutable version.
+
+For Storage objects served as application/gzip, the descriptor records the
+compressed byte size and SHA-256, while the manifest records the SHA-256 of
+the exact UTF-8 catalogue after decompression. The client bounds both sizes
+and verifies both hashes before replacing an installed catalogue.
 
 Browser CI uses the exact build mode against a fictional same-origin contract.
 For live acceptance, open the deployed Shell Test build on an iPhone while

@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, type Plugin } from 'vite';
 import {
   resolveAppwriteCatalogueConfig,
+  SHELL_TEST_API_ENDPOINT,
   type AppwriteCatalogueSourceConfig,
   type AppwriteCatalogueSourceOverrides,
 } from '../infrastructure/appwrite-catalogue-config.ts';
@@ -153,6 +154,10 @@ export function shellTestCataloguePlugin(
       'Shell Test ANMDMR requires all six public Appwrite settings',
     );
   }
+  if (!hosted && overrides?.endpoint === SHELL_TEST_API_ENDPOINT)
+    throw new Error(
+      'Regional Appwrite is permitted only in the hosted ANMDMR build',
+    );
   const resolvedConfig = overrides
     ? resolveAppwriteCatalogueConfig(undefined, overrides)
     : null;

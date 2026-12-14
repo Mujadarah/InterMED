@@ -373,3 +373,85 @@ describe('createAppwriteCatalogueSource', () => {
     });
   });
 });
+
+describe('hosted Shell Test connection', () => {
+  const endpoint = 'https://fra.cloud.appwrite.io/v1';
+  const projectId = '6ac4b25b0012379cf3d0';
+  const path = '/tablesdb/intermed-datasets/tables/dataset-versions/rows';
+  const config = resolveAppwriteCatalogueConfig(undefined, {
+    endpoint,
+    projectId,
+  });
+
+  it('only accepts the exact regional endpoint for the designated Shell Test project', () => {
+    expect(isTrustedAppwriteTablesDbUrl(endpoint + path, config)).toBe(true);
+    expect(isTrustedAppwriteTablesDbUrl(endpoint + '/account', config)).toBe(
+      false,
+    );
+    expect(
+      isTrustedAppwriteTablesDbUrl(endpoint + path, {
+        ...config,
+        projectId: 'intermed-dev',
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedAppwriteTablesDbUrl(
+        'https://fra.cloud.appwrite.io.example.org/v1' + path,
+        config,
+      ),
+    ).toBe(false);
+  });
+
+  it('verifies compressed bundle length and checksum before decoding', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const { createHash } = await import('node:crypto');
+    const expected = '{"synthetic":true}';
+    const gzip = Uint8Array.from(gzipSync(expected));
+    const checksum =
+      'sha256:' + createHash('sha256').update(gzip).digest('hex');
+    const derived = deriveStableId(
+      'DatasetVersion',
+      'source.synthetic',
+      'gzip-fixture',
+    );
+    if (!derived.ok) throw new Error('Invalid fixture ID');
+    const desc = {
+      id: 'fixture',
+      datasetVersionId: derived.id,
+      fileName: 'fictional.json.gz',
+      contentType: 'application/gzip',
+      byteSize: gzip.length,
+      checksum,
+      url:
+        endpoint +
+        '/storage/buckets/published-datasets/files/fixture/view?project=' +
+        projectId,
+    };
+    const download = vi.fn(async () => new Response(Uint8Array.from(gzip)));
+    const loader = createAppwriteBundleLoader({
+      ...config,
+      decodeBundleBytes,
+      fetchImpl: download,
+    });
+    await expect(loader.loadBundle(desc)).resolves.toEqual({
+      status: 'available',
+      text: expected,
+    });
+    await expect(
+      loader.loadBundle({ ...desc, byteSize: gzip.length - 1 }),
+    ).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'invalid-response',
+    });
+    await expect(
+      loader.loadBundle({ ...desc, checksum: 'sha256:' + '0'.repeat(64) }),
+    ).resolves.toEqual({
+      status: 'unavailable',
+      reason: 'invalid-response',
+    });
+    expect(download).toHaveBeenCalledWith(
+      desc.url,
+      expect.objectContaining({ credentials: 'omit', redirect: 'error' }),
+    );
+  });
+});

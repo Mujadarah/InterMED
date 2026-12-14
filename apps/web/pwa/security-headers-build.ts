@@ -10,7 +10,7 @@ import {
  * Emit security-header files outside the public shell's precache list.
  * Cloudflare Pages serves existing assets before its default SPA fallback.
  */
-export function securityHeadersBuild(): Plugin {
+export function securityHeadersBuild(connectOrigin?: string): Plugin {
   let outputDirectory = '';
   return {
     name: 'intermed-security-headers',
@@ -21,11 +21,11 @@ export function securityHeadersBuild(): Plugin {
     async writeBundle() {
       await writeFile(
         resolve(outputDirectory, '_headers'),
-        renderHeadersFile(),
+        renderHeadersFile(connectOrigin),
       );
       await writeFile(
         resolve(outputDirectory, 'security-headers.json'),
-        `${JSON.stringify(buildSecurityHeadersManifest(), null, 2)}\n`,
+        `${JSON.stringify(buildSecurityHeadersManifest(connectOrigin), null, 2)}\n`,
       );
     },
   };

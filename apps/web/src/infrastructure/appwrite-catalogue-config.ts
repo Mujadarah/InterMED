@@ -30,6 +30,16 @@ export const DEFAULT_SHELL_TEST_APPWRITE_CONFIG: AppwriteCatalogueSourceConfig =
     bundleBucketId: 'published-datasets',
   };
 
+export const SHELL_TEST_API_ORIGIN = 'https://fra.cloud.appwrite.io';
+export const SHELL_TEST_API_ENDPOINT = SHELL_TEST_API_ORIGIN + '/v1';
+export const SHELL_TEST_PROJECT_ID = '6ac4b25b0012379cf3d0';
+
+export function isShellTestApi(endpoint: string, projectId: string): boolean {
+  return (
+    endpoint === SHELL_TEST_API_ENDPOINT && projectId === SHELL_TEST_PROJECT_ID
+  );
+}
+
 const RESOURCE_ID_MAX_LENGTH = 36;
 const ENDPOINT_MAX_LENGTH = 200;
 
@@ -131,7 +141,10 @@ export function resolveAppwriteCatalogueConfig(
     overrides?.bundleBucketId ??
     DEFAULT_SHELL_TEST_APPWRITE_CONFIG.bundleBucketId;
 
-  if (!isTrustedAppwriteEndpoint(endpoint)) {
+  if (
+    !isTrustedAppwriteEndpoint(endpoint) &&
+    !isShellTestApi(endpoint, projectId)
+  ) {
     throw new Error('Untrusted Appwrite endpoint');
   }
   for (const id of [

@@ -1,10 +1,17 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
-import { metaContentSecurityPolicy } from './security-headers.ts';
+import { catalogueMetaCsp } from './security-headers.ts';
 import { parseConfig } from './src/config.ts';
 import { securityHeadersBuild } from './pwa/security-headers-build.ts';
 import { shellBuild } from './pwa/shell-build.ts';
-import { shellTestCataloguePlugin } from './src/dev/shell-test-catalogue-build.ts';
+import {
+  SHELL_TEST_API_ENDPOINT,
+  SHELL_TEST_API_ORIGIN,
+} from './src/infrastructure/appwrite-catalogue-config.ts';
+import {
+  SHELL_TEST_ANMDMR_MODE,
+  shellTestCataloguePlugin,
+} from './src/dev/shell-test-catalogue-build.ts';
 
 // A reference build must exclude even lazy chunks and side-effect imports.
 function referenceBoundary(): Plugin {
@@ -42,9 +49,7 @@ function referenceBoundary(): Plugin {
   };
 }
 
-const shellCsp = metaContentSecurityPolicy;
-
-function productionShellCsp(): Plugin {
+function productionShellCsp(connectOrigin?: string): Plugin {
   return {
     name: 'intermed-production-shell-csp',
     apply: 'build',
@@ -55,7 +60,7 @@ function productionShellCsp(): Plugin {
           tag: 'meta',
           attrs: {
             'http-equiv': 'Content-Security-Policy',
-            content: shellCsp,
+            content: catalogueMetaCsp(connectOrigin),
           },
           injectTo: 'head-prepend',
         },
@@ -101,13 +106,18 @@ export function localStoreHarnessPlugin(
 
 export default defineConfig(({ mode }) => {
   parseConfig(loadEnv(mode, process.cwd(), 'VITE_'));
+  const connectOrigin =
+    mode === SHELL_TEST_ANMDMR_MODE &&
+    process.env['INTERMED_SHELL_TEST_ENDPOINT'] === SHELL_TEST_API_ENDPOINT
+      ? SHELL_TEST_API_ORIGIN
+      : undefined;
   return {
     plugins: [
       react(),
       shellBuild(mode),
       mode === 'reference' && referenceBoundary(),
-      securityHeadersBuild(),
-      productionShellCsp(),
+      securityHeadersBuild(connectOrigin),
+      productionShellCsp(connectOrigin),
       localStoreHarnessPlugin(mode),
       shellTestCataloguePlugin(mode),
     ],
