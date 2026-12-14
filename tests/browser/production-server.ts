@@ -7,6 +7,12 @@ import type { Socket } from 'node:net';
 import { renderWorker } from '../../apps/web/pwa/worker';
 import type { ShellRelease } from '../../apps/web/pwa/shell-build';
 import { renderHeadersFile } from '../../apps/web/security-headers';
+import {
+  buildAppwriteContractState,
+  dispatchAppwriteContractRequest,
+  prepareAppwriteCatalogueVersion,
+  type AppwriteContractState,
+} from '../../apps/web/src/dev/shell-test-catalogue-files';
 
 function resolveHeadersFile(
   headersFile: string,
@@ -36,6 +42,16 @@ function resolveHeadersFile(
   );
 }
 
+export type CatalogueOverride =
+  | { readonly kind: 'default' }
+  | { readonly kind: 'http-503' }
+  | { readonly kind: 'network-error' }
+  | { readonly kind: 'invalid-manifest' }
+  | {
+      readonly kind: 'custom';
+      readonly state: AppwriteContractState;
+    };
+
 /** Node-only test controls: no admin endpoints are served to the application. */
 export async function productionServer(
   precacheAssets?: number,
@@ -43,6 +59,12 @@ export async function productionServer(
 ) {
   const syntheticAssets = new Map<string, string>();
   let revision = 'a';
+  let catalogueOverride: CatalogueOverride = { kind: 'default' };
+  let defaultAppwriteState: Promise<AppwriteContractState> | null = null;
+  const getDefaultAppwriteState = () =>
+    (defaultAppwriteState ??= prepareAppwriteCatalogueVersion().then((v1) =>
+      buildAppwriteContractState([v1]),
+    ));
   let failure:
     | 'none'
     | 'asset'
@@ -60,7 +82,8 @@ export async function productionServer(
   const sockets = new Set<Socket>();
   const renderedHeaders = options?.securityHeaders ? renderHeadersFile() : '';
   const server = createServer(async (request, response) => {
-    const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    const parsedUrl = new URL(request.url ?? '/', 'http://localhost');
+    const path = parsedUrl.pathname;
     requests.push(request.url ?? '/');
     const sendBody = (body: string | Uint8Array) => {
       const bytes = Buffer.from(body);
@@ -84,6 +107,44 @@ export async function productionServer(
     if (failure === 'offline') {
       request.socket.destroy();
       return;
+    }
+    if (path.startsWith('/appwrite/v1/')) {
+      if (catalogueOverride.kind === 'network-error') {
+        request.socket.destroy();
+        return;
+      }
+      if (catalogueOverride.kind === 'http-503') {
+        response.writeHead(503);
+        sendBody('Synthetic Appwrite outage');
+        return;
+      }
+      if (
+        catalogueOverride.kind === 'invalid-manifest' &&
+        path.includes('/tables/dataset-versions/rows')
+      ) {
+        response.setHeader('Content-Type', 'application/json; charset=utf-8');
+        sendBody(JSON.stringify({ total: 1, rows: [{ $id: 'invalid-row' }] }));
+        return;
+      }
+      const state =
+        catalogueOverride.kind === 'custom'
+          ? catalogueOverride.state
+          : await getDefaultAppwriteState();
+      const matched = dispatchAppwriteContractRequest(
+        {
+          method: request.method ?? 'GET',
+          pathname: path,
+          searchParams: parsedUrl.searchParams,
+          headers: request.headers,
+        },
+        state,
+      );
+      if (matched) {
+        response.statusCode = matched.status;
+        response.setHeader('Content-Type', matched.contentType);
+        sendBody(matched.body);
+        return;
+      }
     }
     if (path === '/test-probe.html') {
       response.setHeader('Content-Type', 'text/html');
@@ -212,6 +273,7 @@ self.addEventListener('message', event => {
         '.html': 'text/html',
         '.js': 'text/javascript',
         '.css': 'text/css',
+        '.json': 'application/json',
         '.png': 'image/png',
         '.webmanifest': 'application/manifest+json',
       };
@@ -251,9 +313,13 @@ self.addEventListener('message', event => {
         | 'harness'
         | 'catalogue-pilot'
         | 'clinical-preview'
-        | 'dataset-preview',
+        | 'dataset-preview'
+        | 'shell-test-catalogue',
     ) => {
       revision = value;
+    },
+    catalogue: (value: CatalogueOverride) => {
+      catalogueOverride = value;
     },
     failure: (value: typeof failure) => {
       failure = value;

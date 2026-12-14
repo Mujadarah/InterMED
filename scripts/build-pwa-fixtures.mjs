@@ -14,6 +14,7 @@ export default function buildPwaFixtures() {
     'catalogue-pilot',
     'clinical-preview',
     'dataset-preview',
+    'shell-test-catalogue',
   ]) {
     const result = spawnSync(
       process.execPath,
@@ -25,7 +26,8 @@ export default function buildPwaFixtures() {
         ...(revision === 'catalogue-pilot' ||
         revision === 'harness' ||
         revision === 'clinical-preview' ||
-        revision === 'dataset-preview'
+        revision === 'dataset-preview' ||
+        revision === 'shell-test-catalogue'
           ? ['--mode', revision]
           : []),
       ],

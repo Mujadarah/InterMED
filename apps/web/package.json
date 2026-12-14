@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "build:reference": "vite build --mode reference --outDir dist-reference",
-    "build:clinical-preview": "vite build --mode clinical-preview --outDir dist-clinical-preview"
+    "build:clinical-preview": "vite build --mode clinical-preview --outDir dist-clinical-preview",
+    "build:shell-test-catalogue": "vite build --mode shell-test-catalogue --outDir dist-shell-test-catalogue"
   },
   "dependencies": {
     "@intermed/data-access": "0.0.0",

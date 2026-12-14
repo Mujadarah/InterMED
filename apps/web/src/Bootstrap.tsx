@@ -45,9 +45,17 @@ import {
   useDocumentTitle,
 } from './presentation/route-title';
 import { parseConfig } from './config';
-import type { AppConfig } from './config';
+import type { AppConfig, PublishedDatasetConfig } from './config';
 import type { ShellController } from './application/shell';
 import { developmentShell } from './application/shell';
+import {
+  createAppwriteCatalogueSource,
+  resolveAppwriteCatalogueConfig,
+  type AppwriteCatalogueSourceOverrides,
+} from './infrastructure/appwrite-catalogue-source';
+
+declare const __INTERMED_SHELL_TEST_APPWRITE__:
+  AppwriteCatalogueSourceOverrides | undefined;
 
 /**
  * Composition root: the only production module allowed to construct the local
@@ -56,6 +64,7 @@ import { developmentShell } from './application/shell';
  */
 let browserDataset: LocalDatasetStore | undefined;
 let syntheticPreviewDataset: LocalDatasetStore | undefined;
+let shellTestCatalogueDataset: LocalDatasetStore | undefined;
 const datasetUpdateServices = new WeakMap<
   LocalDatasetStore,
   DatasetUpdateService
@@ -119,9 +128,48 @@ function createSyntheticFixtureSource(): {
   return { reader, loader };
 }
 
-function browserDatasetStore(): LocalDatasetStore {
+function browserDatasetStore(
+  publishedDatasets?: PublishedDatasetConfig,
+): LocalDatasetStore {
   // The standard build neither includes the fictional catalogue nor changes
-  // its database. The opt-in preview uses a separate IndexedDB namespace.
+  // its database. Opt-in modes use separate IndexedDB namespaces.
+  if (import.meta.env.MODE === 'shell-test-catalogue') {
+    if (!shellTestCatalogueDataset) {
+      const appwriteConfig = resolveAppwriteCatalogueConfig(
+        publishedDatasets,
+        typeof __INTERMED_SHELL_TEST_APPWRITE__ !== 'undefined'
+          ? __INTERMED_SHELL_TEST_APPWRITE__
+          : undefined,
+      );
+      const store = createLocalDatasetStore({
+        name: 'intermed-shell-test-catalogue',
+        dataset: SYNTHETIC_DATASET,
+        ...createAppwriteCatalogueSource({
+          config: appwriteConfig,
+          decodeBundleBytes,
+        }),
+      });
+      shellTestCatalogueDataset = store;
+      const updates = datasetUpdateFor(store);
+      // Automatically download on first online open and check/activate newer
+      // verified versions on subsequent online runs. Offline reopens skip
+      // network completely and keep the persisted local generation ready.
+      void store.open().then((state) => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          return state;
+        }
+        if (
+          state.status === 'never-downloaded' ||
+          state.status === 'ready' ||
+          state.status === 'update-failed'
+        ) {
+          return updates.downloadAndActivate().catch(() => {});
+        }
+        return state;
+      });
+    }
+    return shellTestCatalogueDataset;
+  }
   if (import.meta.env.MODE === 'dataset-preview') {
     syntheticPreviewDataset ??= createLocalDatasetStore({
       name: 'intermed-dataset-preview',
@@ -255,12 +303,14 @@ export function Bootstrap({
     );
   }
   const localStore =
-    injectedLocalStore ?? (dataset ? undefined : browserDatasetStore());
+    injectedLocalStore ??
+    (dataset ? undefined : browserDatasetStore(config.publishedDatasets));
   const datasetSource = dataset ?? localStore!;
   const datasetUpdateService =
     localStore?.updates &&
     (injectedLocalStore === localStore ||
-      import.meta.env.MODE === 'dataset-preview')
+      import.meta.env.MODE === 'dataset-preview' ||
+      import.meta.env.MODE === 'shell-test-catalogue')
       ? datasetUpdateFor(localStore)
       : unavailableDatasetUpdateService;
   const searchService =
