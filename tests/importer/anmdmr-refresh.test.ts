@@ -1,7 +1,10 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { SourcePermissionRecord } from '@intermed/domain';
-import { refreshAnmdmrCatalogue } from '../../packages/importer/src/anmdmr-refresh';
+import {
+  readPrivateAnmdmrCatalogue,
+  refreshAnmdmrCatalogue,
+} from '../../packages/importer/src/anmdmr-refresh';
 import {
   publishReviewedAnmdmrCatalogue,
   type AnmdmrReleaseApproval,
@@ -109,6 +112,44 @@ describe('scheduled ANMDMR refresh', () => {
       coverage: 'incomplete',
       rightsApprovalReference: 'not-approved',
     });
+  });
+
+  it('reports identity-only deltas and fails closed on a corrupt comparison stage', async () => {
+    const { input, ports } = scenario();
+    await refreshAnmdmrCatalogue(input, ports);
+    const stage = ports.stagePrivately.mock.calls[0]![0];
+    const valid = JSON.stringify(stage);
+    const snapshot = readPrivateAnmdmrCatalogue(valid, stage.workbookSha256);
+    const [existing] = snapshot.products;
+    if (!existing) throw new Error('Missing fixture product');
+    const readComparisonBaseline = vi.fn(async () => ({
+      ...snapshot,
+      products: [
+        { ...existing, sourceVersion: 'older', lastSeenAt: time },
+        { ...existing, sourceProductId: 'W90000802' },
+      ],
+    }));
+    ports.stagePrivately.mockClear();
+    await expect(
+      refreshAnmdmrCatalogue(input, { ...ports, readComparisonBaseline }),
+    ).resolves.toMatchObject({
+      status: 'staged',
+      sourceVersion: input.sourceVersion,
+      conflictingCimGroups: 1,
+      delta: { added: 0, changed: 0, removed: 1, unchanged: 1 },
+    });
+    ports.stagePrivately.mockClear();
+    expect(() =>
+      readPrivateAnmdmrCatalogue(valid, stage.workbookSha256, 'wrong-version'),
+    ).toThrow('Invalid private ANMDMR stage');
+    await expect(
+      refreshAnmdmrCatalogue(input, {
+        ...ports,
+        readComparisonBaseline: async () =>
+          readPrivateAnmdmrCatalogue('{}', stage.workbookSha256),
+      }),
+    ).resolves.toEqual({ status: 'failed', reason: 'private-storage' });
+    expect(ports.stagePrivately).not.toHaveBeenCalled();
   });
 
   it('does not parse or stage a changed workbook without a matching review', async () => {
