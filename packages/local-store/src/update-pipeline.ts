@@ -140,6 +140,13 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     const db = deps.requireDatabase();
     const record = await db.generations.get(generationId);
     if (!record || record.status === 'ready') return;
+    const meta = await db.meta.get('dataset-state');
+    if (
+      meta?.activeGenerationId === generationId ||
+      meta?.previousGenerationId === generationId ||
+      deps.retention.isPinned(generationId)
+    )
+      return;
     await deps.retention.deleteGenerationRows(generationId, lease);
   }
 
@@ -173,14 +180,6 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       (await deps.retention.countsMatch(existing))
     )
       return { ok: true, generationId };
-    if (existing) {
-      const cleaned = await deps.retention.deleteGenerationRows(
-        generationId,
-        lease,
-      );
-      if (!cleaned)
-        return { ok: false, state: await abortStaging('lease-lost') };
-    }
     const manifestProblem = checkManifest(manifest, deps.dataset);
     if (manifestProblem)
       return { ok: false, state: await deps.fail(manifestProblem) };
@@ -196,6 +195,29 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       await checkBundle(manifest, bundleText);
     if (!validated.ok)
       return { ok: false, state: await deps.fail(validated.reason) };
+    if (existing) {
+      if (deps.retention.isPinned(generationId))
+        return { ok: false, state: await abortStaging('lease-lost') };
+      const meta = await db.meta.get('dataset-state');
+      const isReferenced =
+        meta?.activeGenerationId === generationId ||
+        meta?.previousGenerationId === generationId;
+      if (isReferenced) {
+        // Never tombstone or sweep an active or previous generation. An
+        // evicted `ready` generation (failed `countsMatch` above) is recovered
+        // in place via `bulkPut` below; any non-ready protected record aborts
+        // without deletion.
+        if (existing.status !== 'ready')
+          return { ok: false, state: await deps.fail('interrupted') };
+      } else {
+        const cleaned = await deps.retention.deleteGenerationRows(
+          generationId,
+          lease,
+        );
+        if (!cleaned)
+          return { ok: false, state: await abortStaging('lease-lost') };
+      }
+    }
     const synthetic = validated.synthetic;
     // Hold a shallow mutable view of the validated snapshot and drop the
     // validation wrapper so each collection becomes eligible for GC as soon as

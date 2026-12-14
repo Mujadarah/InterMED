@@ -138,6 +138,7 @@ export interface RetentionDeps {
 }
 
 export interface Retention {
+  isPinned(generationId: string): boolean;
   createReader(record: GenerationRecord): GenerationReader;
   pinnedReader(record: GenerationRecord): Promise<GenerationReader>;
   openPinned(generationId: string): Promise<GenerationReader | null>;
@@ -165,6 +166,21 @@ export function createRetention(deps: RetentionDeps): Retention {
     const count = (pins.get(generationId) ?? 0) - 1;
     if (count > 0) pins.set(generationId, count);
     else pins.delete(generationId);
+  }
+
+  function isPinned(generationId: string): boolean {
+    return (pins.get(generationId) ?? 0) > 0;
+  }
+
+  function isProtectedGeneration(
+    meta: DatasetStateRecord | undefined,
+    generationId: string,
+  ): boolean {
+    return (
+      meta?.activeGenerationId === generationId ||
+      meta?.previousGenerationId === generationId ||
+      isPinned(generationId)
+    );
   }
 
   function createReader(record: GenerationRecord): GenerationReader {
@@ -863,8 +879,8 @@ export function createRetention(deps: RetentionDeps): Retention {
   /**
    * Phase 1: claim one generation for deletion in a metadata-only rw
    * transaction. Re-checks active/previous pointers, in-tab pins, and the
-   * writer lease before marking the record `deleting`. An existing `deleting`
-   * record is claimed immediately so an interrupted sweep can resume.
+   * writer lease before claiming an existing `deleting` tombstone or marking
+   * the record `deleting`.
    */
   async function claimForDeletion(
     db: LocalDatasetDatabase,
@@ -890,13 +906,11 @@ export function createRetention(deps: RetentionDeps): Retention {
       );
       const staged = await generations.get(generationId);
       if (!staged) return 'skip';
-      if (staged.status === 'deleting') return 'claimed';
       const current = await transaction
         .table<DatasetStateRecord, string>('meta')
         .get('dataset-state');
-      if (current?.activeGenerationId === generationId) return 'skip';
-      if (current?.previousGenerationId === generationId) return 'skip';
-      if ((pins.get(generationId) ?? 0) > 0) return 'skip';
+      if (isProtectedGeneration(current, generationId)) return 'skip';
+      if (staged.status === 'deleting') return 'claimed';
       if (options.onlyStaging && staged.status !== 'staging') return 'skip';
       await generations.update(generationId, { status: 'deleting' });
       return 'claimed';
@@ -906,8 +920,9 @@ export function createRetention(deps: RetentionDeps): Retention {
   /**
    * Phase 2: sweep one generation across every catalogue store using
    * single-store primary-key range transactions bounded to DELETE_CHUNK_SIZE
-   * rows. Revalidates the writer lease on every chunk and yields to the event
-   * loop between chunks so concurrent reads and heartbeats are never starved.
+   * rows. Revalidates the writer lease and active/previous/pin guards on every
+   * chunk and yields to the event loop between chunks so concurrent reads and
+   * heartbeats are never starved.
    */
   async function sweepGenerationRows(
     db: LocalDatasetDatabase,
@@ -919,6 +934,7 @@ export function createRetention(deps: RetentionDeps): Retention {
       const storeTable = catalogueTable(db, name);
       const tables = [
         ...(lease ? [db.writerLock] : []),
+        db.meta,
         ...(expectedStatus ? [db.generations] : []),
         storeTable,
       ];
@@ -934,6 +950,10 @@ export function createRetention(deps: RetentionDeps): Retention {
               ))
             )
               return 'aborted';
+            const current = await transaction
+              .table<DatasetStateRecord, string>('meta')
+              .get('dataset-state');
+            if (isProtectedGeneration(current, generationId)) return 'aborted';
             if (expectedStatus) {
               const record = await transaction
                 .table<GenerationRecord, string>('generations')
@@ -970,7 +990,7 @@ export function createRetention(deps: RetentionDeps): Retention {
 
   /**
    * Phase 3: delete the `generations` metadata row only after all 10 catalogue
-   * stores are empty for `generationId`.
+   * stores are empty for `generationId` and it remains unprotected.
    */
   async function finalizeDeletion(
     db: LocalDatasetDatabase,
@@ -978,7 +998,9 @@ export function createRetention(deps: RetentionDeps): Retention {
     lease?: WriterLease,
     expectedStatus?: GenerationRecord['status'],
   ): Promise<boolean> {
-    const tables = lease ? [db.generations, db.writerLock] : [db.generations];
+    const tables = lease
+      ? [db.generations, db.meta, db.writerLock]
+      : [db.generations, db.meta];
     return db.transaction('rw', tables, async (transaction) => {
       if (
         lease &&
@@ -987,6 +1009,10 @@ export function createRetention(deps: RetentionDeps): Retention {
         ))
       )
         return false;
+      const current = await transaction
+        .table<DatasetStateRecord, string>('meta')
+        .get('dataset-state');
+      if (isProtectedGeneration(current, generationId)) return false;
       const generations = transaction.table<GenerationRecord, string>(
         'generations',
       );
@@ -1005,12 +1031,14 @@ export function createRetention(deps: RetentionDeps): Retention {
   ): Promise<boolean> {
     const db = deps.requireDatabase();
     const markTables = lease
-      ? [db.generations, db.writerLock]
-      : [db.generations];
+      ? [db.generations, db.meta, db.writerLock]
+      : [db.generations, db.meta];
     const markResult = await db.transaction(
       'rw',
       markTables,
-      async (transaction): Promise<'marked' | 'absent' | 'lease-lost'> => {
+      async (
+        transaction,
+      ): Promise<'marked' | 'absent' | 'protected' | 'lease-lost'> => {
         if (
           lease &&
           !(await lease.revalidate(
@@ -1018,6 +1046,10 @@ export function createRetention(deps: RetentionDeps): Retention {
           ))
         )
           return 'lease-lost';
+        const current = await transaction
+          .table<DatasetStateRecord, string>('meta')
+          .get('dataset-state');
+        if (isProtectedGeneration(current, generationId)) return 'protected';
         const generations = transaction.table<GenerationRecord, string>(
           'generations',
         );
@@ -1028,7 +1060,7 @@ export function createRetention(deps: RetentionDeps): Retention {
         return 'marked';
       },
     );
-    if (markResult === 'lease-lost') return false;
+    if (markResult === 'lease-lost' || markResult === 'protected') return false;
     const expectedStatus = markResult === 'marked' ? 'deleting' : undefined;
     const swept = await sweepGenerationRows(
       db,
@@ -1054,13 +1086,14 @@ export function createRetention(deps: RetentionDeps): Retention {
       if (count > 0) keep.add(generationId);
     const candidates: GenerationRecord[] = [];
     for (const record of await db.generations.toArray()) {
-      // Any generation already marked `deleting` is immediately eligible for
-      // Phase 2 resumption, bypassing staleStagingMs and retainReadyForMs.
+      if (keep.has(record.generationId)) continue;
+      // Any unprotected generation already marked `deleting` is immediately
+      // eligible for Phase 2 resumption, bypassing staleStagingMs and
+      // retainReadyForMs.
       if (record.status === 'deleting') {
         candidates.push(record);
         continue;
       }
-      if (keep.has(record.generationId)) continue;
       const abandonedStaging =
         record.status !== 'ready' &&
         deps.now() - Date.parse(record.stagedAt) >= deps.staleStagingMs;
@@ -1128,11 +1161,13 @@ export function createRetention(deps: RetentionDeps): Retention {
     const db = deps.database();
     const writerLock = deps.writerLock();
     if (!db || !writerLock) return;
+    const meta = await db.meta.get('dataset-state');
     const leftovers = (await db.generations.toArray()).filter(
       (record) =>
-        record.status === 'deleting' ||
-        (record.status === 'staging' &&
-          deps.now() - Date.parse(record.stagedAt) >= deps.staleStagingMs),
+        !isProtectedGeneration(meta, record.generationId) &&
+        (record.status === 'deleting' ||
+          (record.status === 'staging' &&
+            deps.now() - Date.parse(record.stagedAt) >= deps.staleStagingMs)),
     );
     if (leftovers.length === 0) return;
     await writerLock.withExclusiveUpdate(async (lease) => {
@@ -1163,6 +1198,7 @@ export function createRetention(deps: RetentionDeps): Retention {
   }
 
   return {
+    isPinned,
     createReader,
     pinnedReader,
     openPinned,
