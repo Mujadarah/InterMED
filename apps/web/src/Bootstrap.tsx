@@ -48,6 +48,7 @@ import { parseConfig } from './config';
 import type { AppConfig } from './config';
 import type { ShellController } from './application/shell';
 import { developmentShell } from './application/shell';
+import { createSameOriginCatalogueSource } from './infrastructure/same-origin-catalogue-source';
 
 /**
  * Composition root: the only production module allowed to construct the local
@@ -56,6 +57,7 @@ import { developmentShell } from './application/shell';
  */
 let browserDataset: LocalDatasetStore | undefined;
 let syntheticPreviewDataset: LocalDatasetStore | undefined;
+let shellTestCatalogueDataset: LocalDatasetStore | undefined;
 const datasetUpdateServices = new WeakMap<
   LocalDatasetStore,
   DatasetUpdateService
@@ -121,7 +123,30 @@ function createSyntheticFixtureSource(): {
 
 function browserDatasetStore(): LocalDatasetStore {
   // The standard build neither includes the fictional catalogue nor changes
-  // its database. The opt-in preview uses a separate IndexedDB namespace.
+  // its database. Opt-in modes use separate IndexedDB namespaces.
+  if (import.meta.env.MODE === 'shell-test-catalogue') {
+    if (!shellTestCatalogueDataset) {
+      const store = createLocalDatasetStore({
+        name: 'intermed-shell-test-catalogue',
+        dataset: SYNTHETIC_DATASET,
+        ...createSameOriginCatalogueSource({
+          expectedDataset: SYNTHETIC_DATASET,
+          decodeBundleBytes,
+        }),
+      });
+      shellTestCatalogueDataset = store;
+      const updates = datasetUpdateFor(store);
+      // Automatically download and activate once on a clean profile only.
+      // When a persisted ready generation already exists, no network call runs.
+      void store.open().then((state) => {
+        if (state.status === 'never-downloaded') {
+          return updates.downloadAndActivate().catch(() => {});
+        }
+        return state;
+      });
+    }
+    return shellTestCatalogueDataset;
+  }
   if (import.meta.env.MODE === 'dataset-preview') {
     syntheticPreviewDataset ??= createLocalDatasetStore({
       name: 'intermed-dataset-preview',
@@ -260,7 +285,8 @@ export function Bootstrap({
   const datasetUpdateService =
     localStore?.updates &&
     (injectedLocalStore === localStore ||
-      import.meta.env.MODE === 'dataset-preview')
+      import.meta.env.MODE === 'dataset-preview' ||
+      import.meta.env.MODE === 'shell-test-catalogue')
       ? datasetUpdateFor(localStore)
       : unavailableDatasetUpdateService;
   const searchService =

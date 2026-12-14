@@ -36,6 +36,18 @@ function resolveHeadersFile(
   );
 }
 
+export type CatalogueOverride =
+  | { readonly kind: 'default' }
+  | { readonly kind: 'http-503' }
+  | { readonly kind: 'network-error' }
+  | { readonly kind: 'invalid-manifest' }
+  | {
+      readonly kind: 'custom';
+      readonly manifestJson: string;
+      readonly descriptorJson: string;
+      readonly bundleJson: string;
+    };
+
 /** Node-only test controls: no admin endpoints are served to the application. */
 export async function productionServer(
   precacheAssets?: number,
@@ -43,6 +55,7 @@ export async function productionServer(
 ) {
   const syntheticAssets = new Map<string, string>();
   let revision = 'a';
+  let catalogueOverride: CatalogueOverride = { kind: 'default' };
   let failure:
     | 'none'
     | 'asset'
@@ -84,6 +97,42 @@ export async function productionServer(
     if (failure === 'offline') {
       request.socket.destroy();
       return;
+    }
+    if (
+      path.startsWith('/shell-test-catalogue/') &&
+      catalogueOverride.kind !== 'default'
+    ) {
+      if (catalogueOverride.kind === 'network-error') {
+        request.socket.destroy();
+        return;
+      }
+      if (catalogueOverride.kind === 'http-503') {
+        response.writeHead(503);
+        sendBody('Synthetic catalogue outage');
+        return;
+      }
+      if (catalogueOverride.kind === 'invalid-manifest') {
+        if (path === '/shell-test-catalogue/manifest.json') {
+          response.setHeader('Content-Type', 'application/json');
+          sendBody(JSON.stringify({ dataset: 'invalid-fixture' }));
+          return;
+        }
+      }
+      if (catalogueOverride.kind === 'custom') {
+        response.setHeader('Content-Type', 'application/json');
+        if (path === '/shell-test-catalogue/manifest.json') {
+          sendBody(catalogueOverride.manifestJson);
+          return;
+        }
+        if (path === '/shell-test-catalogue/descriptor.json') {
+          sendBody(catalogueOverride.descriptorJson);
+          return;
+        }
+        if (path === '/shell-test-catalogue/bundle.json') {
+          sendBody(catalogueOverride.bundleJson);
+          return;
+        }
+      }
     }
     if (path === '/test-probe.html') {
       response.setHeader('Content-Type', 'text/html');
@@ -212,6 +261,7 @@ self.addEventListener('message', event => {
         '.html': 'text/html',
         '.js': 'text/javascript',
         '.css': 'text/css',
+        '.json': 'application/json',
         '.png': 'image/png',
         '.webmanifest': 'application/manifest+json',
       };
@@ -251,9 +301,13 @@ self.addEventListener('message', event => {
         | 'harness'
         | 'catalogue-pilot'
         | 'clinical-preview'
-        | 'dataset-preview',
+        | 'dataset-preview'
+        | 'shell-test-catalogue',
     ) => {
       revision = value;
+    },
+    catalogue: (value: CatalogueOverride) => {
+      catalogueOverride = value;
     },
     failure: (value: typeof failure) => {
       failure = value;

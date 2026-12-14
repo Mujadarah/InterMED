@@ -4,6 +4,7 @@ import { metaContentSecurityPolicy } from './security-headers.ts';
 import { parseConfig } from './src/config.ts';
 import { securityHeadersBuild } from './pwa/security-headers-build.ts';
 import { shellBuild } from './pwa/shell-build.ts';
+import { shellTestCataloguePlugin } from './src/dev/shell-test-catalogue-build.ts';
 
 // A reference build must exclude even lazy chunks and side-effect imports.
 function referenceBoundary(): Plugin {
@@ -108,6 +109,7 @@ export default defineConfig(({ mode }) => {
       securityHeadersBuild(),
       productionShellCsp(),
       localStoreHarnessPlugin(mode),
+      shellTestCataloguePlugin(mode),
     ],
     build: {
       rolldownOptions: {
