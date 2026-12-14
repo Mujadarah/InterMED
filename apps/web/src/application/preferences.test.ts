@@ -372,3 +372,96 @@ it('computes preview counts against existing favorites without mutating storage'
   });
   expect(restoreFavorites).not.toHaveBeenCalled();
 });
+
+it('preserves older accepted identifier formats and legacy characters in backups while rejecting invalid control characters', () => {
+  const legacySpacedProduct = deriveStableId(
+    'MedicationProduct',
+    'legacy source',
+    'SP FICTIVOL (500 mg) [legacy]',
+  );
+  const compositeProduct = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-PLACEBEX+AI-PLACEBEXIUM',
+  );
+  const romanianProduct = deriveStableId(
+    'MedicationProduct',
+    'ro.anm.fictiv',
+    'produs-șțăâî-01',
+  );
+  const genVersion = deriveStableId(
+    'DatasetVersion',
+    'synthetic-source',
+    `gen-${'a'.repeat(64)}`,
+  );
+  expect(
+    legacySpacedProduct.ok &&
+      compositeProduct.ok &&
+      romanianProduct.ok &&
+      genVersion.ok,
+  ).toBe(true);
+  if (
+    !legacySpacedProduct.ok ||
+    !compositeProduct.ok ||
+    !romanianProduct.ok ||
+    !genVersion.ok
+  ) {
+    return;
+  }
+
+  const raw = JSON.stringify(
+    buildPreferencesExport({
+      exportedAt: '2026-10-09T08:15:30.000Z',
+      favorites: [
+        {
+          ...favorite,
+          productId: legacySpacedProduct.id,
+          lastKnownDisplayName: 'Untrusted free-text label ignored on restore',
+          lastKnownDatasetVersionId: genVersion.id,
+        },
+        {
+          ...favorite,
+          productId: compositeProduct.id,
+          lastKnownDatasetVersionId: genVersion.id,
+        },
+        {
+          ...favorite,
+          productId: romanianProduct.id,
+          lastKnownDatasetVersionId: genVersion.id,
+        },
+      ],
+      recentSearches: [],
+    }),
+  );
+
+  expect(parsePreferencesBackup(raw)).toEqual({
+    ok: true,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      { productId: legacySpacedProduct.id, createdAt: favorite.createdAt },
+      { productId: compositeProduct.id, createdAt: favorite.createdAt },
+      { productId: romanianProduct.id, createdAt: favorite.createdAt },
+    ],
+    totalEntriesInFile: 3,
+    duplicateEntriesInFile: 0,
+    ignoredRecentSearchesCount: 0,
+  });
+
+  const unit = '\u001f';
+  const controlCharBackup = JSON.stringify({
+    format: 'intermed-preferences',
+    version: 1,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      {
+        ...favorite,
+        productId: `mp${unit}synthetic-source${unit}SP\u0000FICTIVOL`,
+      },
+    ],
+    recentSearches: [],
+  });
+  expect(parsePreferencesBackup(controlCharBackup)).toMatchObject({
+    ok: false,
+    code: 'invalid-favorite-id',
+  });
+});

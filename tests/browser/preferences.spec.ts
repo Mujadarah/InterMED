@@ -373,7 +373,7 @@ test.describe.serial('local favorites and recent searches', () => {
         page.getByText('No longer in the active dataset.'),
       ).toBeVisible();
       await expect(
-        page.getByText('Saved medication (SP-FICTIVOL)'),
+        page.getByText('Saved medication', { exact: true }),
       ).toBeVisible();
 
       // Recent searches from the backup were not imported.
