@@ -104,7 +104,7 @@ export default function InteractionsPage({
       )}
       {generationId && (
         <>
-          <Link to="/search">
+          <Link to="/search" tabIndex={0}>
             Find a fictional product to add from its details
           </Link>
           <h2>Selected products</h2>

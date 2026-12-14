@@ -521,3 +521,35 @@ it('persists the same polite status region node in Evaluation across complete an
     observer.disconnect();
   }
 });
+
+it('sets tabIndex={0} on the search link so WebKit includes it in forward Tab traversal', () => {
+  const readyState: DatasetUpdateState = {
+    status: 'ready',
+    generation: syntheticGeneration,
+  };
+  const dataset: DatasetStateSource = {
+    getState: () => readyState,
+    subscribe: () => () => {},
+  };
+  const preview: PreviewStore = {
+    load: vi.fn(async () => {}),
+    openReader: vi.fn(async () => null),
+  };
+
+  render(
+    <MemoryRouter initialEntries={['/interactions']}>
+      <InteractionsPage
+        preview={preview}
+        dataset={dataset}
+        selection={[]}
+        setSelection={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+
+  const searchLink = screen.getByRole('link', {
+    name: 'Find a fictional product to add from its details',
+  });
+  expect(searchLink).toHaveAttribute('href', '/search');
+  expect(searchLink).toHaveAttribute('tabindex', '0');
+});
