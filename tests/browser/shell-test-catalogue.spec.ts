@@ -1,19 +1,38 @@
 import { expect, test } from '@playwright/test';
-import { prepareShellTestCatalogueFiles } from '../../apps/web/src/dev/shell-test-catalogue-files';
+import {
+  buildAppwriteContractState,
+  prepareAppwriteCatalogueVersion,
+} from '../../apps/web/src/dev/shell-test-catalogue-files';
 import { productionServer } from './production-server';
 
-function catalogueRequests(requests: readonly string[]): string[] {
-  return requests.filter((path) => path.startsWith('/shell-test-catalogue/'));
+function appwritePaths(requests: readonly string[]): string[] {
+  return requests
+    .map((url) => new URL(url, 'http://localhost').pathname)
+    .filter((pathname) => pathname.startsWith('/appwrite/v1/'));
 }
 
-test('shell-test-catalogue automatically downloads and activates once over same-origin HTTP and persists offline across reopen', async ({
+test('first online open activates v1 via Appwrite TablesDB + Storage, subsequent online run detects and activates v2, and offline reopen retains search and detail', async ({
   page,
   context,
 }) => {
   const server = await productionServer();
   server.revision('shell-test-catalogue');
+  const v1 = await prepareAppwriteCatalogueVersion({
+    label: 'shell-test-v1',
+    publishedAt: '2026-01-01T00:00:00Z',
+  });
+  const v2 = await prepareAppwriteCatalogueVersion({
+    label: 'shell-test-v2',
+    publishedAt: '2026-01-02T00:00:00Z',
+  });
+  server.catalogue({
+    kind: 'custom',
+    state: buildAppwriteContractState([v1]),
+  });
+
   try {
-    // 1. Open the standard app online with a clean profile: no manual picker or click.
+    // 1. First online open: clean profile downloads once via Appwrite TablesDB + Storage
+    //    and activates automatically without any manual picker or import click.
     await page.goto(`${server.url}/`);
     await expect(
       page
@@ -24,7 +43,6 @@ test('shell-test-catalogue automatically downloads and activates once over same-
       () => navigator.serviceWorker.controller !== null,
     );
 
-    // Navigate to /status and confirm automatic activation without any manual click.
     await page
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: 'Development status' })
@@ -34,15 +52,15 @@ test('shell-test-catalogue automatically downloads and activates once over same-
     await expect(
       page.getByText('Synthetic development data — not for clinical use.'),
     ).toBeVisible();
+    await expect(datasetSection).toContainText('synthetic-shell-test-v1');
 
-    // Actual same-origin HTTP requests occurred once for manifest, descriptor, and bundle.
-    expect(catalogueRequests(server.requests)).toEqual([
-      '/shell-test-catalogue/manifest.json',
-      '/shell-test-catalogue/descriptor.json',
-      '/shell-test-catalogue/bundle.json',
+    expect(appwritePaths(server.requests)).toEqual([
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows',
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-bundles/rows',
+      `/appwrite/v1/storage/buckets/published-datasets/files/${v1.fileId}/view`,
     ]);
 
-    // 2. Verify online search works with the automatically activated fictional catalogue.
+    // Verify online search works with v1.
     await page
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: 'Medication search' })
@@ -58,17 +76,45 @@ test('shell-test-catalogue automatically downloads and activates once over same-
       }),
     ).toBeVisible();
 
-    // 3. Reload online once: must NOT re-download the catalogue when already active.
-    const requestsBeforeOnlineReload = server.requests.length;
+    // Online reload with no new version checks TablesDB versions only (no bundle re-download).
+    const requestsBeforeSameVersionReload = server.requests.length;
     await page.reload();
     await expect(
       page.getByRole('heading', { name: 'Local medication search' }),
     ).toBeVisible();
-    expect(
-      catalogueRequests(server.requests.slice(requestsBeforeOnlineReload)),
-    ).toEqual([]);
+    await expect
+      .poll(() =>
+        appwritePaths(server.requests.slice(requestsBeforeSameVersionReload)),
+      )
+      .toEqual([
+        '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows',
+      ]);
 
-    // 4. Close and reopen offline: search and medication detail work with zero catalogue network.
+    // 2. Subsequent online run with a newer version published: automatically detects v2
+    //    via TablesDB, verifies manifest + bundle, and activates v2 without any manual click.
+    server.catalogue({
+      kind: 'custom',
+      state: buildAppwriteContractState([v1, v2]),
+    });
+    const requestsBeforeV2Run = server.requests.length;
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Local medication search' }),
+    ).toBeVisible();
+    await page.getByRole('searchbox').fill('fictivol');
+    await expect(
+      page.getByRole('link', {
+        name: 'Open Fictivol shell-test-v2',
+        exact: true,
+      }),
+    ).toBeVisible();
+    expect(appwritePaths(server.requests.slice(requestsBeforeV2Run))).toEqual([
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows',
+      '/appwrite/v1/tablesdb/intermed-datasets/tables/dataset-bundles/rows',
+      `/appwrite/v1/storage/buckets/published-datasets/files/${v2.fileId}/view`,
+    ]);
+
+    // 3. Offline reopen: retains search and medication detail with zero catalogue network.
     server.failure('offline');
     await context.setOffline(true);
     const requestsAfterOffline = server.requests.length;
@@ -96,14 +142,14 @@ test('shell-test-catalogue automatically downloads and activates once over same-
       await searchbox.fill('placebexium');
       await expect(
         reopened.getByRole('link', {
-          name: 'Open Placebex shell-test-v1',
+          name: 'Open Placebex shell-test-v2',
           exact: true,
         }),
       ).toBeVisible();
 
       await searchbox.fill('fictivol');
       const fictivolLink = reopened.getByRole('link', {
-        name: 'Open Fictivol shell-test-v1',
+        name: 'Open Fictivol shell-test-v2',
         exact: true,
       });
       await expect(fictivolLink).toBeVisible();
@@ -111,15 +157,15 @@ test('shell-test-catalogue automatically downloads and activates once over same-
       await fictivolLink.click();
       await expect(
         reopened.getByRole('heading', {
-          name: 'Fictivol shell-test-v1',
+          name: 'Fictivol shell-test-v2',
           level: 1,
         }),
       ).toBeVisible();
       for (const expectedText of [
         'Synthetic dataset',
-        'Fictivolinum shell-test-v1',
+        'Fictivolinum shell-test-v2',
         '500 mg',
-        'fictional tablet shell-test-v1',
+        'fictional tablet shell-test-v2',
         'FICT-CIM-0001',
         'Synthetic development catalogue',
         'This document link needs an internet connection. It is unavailable while offline.',
@@ -131,7 +177,7 @@ test('shell-test-catalogue automatically downloads and activates once over same-
       await reopened.reload();
       await expect(
         reopened.getByRole('heading', {
-          name: 'Fictivol shell-test-v1',
+          name: 'Fictivol shell-test-v2',
           level: 1,
         }),
       ).toBeVisible();
@@ -150,7 +196,7 @@ test('shell-test-catalogue automatically downloads and activates once over same-
   }
 });
 
-test('ordinary initial network failure fails honestly and recovers once the catalogue route is healthy', async ({
+test('ordinary initial Appwrite outage fails honestly and recovers once the endpoint is healthy', async ({
   page,
 }) => {
   const server = await productionServer();
@@ -167,7 +213,7 @@ test('ordinary initial network failure fails honestly and recovers once the cata
       'No medication dataset is downloaded yet.',
     );
 
-    // Recover the same-origin catalogue route and retry download.
+    // Restore the Appwrite fixture endpoint and retry download.
     server.catalogue({ kind: 'default' });
     await page.getByRole('button', { name: 'Retry download' }).click();
     await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
@@ -191,42 +237,53 @@ test('ordinary initial network failure fails honestly and recovers once the cata
   }
 });
 
-test('invalid and failed downloads never replace a usable local catalogue, and recovery activates the valid update', async ({
+test('corrupt or unreachable new version leaves the last valid local catalogue live, and recovery activates the valid update', async ({
   page,
 }) => {
   const server = await productionServer();
   server.revision('shell-test-catalogue');
-  const v2Files = await prepareShellTestCatalogueFiles('shell-test-v2');
-  // Tamper one character of the v2 bundle while preserving byte length so
-  // SHA-256 transport checksum verification rejects it.
-  const tamperedV2Bundle = v2Files.bundleJson.replace(
+  const v1 = await prepareAppwriteCatalogueVersion({
+    label: 'shell-test-v1',
+    publishedAt: '2026-01-01T00:00:00Z',
+  });
+  const validV2 = await prepareAppwriteCatalogueVersion({
+    label: 'shell-test-v2',
+    publishedAt: '2026-01-02T00:00:00Z',
+  });
+  // Tamper one character of the v2 Storage payload while preserving byte length
+  // so SHA-256 transport checksum verification rejects it before activation.
+  const tamperedBundleText = validV2.bundleText.replace(
     'Fictivol shell-test-v2',
     'Fictivol shell-test-XX',
   );
-  expect(tamperedV2Bundle).not.toBe(v2Files.bundleJson);
-  expect(new TextEncoder().encode(tamperedV2Bundle).byteLength).toBe(
-    new TextEncoder().encode(v2Files.bundleJson).byteLength,
+  expect(tamperedBundleText).not.toBe(validV2.bundleText);
+  expect(new TextEncoder().encode(tamperedBundleText).byteLength).toBe(
+    new TextEncoder().encode(validV2.bundleText).byteLength,
   );
+  const corruptV2 = {
+    ...validV2,
+    bundleText: tamperedBundleText,
+  };
+
+  server.catalogue({
+    kind: 'custom',
+    state: buildAppwriteContractState([v1]),
+  });
 
   try {
     // 1. Clean profile automatically downloads and activates v1.
     await page.goto(`${server.url}/status`);
     const datasetSection = page.getByTestId('dataset-section');
     await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
+    await expect(datasetSection).toContainText('synthetic-shell-test-v1');
 
-    // 2. Serve a tampered v2 bundle (checksum mismatch): must fail and keep v1 usable.
+    // 2. Publish a corrupt v2 Storage payload: subsequent online run detects v2,
+    //    rejects it during verification, and keeps v1 live.
     server.catalogue({
       kind: 'custom',
-      manifestJson: v2Files.manifestJson,
-      descriptorJson: v2Files.descriptorJson,
-      bundleJson: tamperedV2Bundle,
+      state: buildAppwriteContractState([v1, corruptV2]),
     });
-    await page.getByRole('button', { name: 'Check for updates' }).click();
-    await expect(datasetSection).toHaveAttribute(
-      'data-dataset-state',
-      'update-available',
-    );
-    await page.getByRole('button', { name: 'Update dataset' }).click();
+    await page.reload();
     await expect(datasetSection).toHaveAttribute(
       'data-dataset-state',
       'update-failed',
@@ -238,7 +295,7 @@ test('invalid and failed downloads never replace a usable local catalogue, and r
       'The previously downloaded dataset is kept.',
     );
 
-    // Search and detail must still serve v1 cleanly.
+    // Search must still serve v1 cleanly.
     await page
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: 'Medication search' })
@@ -251,13 +308,13 @@ test('invalid and failed downloads never replace a usable local catalogue, and r
       }),
     ).toBeVisible();
 
-    // 3. Ordinary network failure during update retry must also preserve v1.
+    // 3. Unreachable Appwrite endpoint (HTTP 503) on subsequent online run also preserves v1.
     await page
       .getByRole('navigation', { name: 'Main navigation' })
       .getByRole('link', { name: 'Development status' })
       .click();
     server.catalogue({ kind: 'http-503' });
-    await page.getByRole('button', { name: 'Retry download' }).click();
+    await page.reload();
     await expect(datasetSection).toHaveAttribute(
       'data-dataset-state',
       'update-failed',
@@ -266,15 +323,14 @@ test('invalid and failed downloads never replace a usable local catalogue, and r
       'The previously downloaded dataset is kept.',
     );
 
-    // 4. Recover with the valid server-prepared v2 catalogue: retry activates v2.
+    // 4. Recover with the valid v2 Appwrite publication: subsequent online run activates v2.
     server.catalogue({
       kind: 'custom',
-      manifestJson: v2Files.manifestJson,
-      descriptorJson: v2Files.descriptorJson,
-      bundleJson: v2Files.bundleJson,
+      state: buildAppwriteContractState([v1, validV2]),
     });
-    await page.getByRole('button', { name: 'Retry download' }).click();
+    await page.reload();
     await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
+    await expect(datasetSection).toContainText('synthetic-shell-test-v2');
 
     await page
       .getByRole('navigation', { name: 'Main navigation' })
