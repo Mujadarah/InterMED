@@ -242,6 +242,12 @@ export interface BootstrapInfoProvider {
 }
 
 export type {
+  SourcePermissionDecision,
+  SourcePermissionRecord,
+  SourcePermissionRequest,
+} from './source-permission';
+export { evaluateSourcePermission } from './source-permission';
+export type {
   PublishedBundleDescriptor,
   PublishedDatasetAbsent,
   PublishedDatasetAbsentReason,
