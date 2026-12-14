@@ -13,6 +13,7 @@ export default function buildPwaFixtures() {
     'harness',
     'catalogue-pilot',
     'clinical-preview',
+    'dataset-preview',
   ]) {
     const result = spawnSync(
       process.execPath,
@@ -23,7 +24,8 @@ export default function buildPwaFixtures() {
         resolve(`artifacts/pwa-${revision}`),
         ...(revision === 'catalogue-pilot' ||
         revision === 'harness' ||
-        revision === 'clinical-preview'
+        revision === 'clinical-preview' ||
+        revision === 'dataset-preview'
           ? ['--mode', revision]
           : []),
       ],
