@@ -1,3 +1,4 @@
+import { medicationPath } from '../../apps/web/src/presentation/medication-path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LocalStoreHarness } from '../../apps/web/src/dev/local-store-harness';
 import { productionServer } from './production-server';
@@ -145,7 +146,7 @@ test.describe.serial('local favorites and recent searches', () => {
         page.getByRole('link', { name: 'Placebex beta' }),
       ).toHaveAttribute(
         'href',
-        `/medication/${encodeURIComponent(beta.productIds['SP-PLACEBEX'] ?? '')}`,
+        medicationPath(beta.productIds['SP-PLACEBEX'] ?? ''),
       );
       await expect(page.getByText(/similar product/i)).toHaveCount(0);
       expect(dataRequests).toEqual([]);
@@ -203,7 +204,7 @@ test.describe.serial('local favorites and recent searches', () => {
       await expect(stillPresent).toBeVisible();
       await expect(stillPresent).toHaveAttribute(
         'href',
-        `/medication/${encodeURIComponent(beta.productIds['SP-PLACEBEX'] ?? '')}`,
+        medicationPath(beta.productIds['SP-PLACEBEX'] ?? ''),
       );
       await expect(page.getByText(/similar product/i)).toHaveCount(0);
     } finally {

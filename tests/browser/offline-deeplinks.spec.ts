@@ -1,3 +1,4 @@
+import { medicationPath } from '../../apps/web/src/presentation/medication-path';
 import { expect, test, type Page } from '@playwright/test';
 import type { LocalStoreHarness } from '../../apps/web/src/dev/local-store-harness';
 import { productionServer } from './production-server';
@@ -190,7 +191,7 @@ test('renders an offline deep link to /favorites from the precache', async ({
     await expect(favoriteLink).toBeVisible();
     await expect(favoriteLink).toHaveAttribute(
       'href',
-      `/medication/${encodeURIComponent(favoriteId)}`,
+      medicationPath(favoriteId),
     );
 
     // Neither the deep link, nor its scripts or styles, reached the origin.

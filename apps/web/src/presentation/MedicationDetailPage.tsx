@@ -1,3 +1,4 @@
+import { medicationIdFromPathSegment } from './medication-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import type {
@@ -596,7 +597,11 @@ export function MedicationDetailPage({
 }) {
   const [searchParams] = useSearchParams();
   const returnQuery = searchParams.get('q');
-  const { pageState, retry } = useMedicationDetail(productId, dataset, detail);
+  const { pageState, retry } = useMedicationDetail(
+    medicationIdFromPathSegment(productId),
+    dataset,
+    detail,
+  );
   const online = useOnlineStatus();
   const page = useRef<HTMLElement>(null);
   // This route's chunk resolves after the App's pathname effect, so the heading

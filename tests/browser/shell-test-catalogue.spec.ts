@@ -152,6 +152,30 @@ async function verifyFirstOnlineAcquisition(
     'Open Fictivol shell-test-v1',
   );
 
+  const directHref = await page
+    .getByRole('link', { name: 'Open Fictivol shell-test-v1', exact: true })
+    .getAttribute('href');
+  expect(directHref).toMatch(/^\/medication\/v1-[A-Za-z0-9_-]+(?:\?|$)/);
+  const directURL = new URL(directHref!, server.url);
+  // An HTTP request without a service worker must reach the hosted shell.
+  expect((await page.request.get(directURL.href)).status()).toBe(200);
+  const directTab = await page.context().newPage();
+  await directTab.goto(directURL.href);
+  await expect(
+    directTab.getByRole('heading', {
+      name: 'Fictivol shell-test-v1',
+      level: 1,
+    }),
+  ).toBeVisible();
+  await directTab.reload();
+  await expect(
+    directTab.getByRole('heading', {
+      name: 'Fictivol shell-test-v1',
+      level: 1,
+    }),
+  ).toBeVisible();
+  await directTab.close();
+
   // Online reload with no new version checks TablesDB versions only (no bundle re-download).
   const requestsBeforeSameVersionReload = server.requests.length;
   await page.reload();
@@ -234,6 +258,13 @@ async function verifyColdOfflineReopen(
     await reopened
       .getByRole('link', { name: 'Open Fictivol shell-test-v2', exact: true })
       .click();
+    await expect(
+      reopened.getByRole('heading', {
+        name: 'Fictivol shell-test-v2',
+        level: 1,
+      }),
+    ).toBeVisible();
+    await reopened.reload();
     await expect(
       reopened.getByRole('heading', {
         name: 'Fictivol shell-test-v2',
