@@ -99,13 +99,17 @@ function keyIssue(
   if (value.length > maxLength) return { code: 'key-too-long', field };
   if (hasControlCharacter(value))
     return { code: 'control-character-in-key', field };
-  if (!ALLOWED_KEY_PATTERN.test(value))
+  if (!hasOnlyAllowedKeyCharacters(value))
     return { code: 'invalid-key-character', field };
   return undefined;
 }
 
 function hasControlCharacter(value: string): boolean {
   return UNICODE_CONTROL_OR_FORMAT.test(value);
+}
+
+function hasOnlyAllowedKeyCharacters(value: string): boolean {
+  return ALLOWED_KEY_PATTERN.test(value);
 }
 
 function asId<K extends EntityKind>(kind: K, value: string): IdByKind[K] {
