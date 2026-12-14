@@ -249,6 +249,9 @@ function IdentificationSection({
         <Definition label="Commercial name">
           {sourceText(product.commercialName)}
         </Definition>
+        <Definition label="Active ingredient(s) as stated by source">
+          {fieldText(product.originalDciText)}
+        </Definition>
         <Definition label="Strength">
           {fieldText(product.strengthText)}
         </Definition>
@@ -257,11 +260,11 @@ function IdentificationSection({
             ? sourceText(dosageForm.originalSourceText)
             : NOT_PROVIDED}
         </Definition>
-        <Definition label="Route">{fieldText(product.route)}</Definition>
+        <Definition label="CIM">{fieldText(product.cim)}</Definition>
         <Definition label="Pack/presentation">
           {fieldText(product.presentationOrPackDescription)}
         </Definition>
-        <Definition label="CIM">{fieldText(product.cim)}</Definition>
+        <Definition label="Route">{fieldText(product.route)}</Definition>
         <Definition label="Authorization number">
           {fieldText(product.authorizationNumber)}
         </Definition>
@@ -279,12 +282,6 @@ function IdentificationSection({
   );
 }
 
-/**
- * The verbatim active-ingredient text of the source comes first, before the
- * individual ingredient rows. A product can carry it without having any join
- * row at all, so it is stated on its own rather than inferred from the joins
- * (GPT-6 review fix 2).
- */
 function CompositionSection({
   product,
   ingredients,
@@ -296,11 +293,6 @@ function CompositionSection({
   return (
     <section aria-labelledby="medication-composition-title">
       <h2 id="medication-composition-title">Composition</h2>
-      <dl className="detail-list">
-        <Definition label="Active ingredient(s) as stated by source">
-          {fieldText(originalDciText)}
-        </Definition>
-      </dl>
       {ingredients.length > 0 ? (
         <ol className="detail-card-list" aria-label="Product ingredients">
           {ingredients.map(({ medicationIngredient, activeIngredient }) => (
