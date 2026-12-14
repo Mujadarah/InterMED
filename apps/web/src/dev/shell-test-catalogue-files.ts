@@ -221,6 +221,67 @@ function applyTablesDbQueries<T extends object>(
   return result;
 }
 
+function jsonResponse(status: number, body: unknown): AppwriteContractResponse {
+  return {
+    status,
+    contentType: 'application/json; charset=utf-8',
+    body: JSON.stringify(body),
+  };
+}
+
+function handleTablesDbRequest(
+  request: AppwriteContractRequest,
+  state: AppwriteContractState,
+  isVersions: boolean,
+): AppwriteContractResponse {
+  const projectHeader = headerValue(request.headers, 'x-appwrite-project');
+  if (projectHeader !== state.config.projectId) {
+    return jsonResponse(401, { message: 'Unknown or missing project ID' });
+  }
+  const queries = parseTablesDbQueries(request.searchParams);
+  if (queries === null) {
+    return jsonResponse(400, { message: 'Malformed TablesDB query' });
+  }
+  const matched = isVersions
+    ? applyTablesDbQueries(state.versions, queries)
+    : applyTablesDbQueries(state.bundles, queries);
+  return jsonResponse(200, { total: matched.length, rows: matched });
+}
+
+function handleStorageViewRequest(
+  request: AppwriteContractRequest,
+  state: AppwriteContractState,
+  encodedFileId: string,
+): AppwriteContractResponse {
+  const { config } = state;
+  const projectParam = request.searchParams.get('project');
+  const projectHeader = headerValue(request.headers, 'x-appwrite-project');
+  if (
+    projectParam !== config.projectId ||
+    (projectHeader !== undefined && projectHeader !== config.projectId)
+  ) {
+    return jsonResponse(401, { message: 'Unknown or missing project ID' });
+  }
+  let fileId: string;
+  try {
+    fileId = decodeURIComponent(encodedFileId);
+  } catch {
+    return jsonResponse(400, { message: 'Malformed file identifier' });
+  }
+  if (!isPublicResourceId(fileId)) {
+    return jsonResponse(400, { message: 'Malformed file identifier' });
+  }
+  const fileBody = state.files[fileId];
+  if (fileBody === undefined) {
+    return jsonResponse(404, { message: 'Storage file not found' });
+  }
+  return {
+    status: 200,
+    contentType: 'application/json; charset=utf-8',
+    body: fileBody,
+  };
+}
+
 /**
  * Pure HTTP Appwrite-contract dispatcher for TablesDB row listings and
  * immutable Storage file views. Enforces public-only anonymous access (rejects
@@ -237,20 +298,12 @@ export function dispatchAppwriteContractRequest(
   if (!request.pathname.startsWith(endpointPrefix)) return null;
 
   if (headerValue(request.headers, 'x-appwrite-key') !== undefined) {
-    return {
-      status: 403,
-      contentType: 'application/json; charset=utf-8',
-      body: JSON.stringify({
-        message: 'API keys are forbidden in browser requests',
-      }),
-    };
+    return jsonResponse(403, {
+      message: 'API keys are forbidden in browser requests',
+    });
   }
   if (request.method !== 'GET') {
-    return {
-      status: 405,
-      contentType: 'application/json; charset=utf-8',
-      body: JSON.stringify({ message: 'Method not allowed' }),
-    };
+    return jsonResponse(405, { message: 'Method not allowed' });
   }
 
   const relativePath = request.pathname.slice(endpointPrefix.length);
@@ -258,31 +311,7 @@ export function dispatchAppwriteContractRequest(
   const bundlesPath = `tablesdb/${encodeURIComponent(config.databaseId)}/tables/${encodeURIComponent(config.bundlesTableId)}/rows`;
 
   if (relativePath === versionsPath || relativePath === bundlesPath) {
-    const projectHeader = headerValue(request.headers, 'x-appwrite-project');
-    if (projectHeader !== config.projectId) {
-      return {
-        status: 401,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Unknown or missing project ID' }),
-      };
-    }
-    const queries = parseTablesDbQueries(request.searchParams);
-    if (queries === null) {
-      return {
-        status: 400,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Malformed TablesDB query' }),
-      };
-    }
-    const matched =
-      relativePath === versionsPath
-        ? applyTablesDbQueries(state.versions, queries)
-        : applyTablesDbQueries(state.bundles, queries);
-    return {
-      status: 200,
-      contentType: 'application/json; charset=utf-8',
-      body: JSON.stringify({ total: matched.length, rows: matched }),
-    };
+    return handleTablesDbRequest(request, state, relativePath === versionsPath);
   }
 
   const storagePrefix = `storage/buckets/${encodeURIComponent(config.bundleBucketId)}/files/`;
@@ -291,57 +320,12 @@ export function dispatchAppwriteContractRequest(
     relativePath.startsWith(storagePrefix) &&
     relativePath.endsWith(storageSuffix)
   ) {
-    const projectParam = request.searchParams.get('project');
-    const projectHeader = headerValue(request.headers, 'x-appwrite-project');
-    if (
-      projectParam !== config.projectId ||
-      (projectHeader !== undefined && projectHeader !== config.projectId)
-    ) {
-      return {
-        status: 401,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Unknown or missing project ID' }),
-      };
-    }
     const encodedFileId = relativePath.slice(
       storagePrefix.length,
       relativePath.length - storageSuffix.length,
     );
-    let fileId: string;
-    try {
-      fileId = decodeURIComponent(encodedFileId);
-    } catch {
-      return {
-        status: 400,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Malformed file identifier' }),
-      };
-    }
-    if (!isPublicResourceId(fileId)) {
-      return {
-        status: 400,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Malformed file identifier' }),
-      };
-    }
-    const fileBody = state.files[fileId];
-    if (fileBody === undefined) {
-      return {
-        status: 404,
-        contentType: 'application/json; charset=utf-8',
-        body: JSON.stringify({ message: 'Storage file not found' }),
-      };
-    }
-    return {
-      status: 200,
-      contentType: 'application/json; charset=utf-8',
-      body: fileBody,
-    };
+    return handleStorageViewRequest(request, state, encodedFileId);
   }
 
-  return {
-    status: 404,
-    contentType: 'application/json; charset=utf-8',
-    body: JSON.stringify({ message: 'Unknown Appwrite fixture route' }),
-  };
+  return jsonResponse(404, { message: 'Unknown Appwrite fixture route' });
 }
