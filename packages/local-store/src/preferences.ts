@@ -119,41 +119,6 @@ async function pruneRecentSearches(
   return retained;
 }
 
-async function runBulkIsolated<T extends { readonly index: number }>(
-  items: readonly T[],
-  runBulk: () => Promise<unknown>,
-  runSingle: (item: T) => Promise<unknown>,
-  onFail: (index: number, error: unknown) => void,
-): Promise<void> {
-  if (items.length === 0) return;
-  try {
-    await runBulk();
-  } catch (error) {
-    if (
-      typeof error === 'object' &&
-      error !== null &&
-      'failuresByPos' in error &&
-      typeof error.failuresByPos === 'object' &&
-      error.failuresByPos !== null
-    ) {
-      for (const [pos, cause] of Object.entries(error.failuresByPos)) {
-        const failed = items[Number(pos)];
-        if (failed) onFail(failed.index, cause);
-      }
-      return;
-    }
-    await Promise.allSettled(
-      items.map(async (item) => {
-        try {
-          await runSingle(item);
-        } catch (itemError) {
-          onFail(item.index, itemError);
-        }
-      }),
-    );
-  }
-}
-
 export function createPreferences(deps: PreferencesDeps): Preferences {
   /**
    * Make the local favorites match one generation: stable id lookups only, in
@@ -180,15 +145,14 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         // reconciliation of the generation that replaced it (Greptile round 2
         // finding 1).
         const meta = await transaction.meta.get('dataset-state');
-        const active = meta?.activeGenerationId ?? null;
-        if (active !== generationId) return;
-        const favorites: FavoriteEntry[] = targetIds
-          ? targetIds.size === 0
-            ? []
-            : (await transaction.favorites.bulkGet([...targetIds])).filter(
+        if ((meta?.activeGenerationId ?? null) !== generationId) return;
+        const favorites = targetIds
+          ? targetIds.size
+            ? (await transaction.favorites.bulkGet([...targetIds])).filter(
                 (favorite): favorite is FavoriteEntry =>
-                  favorite !== undefined && favorite.status === 'unresolved',
+                  favorite?.status === 'unresolved',
               )
+            : []
           : await transaction.favorites.toArray();
         const productKeys: RowKey[] = favorites.map((favorite) => [
           generationId,
@@ -199,34 +163,64 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
           failedIndices.add(index);
           if (isQuotaError(error)) quotaFailure = true;
         };
-
-        const readProductsIndividually = () =>
-          Promise.all(
-            productKeys.map(async (key, index) => {
-              try {
-                return await transaction.products.get(key);
-              } catch (error) {
-                onFail(index, error);
-                return undefined;
+        const runBulk = async <T extends { readonly index: number }>(
+          items: readonly T[],
+          bulk: () => Promise<unknown>,
+          single: (item: T) => Promise<unknown>,
+        ): Promise<void> => {
+          if (!items.length) return;
+          try {
+            await bulk();
+          } catch (error) {
+            const failuresByPos = (
+              error as {
+                readonly failuresByPos?: Record<string, unknown>;
+              } | null
+            )?.failuresByPos;
+            if (failuresByPos && typeof failuresByPos === 'object') {
+              for (const [pos, cause] of Object.entries(failuresByPos)) {
+                const failed = items[Number(pos)];
+                if (failed) onFail(failed.index, cause);
               }
-            }),
-          );
-        const productRows =
-          productKeys.length > 0
-            ? await transaction.products
-                .bulkGet(productKeys)
-                .catch(readProductsIndividually)
-            : [];
+              return;
+            }
+            await Promise.all(
+              items.map(async (item) => {
+                try {
+                  await single(item);
+                } catch (itemError) {
+                  onFail(item.index, itemError);
+                }
+              }),
+            );
+          }
+        };
 
-        const availableBatch: Array<{
+        const productRows = productKeys.length
+          ? await transaction.products.bulkGet(productKeys).catch(() =>
+              Promise.all(
+                productKeys.map(async (key, index) => {
+                  try {
+                    return await transaction.products.get(key);
+                  } catch (error) {
+                    onFail(index, error);
+                    return undefined;
+                  }
+                }),
+              ),
+            )
+          : [];
+
+        const available: Array<{
           readonly index: number;
           readonly key: MedicationProductId;
           readonly changes: Partial<FavoriteEntry>;
         }> = [];
-        const removedBatch: Array<{
+        const removed: Array<{
           readonly index: number;
           readonly key: MedicationProductId;
           readonly tombstone: ProductTombstone;
+          readonly changes: { readonly status: 'removed' };
         }> = [];
 
         for (const [index, favorite] of favorites.entries()) {
@@ -237,7 +231,7 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
             // Stable product id lookup: a favorite is never remapped.
             const row = productRows[index];
             if (row) {
-              availableBatch.push({
+              available.push({
                 index,
                 key: favorite.productId,
                 changes: {
@@ -247,9 +241,10 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
                 },
               });
             } else {
-              removedBatch.push({
+              removed.push({
                 index,
                 key: favorite.productId,
+                changes: { status: 'removed' },
                 tombstone: {
                   productId: favorite.productId,
                   lastKnownDisplayName: favorite.lastKnownDisplayName,
@@ -262,58 +257,48 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
           }
         }
 
-        await runBulkIsolated(
-          removedBatch,
+        await runBulk(
+          removed,
           () =>
             transaction.tombstones.bulkPut(
-              removedBatch.map((item) => item.tombstone),
+              removed.map((item) => item.tombstone),
             ),
           (item) => transaction.tombstones.put(item.tombstone),
-          onFail,
         );
 
-        const favoriteUpdateBatch = [
-          ...availableBatch,
-          ...removedBatch
-            .filter((item) => !failedIndices.has(item.index))
-            .map((item) => ({
-              index: item.index,
-              key: item.key,
-              changes: { status: 'removed' as const },
-            })),
+        const favoriteUpdates = [
+          ...available,
+          ...removed.filter((item) => !failedIndices.has(item.index)),
         ];
-
         // Only rows that still exist are updated: a favorite removed while
         // this ran stays removed.
-        await runBulkIsolated(
-          favoriteUpdateBatch,
-          () => transaction.favorites.bulkUpdate(favoriteUpdateBatch),
+        await runBulk(
+          favoriteUpdates,
+          () => transaction.favorites.bulkUpdate(favoriteUpdates),
           (item) => transaction.favorites.update(item.key, item.changes),
-          onFail,
         );
 
         // The same stable product id is back: its tombstone is stale
         // (Codacy review fix 2).
-        const tombstonesToDelete = availableBatch.filter(
+        const staleTombstones = available.filter(
           (item) => !failedIndices.has(item.index),
         );
-        await runBulkIsolated(
-          tombstonesToDelete,
+        await runBulk(
+          staleTombstones,
           () =>
             transaction.tombstones.bulkDelete(
-              tombstonesToDelete.map((item) => item.key),
+              staleTombstones.map((item) => item.key),
             ),
           (item) => transaction.tombstones.delete(item.key),
-          onFail,
         );
 
-        failures = [...failedIndices]
-          .sort((a, b) => a - b)
-          .map((index) => favorites[index]!.productId);
+        failures = favorites
+          .filter((_, index) => failedIndices.has(index))
+          .map((favorite) => favorite.productId);
         // A scoped reconciliation checks only its own unresolved entries. Only
         // a successful full run can mark reconciliation complete for the
         // generation.
-        if (!targetIds && failures.length === 0)
+        if (!targetIds && !failures.length)
           await transaction.meta.update('dataset-state', {
             reconciledGenerationId: generationId,
           });
