@@ -5,6 +5,10 @@ import {
   normalizeDecimalToken,
   parseStableId,
 } from '@intermed/domain';
+import {
+  MAX_SOURCE_ID_LENGTH,
+  MAX_SOURCE_RECORD_KEY_LENGTH,
+} from '../../packages/domain/src/ids';
 
 it('derives the same canonical product id for the same source key', () => {
   const first = deriveStableId(
@@ -75,6 +79,109 @@ it('round-trips a derived id back to its source key', () => {
     sourceId: 'source.synthetic',
     sourceRecordKey: 'FORM-TAB',
   });
+});
+
+it('enforces length limits on sourceId and sourceRecordKey', () => {
+  expect(MAX_SOURCE_ID_LENGTH).toBe(64);
+  expect(MAX_SOURCE_RECORD_KEY_LENGTH).toBe(128);
+
+  const exactSource = 's'.repeat(MAX_SOURCE_ID_LENGTH);
+  const exactKey = 'K'.repeat(MAX_SOURCE_RECORD_KEY_LENGTH);
+  const okDerived = deriveStableId('MedicationProduct', exactSource, exactKey);
+  expect(okDerived.ok).toBe(true);
+  if (okDerived.ok) {
+    expect(parseStableId('MedicationProduct', okDerived.id)).toEqual({
+      ok: true,
+      id: okDerived.id,
+      sourceId: exactSource,
+      sourceRecordKey: exactKey,
+    });
+  }
+
+  const tooLongSource = 's'.repeat(MAX_SOURCE_ID_LENGTH + 1);
+  const tooLongKey = 'K'.repeat(MAX_SOURCE_RECORD_KEY_LENGTH + 1);
+  expect(deriveStableId('MedicationProduct', tooLongSource, 'SP-1')).toEqual({
+    ok: false,
+    issues: [{ code: 'key-too-long', field: 'sourceId' }],
+  });
+  expect(
+    deriveStableId('MedicationProduct', 'source.synthetic', tooLongKey),
+  ).toEqual({
+    ok: false,
+    issues: [{ code: 'key-too-long', field: 'sourceRecordKey' }],
+  });
+  expect(
+    parseStableId(
+      'MedicationProduct',
+      `mp\u001f${tooLongSource}\u001f${tooLongKey}`,
+    ),
+  ).toEqual({
+    ok: false,
+    issues: [
+      { code: 'key-too-long', field: 'sourceId' },
+      { code: 'key-too-long', field: 'sourceRecordKey' },
+    ],
+  });
+});
+
+it('rejects internal whitespace, free text, bidi overrides, and Unicode control or format characters', () => {
+  expect(
+    deriveStableId(
+      'MedicationProduct',
+      'source.synthetic',
+      'SP FICTIVOL free text',
+    ),
+  ).toEqual({
+    ok: false,
+    issues: [{ code: 'invalid-key-character', field: 'sourceRecordKey' }],
+  });
+  expect(
+    parseStableId(
+      'MedicationProduct',
+      'mp\u001fsource synthetic\u001fSP-FICTIVOL',
+    ),
+  ).toEqual({
+    ok: false,
+    issues: [{ code: 'invalid-key-character', field: 'sourceId' }],
+  });
+
+  for (const ch of ['\u202e', '\u2066', '\u200b', '\u0085', '\u0000']) {
+    expect(
+      deriveStableId('MedicationProduct', 'source.synthetic', `SP-${ch}1`),
+    ).toEqual({
+      ok: false,
+      issues: [{ code: 'control-character-in-key', field: 'sourceRecordKey' }],
+    });
+    expect(
+      parseStableId(
+        'MedicationProduct',
+        `mp\u001fsource.synthetic\u001fSP-${ch}1`,
+      ),
+    ).toEqual({
+      ok: false,
+      issues: [{ code: 'control-character-in-key', field: 'sourceRecordKey' }],
+    });
+  }
+});
+
+it('accepts valid composite synthetic keys, gen-<sha256> keys, and Romanian NFC keys', () => {
+  const cases = [
+    ['MedicationIngredient', 'source.synthetic', 'SP-PLACEBEX+AI-PLACEBEXIUM'],
+    ['DatasetVersion', 'ro.anm.fictiv', `gen-${'a'.repeat(64)}`],
+    ['MedicationProduct', 'ro.anm.fictiv', 'produs-șțăâî-01:2026/01_v1'],
+  ] as const;
+
+  for (const [kind, sourceId, sourceRecordKey] of cases) {
+    const derived = deriveStableId(kind, sourceId, sourceRecordKey);
+    expect(derived.ok).toBe(true);
+    if (!derived.ok) continue;
+    expect(parseStableId(kind, derived.id)).toEqual({
+      ok: true,
+      id: derived.id,
+      sourceId,
+      sourceRecordKey,
+    });
+  }
 });
 
 it('keeps a decimal comma verbatim and normalizes only an unambiguous token', () => {

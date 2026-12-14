@@ -45,6 +45,8 @@ export interface IdIssue {
   readonly code:
     | 'empty-source-key'
     | 'control-character-in-key'
+    | 'key-too-long'
+    | 'invalid-key-character'
     | 'malformed-id'
     | 'kind-mismatch';
   readonly field: 'sourceId' | 'sourceRecordKey' | 'id';
@@ -63,7 +65,15 @@ export type ParseIdResult<K extends EntityKind> =
     }
   | { readonly ok: false; readonly issues: readonly IdIssue[] };
 
+/** Maximum accepted length for a stable ID's source identifier segment. */
+export const MAX_SOURCE_ID_LENGTH = 64;
+
+/** Maximum accepted length for a stable ID's source record key segment. */
+export const MAX_SOURCE_RECORD_KEY_LENGTH = 128;
+
 const UNIT = '\u001f';
+const UNICODE_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+const ALLOWED_KEY_PATTERN = /^[\p{L}\p{N}._:+/-]+$/u;
 
 const PREFIX: Record<EntityKind, string> = {
   MedicationProduct: 'mp',
@@ -84,17 +94,18 @@ function keyIssue(
 ): IdIssue | undefined {
   if (value.trim() === '' || value !== value.trim())
     return { code: 'empty-source-key', field };
+  const maxLength =
+    field === 'sourceId' ? MAX_SOURCE_ID_LENGTH : MAX_SOURCE_RECORD_KEY_LENGTH;
+  if (value.length > maxLength) return { code: 'key-too-long', field };
   if (hasControlCharacter(value))
     return { code: 'control-character-in-key', field };
+  if (!ALLOWED_KEY_PATTERN.test(value))
+    return { code: 'invalid-key-character', field };
   return undefined;
 }
 
 function hasControlCharacter(value: string): boolean {
-  for (const char of value) {
-    const code = char.codePointAt(0);
-    if (code === undefined || code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
+  return UNICODE_CONTROL_OR_FORMAT.test(value);
 }
 
 function asId<K extends EntityKind>(kind: K, value: string): IdByKind[K] {
@@ -131,7 +142,7 @@ export function parseStableId<K extends EntityKind>(
   kind: K,
   value: string,
 ): ParseIdResult<K> {
-  const parts = value.split(UNIT);
+  const parts = value.split(UNIT, 4);
   if (parts.length !== 3 || parts[0] !== PREFIX[kind])
     return {
       ok: false,

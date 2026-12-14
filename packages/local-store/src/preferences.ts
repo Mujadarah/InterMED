@@ -55,6 +55,8 @@ export interface Preferences {
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
+const MAX_FALLBACK_KEY_LENGTH = 128;
+
 interface NormalizedRestoreFavorite {
   readonly productId: MedicationProductId;
   readonly createdAt: string;
@@ -69,7 +71,10 @@ function normalizeRestoreInputs(
   const normalized: NormalizedRestoreFavorite[] = [];
   for (const item of favorites) {
     const parsedId = parseStableId('MedicationProduct', item.productId);
-    if (!parsedId.ok) {
+    if (
+      !parsedId.ok ||
+      parsedId.sourceRecordKey.length > MAX_FALLBACK_KEY_LENGTH
+    ) {
       throw new Error('Cannot restore an invalid medication identifier.');
     }
     const timestampMs = Date.parse(item.createdAt);

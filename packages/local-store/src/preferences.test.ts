@@ -1091,3 +1091,71 @@ it('rejects invalid medication identifiers in restoreFavorites without modifying
 
   expect(await store.preferences.listFavorites()).toHaveLength(1);
 });
+
+it('rejects crafted medication IDs with spaces, bidi overrides, Unicode controls, or oversized keys in restoreFavorites', async () => {
+  const store = testStore();
+  const unit = '\u001f';
+  const craftedIds = [
+    `mp${unit}synthetic-source${unit}SP FICTIVOL free text`,
+    `mp${unit}synthetic-source${unit}SP-\u202eFICTIVOL`,
+    `mp${unit}synthetic-source${unit}SP-\u2066FICTIVOL`,
+    `mp${unit}synthetic-source${unit}SP-\u200bFICTIVOL`,
+    `mp${unit}synthetic-source${unit}SP-\u0085FICTIVOL`,
+    `mp${unit}synthetic-source${unit}${'A'.repeat(129)}`,
+    `mp${unit}${'s'.repeat(65)}${unit}SP-FICTIVOL`,
+  ];
+
+  for (const productId of craftedIds) {
+    await expect(
+      store.preferences.restoreFavorites([
+        {
+          productId: productId as MedicationProductId,
+          createdAt: '2026-05-01T10:00:00.000Z',
+        },
+      ]),
+    ).rejects.toThrow(/invalid medication identifier/i);
+  }
+
+  expect(await store.preferences.listFavorites()).toEqual([]);
+});
+
+it('restores valid composite synthetic and Romanian NFC keys with Saved medication (<key>) fallback names', async () => {
+  const store = testStore();
+  const compositeId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    'SP-PLACEBEX+AI-PLACEBEXIUM',
+  );
+  const romanianId = deriveStableId(
+    'MedicationProduct',
+    'ro.anm.fictiv',
+    'produs-șțăâî-01',
+  );
+  expect(compositeId.ok && romanianId.ok).toBe(true);
+  if (!compositeId.ok || !romanianId.ok) return;
+
+  const result = await store.preferences.restoreFavorites([
+    {
+      productId: compositeId.id,
+      createdAt: '2026-05-01T10:00:00.000Z',
+    },
+    {
+      productId: romanianId.id,
+      createdAt: '2026-05-02T10:00:00.000Z',
+    },
+  ]);
+
+  expect(result).toEqual({
+    status: 'restored',
+    addedCount: 2,
+    existingCount: 0,
+  });
+  const favorites = await store.preferences.listFavorites();
+  const byId = new Map(favorites.map((entry) => [entry.productId, entry]));
+  expect(byId.get(compositeId.id)?.lastKnownDisplayName).toBe(
+    'Saved medication (SP-PLACEBEX+AI-PLACEBEXIUM)',
+  );
+  expect(byId.get(romanianId.id)?.lastKnownDisplayName).toBe(
+    'Saved medication (produs-șțăâî-01)',
+  );
+});
