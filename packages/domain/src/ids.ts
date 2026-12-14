@@ -73,7 +73,7 @@ export const MAX_SOURCE_RECORD_KEY_LENGTH = 128;
 
 const UNIT = '\u001f';
 const UNICODE_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
-const ALLOWED_KEY_PATTERN = /^[\p{L}\p{N}._:+/-]+$/u;
+const DISALLOWED_KEY_CHAR = /[^\p{L}\p{N}._:+/-]/u;
 
 const PREFIX: Record<EntityKind, string> = {
   MedicationProduct: 'mp',
@@ -109,7 +109,7 @@ function hasControlCharacter(value: string): boolean {
 }
 
 function hasOnlyAllowedKeyCharacters(value: string): boolean {
-  return ALLOWED_KEY_PATTERN.test(value);
+  return value.length > 0 && !DISALLOWED_KEY_CHAR.test(value);
 }
 
 function asId<K extends EntityKind>(kind: K, value: string): IdByKind[K] {
