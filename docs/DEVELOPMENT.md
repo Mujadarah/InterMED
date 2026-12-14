@@ -41,6 +41,9 @@ Before proposing new pins:
    npm version). Check that the generated lockfiles include npm's bundled
    dependencies, then run `npm audit --audit-level=low` on both. A clean audit
    of a checked-in lockfile that omits those bundled entries is not enough.
+   CI annotates missing bundle records as **Incomplete npm audit coverage**.
+   The warning does not change the existing audit threshold or a failing
+   audit exit code; it is not evidence that the bundled packages are clean.
 3. Require the normal Linux and Windows checks before merging. Leave the
    separately pinned Node 22 Function runtime unchanged unless it is being
    updated and verified independently.

@@ -342,6 +342,50 @@ function toAbsoluteDirectory(rootDir, normalizedDir) {
   return resolve(rootDir, normalizedDir.slice(1));
 }
 
+const APPWRITE_BOOTSTRAP_LOCKS = new Set([
+  '/infra/appwrite/toolchain-lock/linux-x64',
+  '/infra/appwrite/toolchain-lock/win32-x64',
+]);
+
+/**
+ * Make partial visibility explicit without changing the registered audit
+ * command, severity threshold, or exit status. Presence here is not a
+ * statement that the complete tree is clean or even fully captured.
+ * @param {string} dir Normalized, repository-relative directory.
+ * @param {string} cwd Absolute directory of the checked-in lockfile.
+ */
+function warnOnIncompleteBootstrapAudit(dir, cwd) {
+  try {
+    const { packages } = JSON.parse(
+      readFileSync(join(cwd, 'package-lock.json'), 'utf8'),
+    );
+    const npmPath = 'node_modules/npm';
+    const npm = packages?.[npmPath];
+    const bundled = npm?.bundleDependencies ?? npm?.bundledDependencies;
+    if (
+      Array.isArray(bundled) &&
+      bundled.length > 0 &&
+      bundled.every(
+        (name) =>
+          typeof name === 'string' &&
+          packages[`${npmPath}/node_modules/${name}`]?.inBundle === true,
+      )
+    ) {
+      return;
+    }
+  } catch {
+    // npm audit still runs and determines whether the lockfile is usable.
+  }
+  const message =
+    `${dir}: the lockfile does not record npm's declared bundled dependencies. ` +
+    'This audit covers the recorded graph only; audit a fresh bootstrap lockfile before changing runtime pins.';
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    console.log(`::warning title=Incomplete npm audit coverage::${message}`);
+  } else {
+    console.warn(`audit-lockfiles: warning: ${message}`);
+  }
+}
+
 function main() {
   const { auditLevel, checkDependabotOnly, rootDir } = parseAuditArgs(
     process.argv.slice(2),
@@ -378,6 +422,9 @@ function main() {
 
   for (const dir of discovered) {
     const cwd = toAbsoluteDirectory(rootDir, dir);
+    if (APPWRITE_BOOTSTRAP_LOCKS.has(dir)) {
+      warnOnIncompleteBootstrapAudit(dir, cwd);
+    }
     console.log(
       `audit-lockfiles: auditing ${dir} (--audit-level=${auditLevel})`,
     );
