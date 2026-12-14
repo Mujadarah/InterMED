@@ -104,12 +104,31 @@ export function buildZipArchive(entries: readonly ZipEntryInput[]): Uint8Array {
 }
 
 function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
+  let out = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const ch = value[index] ?? '';
+    switch (ch) {
+      case '&':
+        out += '&amp;';
+        break;
+      case '<':
+        out += '&lt;';
+        break;
+      case '>':
+        out += '&gt;';
+        break;
+      case '"':
+        out += '&quot;';
+        break;
+      case "'":
+        out += '&apos;';
+        break;
+      default:
+        out += ch;
+        break;
+    }
+  }
+  return out;
 }
 
 function colLetters(index: number): string {
@@ -121,6 +140,22 @@ function colLetters(index: number): string {
     n = Math.floor((n - 1) / 26);
   }
   return result;
+}
+
+function buildSharedStringsXml(sharedList: readonly string[]): string {
+  const siXml = sharedList
+    .map((item) => '<si><t>' + escapeXml(item) + '</t></si>')
+    .join('');
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="' +
+    String(sharedList.length) +
+    '" uniqueCount="' +
+    String(sharedList.length) +
+    '">' +
+    siXml +
+    '</sst>'
+  );
 }
 
 export interface XlsxWorkbookBuildOptions {
@@ -159,17 +194,25 @@ export function buildXlsxWorkbook(
     for (let c = 0; c < row.length; c += 1) {
       const value = row[c];
       if (value === null || value === undefined) continue;
-      const ref = `${colLetters(c)}${rowNumber}`;
+      const ref = colLetters(c) + String(rowNumber);
       if (useSharedStrings) {
         const idx = intern(value);
-        cellChunks.push(`<c r="${ref}" t="s"><v>${idx}</v></c>`);
+        cellChunks.push(
+          '<c r="' + ref + '" t="s"><v>' + String(idx) + '</v></c>',
+        );
       } else {
         cellChunks.push(
-          `<c r="${ref}" t="inlineStr"><is><t>${escapeXml(value)}</t></is></c>`,
+          '<c r="' +
+            ref +
+            '" t="inlineStr"><is><t>' +
+            escapeXml(value) +
+            '</t></is></c>',
         );
       }
     }
-    rowChunks.push(`<row r="${rowNumber}">${cellChunks.join('')}</row>`);
+    rowChunks.push(
+      '<row r="' + String(rowNumber) + '">' + cellChunks.join('') + '</row>',
+    );
   }
 
   const relTarget = sheetPath.startsWith('xl/')
@@ -180,19 +223,25 @@ export function buildXlsxWorkbook(
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-    `<sheets><sheet name="${escapeXml(sheetName)}" sheetId="1" r:id="rId1"/></sheets>` +
+    '<sheets><sheet name="' +
+    escapeXml(sheetName) +
+    '" sheetId="1" r:id="rId1"/></sheets>' +
     '</workbook>';
 
   const relsXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="${escapeXml(relTarget)}"/>` +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="' +
+    escapeXml(relTarget) +
+    '"/>' +
     '</Relationships>';
 
   const sheetXml =
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    `<sheetData>${rowChunks.join('')}</sheetData>` +
+    '<sheetData>' +
+    rowChunks.join('') +
+    '</sheetData>' +
     '</worksheet>';
 
   const entries: ZipEntryInput[] = [
@@ -202,16 +251,9 @@ export function buildXlsxWorkbook(
   ];
 
   if (useSharedStrings) {
-    const siXml = sharedList
-      .map((item) => `<si><t>${escapeXml(item)}</t></si>`)
-      .join('');
-    const sharedStringsXml =
-      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-      `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sharedList.length}" uniqueCount="${sharedList.length}">` +
-      `${siXml}</sst>`;
     entries.push({
       name: 'xl/sharedStrings.xml',
-      data: sharedStringsXml,
+      data: buildSharedStringsXml(sharedList),
       method,
     });
   }
