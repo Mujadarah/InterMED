@@ -146,6 +146,7 @@ describe('dynamic lockfile discovery and Dependabot coverage', () => {
         "console.log('fixture npm audit ran');",
       ].join('\n'),
     );
+    const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT;
     const run = (fail: boolean) =>
       spawnSync(
         process.execPath,
@@ -153,7 +154,9 @@ describe('dynamic lockfile discovery and Dependabot coverage', () => {
         {
           encoding: 'utf8',
           env: {
-            ...process.env,
+            // Windows resolves environment keys case-insensitively. Do not
+            // inherit a runner's npm executable or user/registry configuration.
+            ...(systemRoot ? { SystemRoot: systemRoot } : {}),
             GITHUB_ACTIONS: 'true',
             npm_execpath: stub,
             FIXTURE_AUDIT_FAIL: String(fail),
@@ -161,7 +164,7 @@ describe('dynamic lockfile discovery and Dependabot coverage', () => {
         },
       );
     const pass = run(false);
-    expect(pass.status).toBe(0);
+    expect(pass.status, pass.error?.message ?? pass.stderr).toBe(0);
     expect(pass.stdout).toContain(
       `::warning title=Incomplete npm audit coverage::/${linux}`,
     );
