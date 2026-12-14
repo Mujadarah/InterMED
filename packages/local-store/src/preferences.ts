@@ -194,15 +194,29 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
           generationId,
           favorite.productId,
         ]);
-        const productRows =
-          productKeys.length > 0
-            ? await transaction.products.bulkGet(productKeys)
-            : [];
         const failedIndices = new Set<number>();
         const onFail = (index: number, error: unknown): void => {
           failedIndices.add(index);
           if (isQuotaError(error)) quotaFailure = true;
         };
+
+        const readProductsIndividually = () =>
+          Promise.all(
+            productKeys.map(async (key, index) => {
+              try {
+                return await transaction.products.get(key);
+              } catch (error) {
+                onFail(index, error);
+                return undefined;
+              }
+            }),
+          );
+        const productRows =
+          productKeys.length > 0
+            ? await transaction.products
+                .bulkGet(productKeys)
+                .catch(readProductsIndividually)
+            : [];
 
         const availableBatch: Array<{
           readonly index: number;
@@ -216,6 +230,8 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
         }> = [];
 
         for (const [index, favorite] of favorites.entries()) {
+          // A failed read is not proof that the product was removed.
+          if (failedIndices.has(index)) continue;
           // One product's failure must never stop the others (Codacy item 3).
           try {
             // Stable product id lookup: a favorite is never remapped.

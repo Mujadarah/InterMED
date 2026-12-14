@@ -1402,3 +1402,75 @@ it('isolates a mid-batch tombstone QuotaExceededError so remaining favorites sti
   ).toEqual(['removed', 'removed']);
   expect(await store.preferences.listProductTombstones()).toHaveLength(2);
 });
+
+it('isolates a product read failure so the other favorites still reconcile', async () => {
+  const name = uniqueName();
+  const store = testStore({ name });
+  const alpha = await bundle('alpha');
+  const beta = await bundle('beta', {
+    products: [{ key: 'SP-SYNTHETICA', name: 'Synthetica' }],
+  });
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+  const fictivolId = alpha.productIds['SP-FICTIVOL']!;
+  const placebexId = alpha.productIds['SP-PLACEBEX']!;
+  await store.preferences.addFavorite({
+    productId: fictivolId,
+    lastKnownDisplayName: 'Fictivol alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+  await store.preferences.addFavorite({
+    productId: placebexId,
+    lastKnownDisplayName: 'Placebex alpha',
+    lastKnownDatasetVersionId: alpha.generationId,
+  });
+
+  const originalGet = IDBObjectStore.prototype.get;
+  let failedFictivol = false;
+  const getSpy = vi
+    .spyOn(IDBObjectStore.prototype, 'get')
+    .mockImplementation(function (this: IDBObjectStore, key) {
+      if (
+        this.name === 'products' &&
+        Array.isArray(key) &&
+        key[0] === beta.generationId &&
+        key[1] === fictivolId
+      ) {
+        failedFictivol = true;
+        throw new DOMException('Synthetic product read failure', 'DataError');
+      }
+      return originalGet.call(this, key);
+    });
+
+  try {
+    await store.updates.stageAndActivate(beta.manifest, beta.text);
+    expect(failedFictivol).toBe(true);
+    expect(
+      (await store.preferences.listFavorites()).map((entry) => [
+        entry.productId,
+        entry.status,
+      ]),
+    ).toEqual([
+      [fictivolId, 'available'],
+      [placebexId, 'removed'],
+    ]);
+    expect(
+      (await store.preferences.listProductTombstones()).map(
+        (row) => row.productId,
+      ),
+    ).toEqual([placebexId]);
+    expect(store.maintenance.getStatus()).toMatchObject({
+      pending: true,
+    });
+    const meta = (await (await testDatabase(name)).meta.get('dataset-state'))!;
+    expect(meta.reconciledGenerationId).not.toBe(beta.generationId);
+  } finally {
+    getSpy.mockRestore();
+  }
+
+  await store.maintenance.retry();
+  expect(store.maintenance.getStatus().pending).toBe(false);
+  expect(
+    (await store.preferences.listFavorites()).map((entry) => entry.status),
+  ).toEqual(['removed', 'removed']);
+  expect(await store.preferences.listProductTombstones()).toHaveLength(2);
+});
