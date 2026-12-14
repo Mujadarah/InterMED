@@ -33,28 +33,28 @@ updates:
           - patch
     open-pull-requests-limit: 5
   - package-ecosystem: npm
-    directory: /infra/appwrite/toolchain-lock/linux-x64
+    directories:
+      - /infra/appwrite/toolchain-lock/linux-x64
+      - /infra/appwrite/toolchain-lock/win32-x64
     schedule:
       interval: weekly
     groups:
       toolchain:
+        group-by: dependency-name
         patterns:
           - '*'
         update-types:
           - minor
           - patch
-    open-pull-requests-limit: 5
-  - package-ecosystem: npm
-    directory: /infra/appwrite/toolchain-lock/win32-x64
-    schedule:
-      interval: weekly
-    groups:
-      toolchain:
-        patterns:
-          - '*'
+    # Major version updates are coordinated with CI and the Appwrite bootstrap.
+    # These conditions apply to version updates; don't ignore advisory versions.
+    ignore:
+      - dependency-name: npm
         update-types:
-          - minor
-          - patch
+          - version-update:semver-major
+      - dependency-name: node-win-x64
+        update-types:
+          - version-update:semver-major
     open-pull-requests-limit: 5
   - package-ecosystem: github-actions
     directory: /

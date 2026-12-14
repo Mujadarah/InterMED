@@ -23,6 +23,28 @@ The same commands run on both GitHub Actions operating systems. Linux browser in
 
 Run `npm run dev` for the local Vite server. Run `npm run build`, then `npm run preview` for a local preview of `apps/web/dist`; neither command deploys anything. To override a port, call the workspace directly: `npm run preview --workspace @intermed/web -- --port 4173 --strictPort`. A future hosting adapter must configure SPA fallback for `/status`; local preview deep-link verification does not prove a deployed host's routing.
 
+### Coordinated toolchain updates
+
+Treat Appwrite's Linux and Windows bootstrap lockfiles, the repository runtime
+pins, and CI as one change. Dependabot groups npm version proposals across the
+two bootstrap directories. A major-version change is reviewed in a coordinated
+PR rather than applied to a single platform's lockfile; security updates are
+not excluded by that version-update rule.
+
+Before proposing new pins:
+
+1. Verify the official Node release and Linux x64 musl archive checksum.
+   Update the bootstrap artifact pin, both platform manifests and lockfiles,
+   the root runtime pins, CI, and their assertions together.
+2. In a separate scratch directory, generate a fresh lockfile from each
+   platform's bootstrap manifest (use the corresponding OS and the intended
+   npm version). Check that the generated lockfiles include npm's bundled
+   dependencies, then run `npm audit --audit-level=low` on both. A clean audit
+   of a checked-in lockfile that omits those bundled entries is not enough.
+3. Require the normal Linux and Windows checks before merging. Leave the
+   separately pinned Node 22 Function runtime unchanged unless it is being
+   updated and verified independently.
+
 ### Secondary Node 22 runtime for the compiled-artifact test
 
 `tests/importer/handler-artifact-flow.test.ts` runs the real **compiled** Function artifact on a separately installed official Node 22 runtime, selected by the `INTERMED_NODE22_RUNTIME` environment variable. That suite **never skips**: a missing, non-executable or wrong-version runtime fails the run with an actionable error instead of being reported as skipped. Provisioning only the pinned Node 24.21.0/npm 11.19.0 primary runtime above is therefore not enough, and following the setup instructions alone without the steps below makes `npm run test` and `npm run check` fail.
