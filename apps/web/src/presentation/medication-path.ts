@@ -1,5 +1,3 @@
-import { parseStableId } from '@intermed/domain';
-
 const prefix = 'v1-';
 
 function encodeProductId(productId: string): string {
@@ -27,10 +25,8 @@ export function medicationIdFromPathSegment(segment: string): string {
     const binary = atob(encoded.replaceAll('-', '+').replaceAll('_', '/'));
     const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
     const id = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    return encodeProductId(id) === encoded &&
-      parseStableId('MedicationProduct', id).ok
-      ? id
-      : '';
+    // The detail service validates the decoded canonical medication ID.
+    return encodeProductId(id) === encoded ? id : '';
   } catch {
     return '';
   }

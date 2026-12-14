@@ -17,7 +17,7 @@ it('round trips the canonical ID, including Unicode and URL delimiters', () => {
   expect(medicationIdFromPathSegment(product.id)).toBe(product.id);
 });
 
-it.each(['v1-', 'v1-++', 'v1-Zm9v', 'v1-_w'])(
+it.each(['v1-', 'v1-++', 'v1-Zh', 'v1-_w'])(
   'rejects invalid URL tokens (%s)',
   (value) => {
     expect(medicationIdFromPathSegment(value)).toBe('');

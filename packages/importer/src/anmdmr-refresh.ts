@@ -1,4 +1,5 @@
 import {
+  deserializeCatalogue,
   evaluateSourcePermission,
   type MedicationCatalogueSnapshot,
   type SourcePermissionRecord,
@@ -31,10 +32,19 @@ export interface PrivateAnmdmrStage {
   readonly catalogue: MedicationCatalogueSnapshot;
 }
 
+export interface AnmdmrIdentityDelta {
+  readonly added: number;
+  readonly changed: number;
+  readonly removed: number;
+  readonly unchanged: number;
+}
+
 export interface AnmdmrRefreshPorts {
   readonly downloadWorkbook: () => Promise<WorkbookDownload>;
   readonly sha256: (bytes: Uint8Array) => string;
   readonly hasStagedWorkbook: (sha256: string) => Promise<boolean>;
+  /** Optional, explicitly selected previous private stage for operator review. */
+  readonly readComparisonBaseline?: () => Promise<MedicationCatalogueSnapshot>;
   /** Must be atomic and idempotent on workbookSha256; no publication side effects. */
   readonly stagePrivately: (candidate: PrivateAnmdmrStage) => Promise<void>;
 }
@@ -66,6 +76,10 @@ export type AnmdmrRefreshResult =
       readonly workbookSha256: string;
       readonly acceptedProducts: number;
       readonly quarantinedRows: number;
+      readonly invalidRows: number;
+      readonly conflictingCimGroups: number;
+      readonly sourceVersion: string;
+      readonly delta?: AnmdmrIdentityDelta;
     };
 
 /** SHA-256 from the private approval record: strictly 64 lowercase hex characters. */
@@ -105,6 +119,77 @@ function allowed(settings: AnmdmrRefreshSettings, now: string): boolean {
         now,
       ) === 'permitted',
   );
+}
+
+/** Validate a private stage before treating it as unchanged or comparing it. */
+export function readPrivateAnmdmrCatalogue(
+  contents: string,
+  expectedWorkbookSha256: string,
+  expectedSourceVersion?: string,
+): MedicationCatalogueSnapshot {
+  const stage = JSON.parse(contents) as Partial<PrivateAnmdmrStage> | null;
+  if (
+    !stage ||
+    !isWorkbookSha256(expectedWorkbookSha256) ||
+    stage.workbookSha256 !== expectedWorkbookSha256 ||
+    typeof stage.sourceVersion !== 'string' ||
+    (expectedSourceVersion !== undefined &&
+      stage.sourceVersion !== expectedSourceVersion) ||
+    !stage.catalogue
+  )
+    throw new Error('Invalid private ANMDMR stage');
+
+  const result = deserializeCatalogue(JSON.stringify(stage.catalogue));
+  if (!result.ok) throw new Error('Invalid private ANMDMR catalogue');
+  const { snapshot } = result;
+  const version = snapshot.datasetVersions[0];
+  if (
+    snapshot.datasetVersions.length !== 1 ||
+    snapshot.dataSources.length !== 1 ||
+    snapshot.dataSources[0]?.sourceKey !== ANMDMR_DEFAULT_SOURCE_KEY ||
+    version?.dataset !== ANMDMR_DATASET ||
+    version.status !== 'staging' ||
+    version.rightsApprovalReference !== 'not-approved' ||
+    version.upstreamVersion.status !== 'present' ||
+    version.upstreamVersion.value !== stage.sourceVersion ||
+    snapshot.products.length === 0 ||
+    snapshot.products.length !== stage.acceptedProducts
+  )
+    throw new Error('Mismatched private ANMDMR catalogue');
+  return snapshot;
+}
+
+function identityByCim(catalogue: MedicationCatalogueSnapshot) {
+  return new Map(
+    catalogue.products.map((product) => [
+      product.sourceProductId,
+      JSON.stringify([
+        product.commercialName,
+        product.originalDciText,
+        product.strengthText,
+        product.dosageFormId,
+      ]),
+    ]),
+  );
+}
+
+/** Compare only the identity fields released by Shell Test, not import dates. */
+function compareIdentity(
+  baseline: MedicationCatalogueSnapshot,
+  candidate: MedicationCatalogueSnapshot,
+): AnmdmrIdentityDelta {
+  const before = identityByCim(baseline);
+  const after = identityByCim(candidate);
+  let added = 0;
+  let changed = 0;
+  let unchanged = 0;
+  for (const [cim, identity] of after) {
+    if (!before.has(cim)) added += 1;
+    else if (before.get(cim) === identity) unchanged += 1;
+    else changed += 1;
+    before.delete(cim);
+  }
+  return { added, changed, removed: before.size, unchanged };
 }
 
 /** Run one scheduled refresh. This boundary cannot change a public manifest. */
@@ -169,6 +254,16 @@ export async function refreshAnmdmrCatalogue(
   } catch {
     return { status: 'failed', reason: 'invalid-workbook' };
   }
+  let delta: AnmdmrIdentityDelta | undefined;
+  try {
+    if (ports.readComparisonBaseline)
+      delta = compareIdentity(
+        await ports.readComparisonBaseline(),
+        candidate.catalogue,
+      );
+  } catch {
+    return { status: 'failed', reason: 'private-storage' };
+  }
   if (!allowed(settings, settings.now()))
     return { status: 'blocked', reason: 'rights' };
   try {
@@ -181,5 +276,9 @@ export async function refreshAnmdmrCatalogue(
     workbookSha256,
     acceptedProducts: candidate.acceptedProducts,
     quarantinedRows: candidate.quarantinedRows,
+    invalidRows: candidate.invalidRows,
+    conflictingCimGroups: candidate.conflictingCimGroups,
+    sourceVersion: candidate.sourceVersion,
+    ...(delta === undefined ? {} : { delta }),
   };
 }

@@ -34,6 +34,16 @@ source version label and digest. Do not retry repeatedly against an unchanged,
 unapproved workbook. Keep staged records private, with retention and deletion
 defined in the decision record. Logs contain only outcome codes, hashes and counts.
 
+To compare against an earlier private stage, add its exact digest as
+`comparisonWorkbookSha256` in the operator JSON file. The result reports
+added, changed, removed and unchanged identity counts, plus the source version
+and conflict and invalid row totals. Import timestamps and version-only
+changes do not count as identity changes. A previously staged digest is a
+no-op only after its private stage and source version validate. A missing
+or invalid comparison file fails closed. These counts compare accepted
+identity records, so a newly quarantined CIM can appear as removed; they
+are not approval for publication or a comparison against the live manifest.
+
 ## Review and release
 
 Conflicting CIM groups are excluded, never resolved by choosing one row. The
