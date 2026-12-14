@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "dependencies": {
-    "node-win-x64": "24.21.0",
+    "node-win-x64": "26.15.0",
     "npm": "11.19.0"
   }
 }
