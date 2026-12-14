@@ -278,6 +278,9 @@ async function verifyFailedRefreshesPreserveV1(
   corruptV2: AppwriteCatalogueVersionFixture,
 ): Promise<void> {
   const datasetSection = page.getByTestId('dataset-section');
+  const downloadDate = datasetSection.locator('dt:text-is("Downloaded") + dd');
+  const lastWorkingDate = await downloadDate.innerText();
+  expect(Date.parse(lastWorkingDate)).not.toBeNaN();
 
   // Corrupt v2 Storage payload is rejected during verification and keeps v1 live.
   server.catalogue({
@@ -295,6 +298,7 @@ async function verifyFailedRefreshesPreserveV1(
   await expect(datasetSection.getByRole('alert')).toContainText(
     'The previously downloaded dataset is kept.',
   );
+  await expect(downloadDate).toHaveText(lastWorkingDate);
 
   await navigateTo(page, 'Medication search');
   await searchAndExpectMedication(
@@ -327,18 +331,23 @@ async function verifyFailedRefreshesPreserveV1(
   );
 }
 
-test('built shell-test app under unchanged connect-src self CSP acquires v1 automatically, refreshes to v2, and works after cold offline reopen', async ({
+test('built hosted-mode Shell Test ANMDMR app under unchanged connect-src self CSP acquires gzip v1 automatically, refreshes to v2, and works after cold offline reopen', async ({
   page,
   context,
   request,
 }) => {
-  const server = await productionServer(undefined, { securityHeaders: true });
-  server.revision('shell-test-catalogue');
+  const server = await productionServer(undefined, {
+    securityHeaders: true,
+    gzipCatalogue: true,
+  });
+  server.revision('shell-test-anmdmr');
   const v1 = await prepareAppwriteCatalogueVersion({
+    dataset: 'anmdmr',
     label: 'shell-test-v1',
     publishedAt: '2026-01-01T00:00:00Z',
   });
   const v2 = await prepareAppwriteCatalogueVersion({
+    dataset: 'anmdmr',
     label: 'shell-test-v2',
     publishedAt: '2026-01-02T00:00:00Z',
   });
@@ -351,6 +360,22 @@ test('built shell-test app under unchanged connect-src self CSP acquires v1 auto
     await verifyProductionCspAndNonProxy(request, server.url);
     await attachCspViolationTracker(page);
     await verifyFirstOnlineAcquisition(page, server, v1);
+
+    await navigateTo(page, 'Development status');
+    const status = page.getByTestId('dataset-section');
+    const downloadDate = status.locator('dt:text-is("Downloaded") + dd');
+    const lastWorkingDate = await downloadDate.innerText();
+    expect(Date.parse(lastWorkingDate)).not.toBeNaN();
+    server.catalogue({ kind: 'http-503' });
+    await page.reload();
+    await expect(status).toHaveAttribute('data-dataset-state', 'update-failed');
+    await expect(downloadDate).toHaveText(lastWorkingDate);
+    await navigateTo(page, 'Medication search');
+    await searchAndExpectMedication(
+      page,
+      'fictivol',
+      'Open Fictivol shell-test-v1',
+    );
     await verifyOnlineRefreshToV2(page, server, v1, v2);
     await page.close();
     await verifyColdOfflineReopen(context, server);

@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createServer, type Plugin } from 'vite';
 import {
   resolveAppwriteCatalogueConfig,
+  SHELL_TEST_API_ENDPOINT,
   type AppwriteCatalogueSourceConfig,
   type AppwriteCatalogueSourceOverrides,
 } from '../infrastructure/appwrite-catalogue-config.ts';
@@ -11,6 +12,7 @@ import type { AppwriteContractState } from './shell-test-catalogue-files.ts';
 
 /** Explicit Shell-Test-style Vite build mode for the Appwrite adapter acceptance build. */
 export const SHELL_TEST_CATALOGUE_MODE = 'shell-test-catalogue';
+export const SHELL_TEST_ANMDMR_MODE = 'shell-test-anmdmr';
 
 interface FixtureModule {
   prepareAppwriteCatalogueVersion: () => Promise<unknown>;
@@ -144,11 +146,20 @@ export function shellTestCataloguePlugin(
   environment: NodeJS.ProcessEnv = process.env,
 ): Plugin {
   const enabled = mode === SHELL_TEST_CATALOGUE_MODE;
-  const resolvedConfig = enabled
-    ? resolveAppwriteCatalogueConfig(
-        undefined,
-        readShellTestAppwriteOverrides(environment),
-      )
+  const hosted = mode === SHELL_TEST_ANMDMR_MODE;
+  const overrides =
+    enabled || hosted ? readShellTestAppwriteOverrides(environment) : undefined;
+  if (hosted && Object.keys(overrides ?? {}).length !== 6) {
+    throw new Error(
+      'Shell Test ANMDMR requires all six public Appwrite settings',
+    );
+  }
+  if (!hosted && overrides?.endpoint === SHELL_TEST_API_ENDPOINT)
+    throw new Error(
+      'Regional Appwrite is permitted only in the hosted ANMDMR build',
+    );
+  const resolvedConfig = overrides
+    ? resolveAppwriteCatalogueConfig(undefined, overrides)
     : null;
   let rootDirectory = '';
   let outputDirectory = '';
@@ -162,7 +173,7 @@ export function shellTestCataloguePlugin(
   return {
     name: 'intermed-shell-test-catalogue',
     config() {
-      if (!enabled || !resolvedConfig) return undefined;
+      if (!resolvedConfig) return undefined;
       return {
         define: {
           __INTERMED_SHELL_TEST_APPWRITE__: JSON.stringify(resolvedConfig),

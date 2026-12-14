@@ -44,6 +44,16 @@ function serializeDirectives(
   return entries.join('; ');
 }
 
+/** Add just the isolated regional API for the hosted Shell Test build. */
+export function catalogueMetaCsp(connectOrigin?: string): string {
+  return connectOrigin
+    ? serializeDirectives({
+        ...cspDirectives,
+        'connect-src': "'self' " + connectOrigin,
+      })
+    : metaContentSecurityPolicy;
+}
+
 /** Value for the production `<meta http-equiv="Content-Security-Policy">`. */
 export const metaContentSecurityPolicy: string =
   serializeDirectives(cspDirectives);
@@ -76,10 +86,14 @@ export const permissionsPolicy: string = deniedFeatures
  * `/sw.js` carries the same CSP plus `Cache-Control: no-cache`
  * (see {@link buildSwSecurityHeaders}).
  */
-export function buildSecurityHeaders(): Record<string, string> {
+export function buildSecurityHeaders(
+  connectOrigin?: string,
+): Record<string, string> {
   return {
     'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
-    'Content-Security-Policy': headerContentSecurityPolicy,
+    'Content-Security-Policy': connectOrigin
+      ? catalogueMetaCsp(connectOrigin) + "; frame-ancestors 'none'"
+      : headerContentSecurityPolicy,
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Permissions-Policy': permissionsPolicy,
@@ -89,9 +103,11 @@ export function buildSecurityHeaders(): Record<string, string> {
 }
 
 /** Response headers for `/sw.js`: the shared set, with `Cache-Control` added. */
-export function buildSwSecurityHeaders(): Record<string, string> {
+export function buildSwSecurityHeaders(
+  connectOrigin?: string,
+): Record<string, string> {
   return {
-    ...buildSecurityHeaders(),
+    ...buildSecurityHeaders(connectOrigin),
     'Cache-Control': 'no-cache',
   };
 }
@@ -102,9 +118,9 @@ export function buildSwSecurityHeaders(): Record<string, string> {
  * Matching rules are applied additively in order, so `/*` carries the shared
  * security headers and `/sw.js` emits only route-specific extra headers.
  */
-export function renderHeadersFile(): string {
-  const shared = buildSecurityHeaders();
-  const sw = buildSwSecurityHeaders();
+export function renderHeadersFile(connectOrigin?: string): string {
+  const shared = buildSecurityHeaders(connectOrigin);
+  const sw = buildSwSecurityHeaders(connectOrigin);
   const sharedByLower = new Map(
     Object.entries(shared).map(([name, value]) => [name.toLowerCase(), value]),
   );
@@ -132,13 +148,13 @@ export function renderHeadersFile(): string {
 }
 
 /** Neutral manifest any edge or reverse proxy can consume. */
-export function buildSecurityHeadersManifest(): {
+export function buildSecurityHeadersManifest(connectOrigin?: string): {
   routes: Array<{ path: string; headers: Record<string, string> }>;
 } {
   return {
     routes: [
-      { path: '/*', headers: buildSecurityHeaders() },
-      { path: '/sw.js', headers: buildSwSecurityHeaders() },
+      { path: '/*', headers: buildSecurityHeaders(connectOrigin) },
+      { path: '/sw.js', headers: buildSwSecurityHeaders(connectOrigin) },
     ],
   };
 }

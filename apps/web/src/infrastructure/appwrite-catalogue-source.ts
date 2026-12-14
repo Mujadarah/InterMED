@@ -10,6 +10,8 @@ import type {
 } from '@intermed/domain';
 import {
   isTrustedAppwriteEndpoint,
+  isShellTestApi,
+  isPublicResourceId,
   stripTrailingSlashes,
   type AppwriteCatalogueSourceConfig,
 } from './appwrite-catalogue-config';
@@ -50,10 +52,18 @@ export function isTrustedAppwriteTablesDbUrl(
   url: string,
   config: Pick<
     AppwriteCatalogueSourceConfig,
-    'endpoint' | 'databaseId' | 'versionsTableId' | 'bundlesTableId'
+    | 'endpoint'
+    | 'databaseId'
+    | 'versionsTableId'
+    | 'bundlesTableId'
+    | 'projectId'
   >,
 ): boolean {
-  if (!isTrustedAppwriteEndpoint(config.endpoint)) return false;
+  if (
+    !isTrustedAppwriteEndpoint(config.endpoint) &&
+    !isShellTestApi(config.endpoint, config.projectId)
+  )
+    return false;
   if (url.includes('..') || url.includes('#') || url.includes('\\')) {
     return false;
   }
@@ -80,22 +90,70 @@ export function isTrustedAppwriteBundleUrl(
     'endpoint' | 'projectId' | 'bundleBucketId'
   >,
 ): boolean {
-  if (!isTrustedAppwriteEndpoint(config.endpoint)) return false;
+  if (
+    !isTrustedAppwriteEndpoint(config.endpoint) &&
+    !isShellTestApi(config.endpoint, config.projectId)
+  )
+    return false;
   const prefix = `${stripTrailingSlashes(config.endpoint)}/storage/buckets/${encodeURIComponent(config.bundleBucketId)}/files/`;
   const suffix = `/view?project=${encodeURIComponent(config.projectId)}`;
   if (!url.startsWith(prefix) || !url.endsWith(suffix)) return false;
   const fileId = url.slice(prefix.length, url.length - suffix.length);
-  if (fileId.length === 0) return false;
-  if (
-    fileId.includes('/') ||
-    fileId.includes('\\') ||
-    fileId.includes('..') ||
-    fileId.includes('?') ||
-    fileId.includes('#')
-  ) {
-    return false;
+  return isPublicResourceId(fileId);
+}
+
+const MAX_COMPRESSED_BYTES = 8 * 1024 * 1024;
+const MAX_CATALOGUE_BYTES = 64 * 1024 * 1024;
+
+async function readBounded(
+  stream: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
   }
-  return true;
+  if (size === 0) return null;
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+async function unpackCatalogue(
+  response: Response,
+  descriptor: PublishedBundleDescriptor,
+): Promise<Uint8Array | null> {
+  if (!response.body) return null;
+  if (descriptor.contentType !== 'application/gzip')
+    return readBounded(response.body, MAX_CATALOGUE_BYTES);
+  const zipped = await readBounded(response.body, MAX_COMPRESSED_BYTES);
+  if (!zipped || zipped.byteLength !== descriptor.byteSize) return null;
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', zipped));
+  const hex = Array.from(hash, (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+  if (descriptor.checksum !== 'sha256:' + hex) return null;
+  return readBounded(
+    new Blob([zipped]).stream().pipeThrough(new DecompressionStream('gzip')),
+    MAX_CATALOGUE_BYTES,
+  );
 }
 
 /**
@@ -139,17 +197,23 @@ export function createAppwriteBundleLoader(
       if (!response.ok) {
         return { status: 'unavailable', reason: 'transport-error' };
       }
-      let bytes: Uint8Array;
+      let bytes: Uint8Array | null;
       try {
-        bytes = new Uint8Array(await response.arrayBuffer());
+        bytes = await unpackCatalogue(response, descriptor);
       } catch {
         return { status: 'unavailable', reason: 'transport-error' };
       }
-      const text = options.decodeBundleBytes(bytes);
+      const text = bytes === null ? null : options.decodeBundleBytes(bytes);
       if (text === null) {
         return { status: 'unavailable', reason: 'invalid-response' };
       }
-      return { status: 'available', text };
+      return descriptor.contentType === 'application/gzip'
+        ? {
+            status: 'available',
+            text,
+            compressedBytes: descriptor.byteSize,
+          }
+        : { status: 'available', text };
     },
   };
 }

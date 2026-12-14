@@ -15,6 +15,7 @@ export default function buildPwaFixtures() {
     'clinical-preview',
     'dataset-preview',
     'shell-test-catalogue',
+    'shell-test-anmdmr',
   ]) {
     const result = spawnSync(
       process.execPath,
@@ -27,7 +28,8 @@ export default function buildPwaFixtures() {
         revision === 'harness' ||
         revision === 'clinical-preview' ||
         revision === 'dataset-preview' ||
-        revision === 'shell-test-catalogue'
+        revision === 'shell-test-catalogue' ||
+        revision === 'shell-test-anmdmr'
           ? ['--mode', revision]
           : []),
       ],
@@ -36,6 +38,16 @@ export default function buildPwaFixtures() {
         env: {
           ...process.env,
           INTERMED_SHELL_REVISION: revision,
+          ...(revision === 'shell-test-anmdmr'
+            ? {
+                INTERMED_SHELL_TEST_ENDPOINT: '/appwrite/v1',
+                INTERMED_SHELL_TEST_PROJECT_ID: 'intermed-shell-test',
+                INTERMED_SHELL_TEST_DATABASE_ID: 'intermed-datasets',
+                INTERMED_SHELL_TEST_VERSIONS_TABLE_ID: 'dataset-versions',
+                INTERMED_SHELL_TEST_BUNDLES_TABLE_ID: 'dataset-bundles',
+                INTERMED_SHELL_TEST_BUCKET_ID: 'published-datasets',
+              }
+            : {}),
           ...(revision === 'harness'
             ? { INTERMED_LOCAL_STORE_HARNESS: '1' }
             : {}),
