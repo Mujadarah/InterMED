@@ -6,6 +6,7 @@ import {
 } from '@intermed/domain';
 import type { DatasetStoreEvent } from './events';
 import type { DatasetWriterLock, WriterLease } from './locks';
+import * as retentionModule from './retention';
 import type { GenerationRecord } from './schema';
 import { STALE_STAGING_MS } from './store';
 import { SYNTHETIC_DATASET } from './synthetic-bundle';
@@ -793,6 +794,74 @@ it('reconciles state to evicted mid-session when searchRecordsByIds misses delet
     generationId: alpha.generationId,
   });
   reader.release();
+});
+
+it('does not let a stale read-failure check overwrite a newer active generation', async () => {
+  const name = uniqueName();
+  const alpha = await bundle('alpha');
+  const beta = await bundle('beta');
+  let signalObserved: () => void = () => {};
+  const observed = new Promise<void>((resolve) => {
+    signalObserved = resolve;
+  });
+  let resumeCount: () => void = () => {};
+  const countMayResume = new Promise<void>((resolve) => {
+    resumeCount = resolve;
+  });
+  const createRetention = retentionModule.createRetention;
+  let delayFirstMissingCount = false;
+  const spy = vi
+    .spyOn(retentionModule, 'createRetention')
+    .mockImplementation((deps) => {
+      const retention = createRetention(deps);
+      return {
+        ...retention,
+        async countsMatch(generation, table) {
+          const matches = await retention.countsMatch(generation, table);
+          if (
+            !matches &&
+            generation.generationId === alpha.generationId &&
+            delayFirstMissingCount
+          ) {
+            delayFirstMissingCount = false;
+            signalObserved();
+            await countMayResume;
+          }
+          return matches;
+        },
+      };
+    });
+  const store = testStore({ name });
+  try {
+    await store.updates.stageAndActivate(alpha.manifest, alpha.text);
+    const reader = (await store.openReader())!;
+    const rows = await testDatabase(name);
+    await rows.products
+      .where('generationId')
+      .equals(alpha.generationId)
+      .delete();
+    delayFirstMissingCount = true;
+
+    const search = reader.searchRecordsByIds([
+      alpha.productIds['SP-FICTIVOL']!,
+    ]);
+    await observed;
+    await store.updates.stageAndActivate(beta.manifest, beta.text);
+    const activated = store.getState();
+    expect(activated).toMatchObject({
+      status: 'ready',
+      generation: { generationId: beta.generationId },
+    });
+
+    resumeCount();
+    await expect(search).resolves.toEqual([]);
+    expect(store.getState()).toBe(activated);
+    reader.release();
+  } finally {
+    resumeCount();
+    store.close();
+    spy.mockRestore();
+  }
 });
 
 it('does not overwrite in-progress staging state when openReader fails mid-session', async () => {

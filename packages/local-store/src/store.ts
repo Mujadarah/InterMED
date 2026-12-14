@@ -228,10 +228,14 @@ export function createLocalDatasetStore(
   function reconcileState(): Promise<DatasetUpdateState> {
     if (reconciling) return reconciling;
     const run = (async (): Promise<DatasetUpdateState> => {
-      if (!isSettledState(state)) return state;
+      const startedFrom = state;
+      const startedOn = database;
+      if (!startedOn || !isSettledState(startedFrom)) return state;
       try {
         const next = await baseState();
-        if (!database || !isSettledState(state)) return state;
+        // Activation, clear, or re-opening can finish while this read is
+        // pending. A settled state alone does not make the snapshot current.
+        if (database !== startedOn || state !== startedFrom) return state;
         if (sameSettledState(state, next)) return state;
         return setState(next);
       } catch {
