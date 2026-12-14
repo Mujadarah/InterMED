@@ -180,6 +180,7 @@ export interface AnmdmrQuarantinedRow {
   readonly cim: string | null;
   readonly reason: AnmdmrQuarantineRowReason;
   readonly conflictingFields?: readonly AnmdmrColumnKey[];
+  readonly conflictingUnmappedHeaders?: readonly string[];
   readonly fields: AnmdmrFieldMap;
 }
 
@@ -187,6 +188,7 @@ export interface AnmdmrCimConflictSummary {
   readonly cimKey: string;
   readonly cimValues: readonly string[];
   readonly conflictingFields: readonly AnmdmrColumnKey[];
+  readonly conflictingUnmappedHeaders?: readonly string[];
   readonly rowNumbers: readonly number[];
   readonly rowCount: number;
 }
@@ -258,6 +260,8 @@ interface ParsedRowDraft {
   readonly invalidReason:
     'missing-cim' | 'invalid-cim' | 'missing-commercial-name' | null;
   readonly fields: AnmdmrFieldMap;
+  /** Internal raw row cells for full-row reconciliation; never exposed in outputs. */
+  readonly rawCells: readonly string[];
 }
 
 const DIACRITIC_FOLD: Readonly<Record<string, string>> = {
@@ -448,6 +452,7 @@ function parseDataRow(
     commercialName,
     invalidReason,
     fields,
+    rawCells: row.cells,
   };
 }
 
@@ -476,6 +481,49 @@ function findConflictingFields(
     }
   }
   return differing;
+}
+
+/** Canonicalize a raw unmapped cell value for equality comparison only. */
+function canonicalizeUnmappedCell(raw: string | undefined): string {
+  if (raw === undefined || raw.length === 0) return '';
+  return normalizeNfcFast(raw).trim();
+}
+
+/** Identify which unmapped source columns differ across rows sharing one CIM key. */
+function findConflictingUnmappedHeaders(
+  group: readonly ParsedRowDraft[],
+  originalHeaders: readonly string[],
+  matchedIndices: ReadonlySet<number>,
+): readonly string[] {
+  const first = group[0];
+  if (!first || group.length < 2) return [];
+
+  let maxCols = originalHeaders.length;
+  for (const item of group) {
+    if (item.rawCells.length > maxCols) maxCols = item.rawCells.length;
+  }
+
+  const differing = new Set<string>();
+  for (let col = 0; col < maxCols; col += 1) {
+    if (matchedIndices.has(col)) continue;
+    const baseline = canonicalizeUnmappedCell(first.rawCells[col]);
+    for (let index = 1; index < group.length; index += 1) {
+      const candidate = group[index];
+      if (
+        candidate &&
+        canonicalizeUnmappedCell(candidate.rawCells[col]) !== baseline
+      ) {
+        const header = originalHeaders[col];
+        differing.add(
+          header !== undefined && header.length > 0
+            ? header
+            : `column-${col + 1}`,
+        );
+        break;
+      }
+    }
+  }
+  return [...differing].sort(compareKeys);
 }
 
 /** Construct one accepted record from a homogeneous valid CIM group. */
@@ -512,6 +560,7 @@ function buildAcceptedRecord(
 function reconcileCimGroups(
   byCim: Map<string, ParsedRowDraft[]>,
   quarantined: AnmdmrQuarantinedRow[],
+  headerMapping: AnmdmrHeaderMapping,
 ): {
   readonly accepted: AnmdmrAcceptedRecord[];
   readonly conflicts: AnmdmrCimConflictSummary[];
@@ -520,12 +569,22 @@ function reconcileCimGroups(
 } {
   const accepted: AnmdmrAcceptedRecord[] = [];
   const conflicts: AnmdmrCimConflictSummary[] = [];
+  const matchedIndices = new Set<number>(
+    Object.values(headerMapping.matched).filter(
+      (index): index is number => index !== undefined,
+    ),
+  );
   let identicalDuplicatesCollapsed = 0;
   let invalidRowsInGroups = 0;
 
   for (const [cimKey, group] of byCim.entries()) {
     const conflictingFields = findConflictingFields(group);
-    if (conflictingFields.length > 0) {
+    const conflictingUnmappedHeaders = findConflictingUnmappedHeaders(
+      group,
+      headerMapping.originalHeaders,
+      matchedIndices,
+    );
+    if (conflictingFields.length > 0 || conflictingUnmappedHeaders.length > 0) {
       const cimValues = [
         ...new Set(
           group
@@ -536,10 +595,15 @@ function reconcileCimGroups(
       const rowNumbers = group
         .map((item) => item.rowNumber)
         .sort((a, b) => a - b);
+      const unmappedMeta =
+        conflictingUnmappedHeaders.length > 0
+          ? { conflictingUnmappedHeaders }
+          : {};
       conflicts.push({
         cimKey,
         cimValues,
         conflictingFields,
+        ...unmappedMeta,
         rowNumbers,
         rowCount: group.length,
       });
@@ -550,6 +614,7 @@ function reconcileCimGroups(
           cim: item.cim,
           reason: 'conflicting-cim',
           conflictingFields,
+          ...unmappedMeta,
           fields: item.fields,
         });
       }
@@ -721,7 +786,11 @@ export async function adaptAnmdmrXlsx(
     dataRows,
     headerResult.mapping.matched,
   );
-  const reconciled = reconcileCimGroups(byCim, quarantined);
+  const reconciled = reconcileCimGroups(
+    byCim,
+    quarantined,
+    headerResult.mapping,
+  );
   quarantined.sort(
     (a, b) =>
       compareKeys(a.cimKey ?? '', b.cimKey ?? '') || a.rowNumber - b.rowNumber,
@@ -950,7 +1019,7 @@ function projectDryRunEntities(
         sourceId,
         datasetVersionId,
       ),
-      authorizationNumber: record.authorizationInfo,
+      authorizationNumber: MISSING,
       authorizationDate: MISSING,
       authorizationStatus: MISSING,
       presentationOrPackDescription: record.packaging,

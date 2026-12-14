@@ -126,6 +126,75 @@ function buildConflictFixtureRows(): string[][] {
   ];
 }
 
+function buildUnmappedMarkerFixtureRows(): string[][] {
+  const headers = [
+    ...BASE_HEADERS,
+    'Bulina',
+    'Diez',
+    'Stea',
+    'Triunghi',
+    'Dreptunghi',
+  ];
+  const identicalRow = [
+    'W90000701',
+    'Fictivol Marker Identic',
+    'Fictivolinum',
+    'Comprimate',
+    '10 mg',
+    'X99MM01',
+    'Actiune marker A',
+    'Prod Marker A',
+    'Det Marker A',
+    'Cutie x 10',
+    'MARKER_IDENTICAL_VALUE',
+    '',
+    '*',
+    '',
+    '',
+  ];
+  const conflictMarkerRowA = [
+    'W90000702',
+    'Fictivol Marker Conflict',
+    'Placebinum',
+    'Capsule',
+    '25 mg',
+    'X99MM02',
+    'Actiune marker B',
+    'Prod Marker B',
+    'Det Marker B',
+    'Cutie x 20',
+    'MARKER_BULINA_ONLY_A',
+    'DIEZ_SAME',
+    '*',
+    '',
+    '',
+  ];
+  const conflictMarkerRowB = [
+    'W90000702',
+    'Fictivol Marker Conflict',
+    'Placebinum',
+    'Capsule',
+    '25 mg',
+    'X99MM02',
+    'Actiune marker B',
+    'Prod Marker B',
+    'Det Marker B',
+    'Cutie x 20',
+    'MARKER_BULINA_ONLY_B',
+    'DIEZ_SAME',
+    '',
+    '',
+    '',
+  ];
+  return [
+    headers,
+    identicalRow,
+    identicalRow,
+    conflictMarkerRowA,
+    conflictMarkerRowB,
+  ];
+}
+
 function buildSourceScaleRows(): string[][] {
   const rows: string[][] = [[...BASE_HEADERS]];
   for (let index = 0; index < 32_873; index += 1) {
@@ -555,6 +624,99 @@ describe('ANMDMR XLSX dry-run import adapter', () => {
     expect(checkManifest(manifest, 'anmdmr-dry-run')).toBeNull();
     const checked = await checkBundle(manifest, text);
     expect(checked.ok).toBe(true);
+  });
+
+  it('quarantines CIM groups differing only in unmapped marker columns without leaking values and collapses true duplicates', async () => {
+    const workbook = buildXlsxWorkbook(buildUnmappedMarkerFixtureRows());
+    const result = await adaptAnmdmrXlsx(workbook, {
+      sourceVersion: '2026-12-14',
+      importedAt: IMPORTED_AT,
+    });
+
+    expect(result.status).toBe('completed');
+    if (result.status !== 'completed') return;
+
+    expect(result.coverage).toBe('incomplete');
+    expect(result.totals.totalDataRows).toBe(4);
+    expect(result.totals.uniqueCims).toBe(2);
+    expect(result.totals.acceptedProducts).toBe(1);
+    expect(result.totals.identicalDuplicatesCollapsed).toBe(1);
+    expect(result.totals.conflictingCimGroups).toBe(1);
+    expect(result.totals.quarantinedRows).toBe(2);
+    expect(result.accepted.map((item) => item.cim)).toEqual(['W90000701']);
+    expect(result.accepted[0]!.sourceRowNumbers).toEqual([2, 3]);
+    expect(result.accepted[0]!.identicalDuplicateCount).toBe(1);
+
+    expect(result.conflicts).toEqual([
+      {
+        cimKey: 'w90000702',
+        cimValues: ['W90000702'],
+        conflictingFields: [],
+        conflictingUnmappedHeaders: ['Bulina', 'Stea'],
+        rowNumbers: [4, 5],
+        rowCount: 2,
+      },
+    ]);
+    expect(result.quarantined).toHaveLength(2);
+    for (const row of result.quarantined) {
+      expect(row.reason).toBe('conflicting-cim');
+      expect(row.conflictingFields).toEqual([]);
+      expect(row.conflictingUnmappedHeaders).toEqual(['Bulina', 'Stea']);
+    }
+
+    const serializedOutputs = JSON.stringify({
+      accepted: result.accepted,
+      conflicts: result.conflicts,
+      quarantined: result.quarantined,
+      issues: result.issues,
+      snapshot: buildDryRunCatalogueSnapshot(result),
+    });
+    expect(serializedOutputs).not.toContain('MARKER_IDENTICAL_VALUE');
+    expect(serializedOutputs).not.toContain('MARKER_BULINA_ONLY_A');
+    expect(serializedOutputs).not.toContain('MARKER_BULINA_ONLY_B');
+    expect(serializedOutputs).not.toContain('DIEZ_SAME');
+  });
+
+  it('preserves authorizationInfo on dry-run accepted records while leaving snapshot authorizationNumber and authorizationDate MISSING', async () => {
+    const headers = [...BASE_HEADERS, 'Nr / data ambalaj APP'];
+    const workbook = buildXlsxWorkbook([
+      headers,
+      [
+        'W90000801',
+        'Fictivol AuthInfo',
+        'Fictivolinum',
+        'Comprimate',
+        '50 mg',
+        'X99FF01',
+        'Actiune fictiva',
+        'Producator Fictiv',
+        'Detinator Fictiv',
+        'Cutie x 10',
+        '12345/2026/01-02 / 14.12.2026',
+      ],
+    ]);
+
+    const result = await adaptAnmdmrXlsx(workbook, {
+      sourceVersion: '2026-12-14',
+      importedAt: IMPORTED_AT,
+    });
+    expect(result.status).toBe('completed');
+    if (result.status !== 'completed') return;
+
+    expect(result.accepted).toHaveLength(1);
+    expect(result.accepted[0]!.authorizationInfo).toEqual({
+      status: 'present',
+      value: '12345/2026/01-02 / 14.12.2026',
+    });
+
+    const snapshot = buildDryRunCatalogueSnapshot(result);
+    expect(validateReferentialIntegrity(snapshot)).toEqual([]);
+    expect(snapshot.products[0]!.authorizationNumber).toEqual({
+      status: 'missing',
+    });
+    expect(snapshot.products[0]!.authorizationDate).toEqual({
+      status: 'missing',
+    });
   });
 
   describe('source-scale determinism (32,993 rows / 32,933 unique CIMs + 60 conflicting groups)', () => {
