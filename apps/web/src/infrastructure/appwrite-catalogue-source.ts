@@ -211,7 +211,7 @@ export function createAppwriteBundleLoader(
         ? {
             status: 'available',
             text,
-            verifiedCompressedByteLength: descriptor.byteSize,
+            compressedBytes: descriptor.byteSize,
           }
         : { status: 'available', text };
     },

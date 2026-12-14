@@ -416,7 +416,7 @@ export type PublishedBundleRead =
       readonly status: 'available';
       readonly text: string;
       /** Verified on-wire byte count when the loader decodes a compressed representation. */
-      readonly verifiedCompressedByteLength?: number;
+      readonly compressedBytes?: number;
     }
   | {
       readonly status: 'absent';
