@@ -283,21 +283,31 @@ function readAllowedUnit(
   return { valid: true, unit };
 }
 
-function formatBound(value: number): string {
-  if (!Number.isFinite(value) || Number.isInteger(value)) {
-    return String(value);
-  }
-  if (Math.abs(value) >= 0.01) {
-    return String(Number(value.toFixed(2)));
-  }
-  return String(Number(value.toPrecision(2)));
-}
-
 function formatPlausibleRangeMessage(
   unit: string,
   range: { readonly min: number; readonly max: number },
 ): string {
-  return `Input value is outside the plausible range for ${unit} (${formatBound(range.min)} to ${formatBound(range.max)} ${unit}).`;
+  const { min, max } = range;
+  const message = `Input value is outside the plausible range for ${unit}`;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return `${message}.`;
+
+  // Round toward the interior so a suggested value is not rejected by the
+  // exact bound. These are suggestions, not replacements for those bounds.
+  const roundedMin = Number(min.toFixed(2));
+  const roundedMax = Number(max.toFixed(2));
+  const suggestedMin =
+    roundedMin < min ? Number((roundedMin + 0.01).toFixed(2)) : roundedMin;
+  const suggestedMax =
+    roundedMax > max ? Number((roundedMax - 0.01).toFixed(2)) : roundedMax;
+  if (
+    (suggestedMin !== min || suggestedMax !== max) &&
+    min <= suggestedMin &&
+    suggestedMin <= suggestedMax &&
+    suggestedMax <= max
+  ) {
+    return `${message}. Try ${suggestedMin} to ${suggestedMax} ${unit}.`;
+  }
+  return `${message} (${min} to ${max} ${unit}).`;
 }
 
 function validatePlausibleRange(

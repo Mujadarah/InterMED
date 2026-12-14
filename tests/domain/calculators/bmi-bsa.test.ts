@@ -1205,9 +1205,18 @@ describe('Milestone 11 BMI and BSA candidates', () => {
           inputId: 'weight',
           code: 'out-of-range',
           message:
-            'Input value is outside the plausible range for lb (2.2 to 1102.31 lb).',
+            'Input value is outside the plausible range for lb. Try 2.21 to 1102.31 lb.',
         }),
       ]);
+
+      for (const suggested of [2.21, 1102.31]) {
+        const result = calculate(bmiFormula, {
+          ...baseInputs(),
+          weight: { value: suggested, unit: 'lb' },
+        });
+        expect(result.status).not.toBe('invalid-input');
+        expect(result.status).not.toBe('unit-error');
+      }
 
       const heightInAboveMax = calculate(bmiFormula, {
         ...baseInputs(),
@@ -1219,9 +1228,17 @@ describe('Milestone 11 BMI and BSA candidates', () => {
           inputId: 'height',
           code: 'out-of-range',
           message:
-            'Input value is outside the plausible range for in (19.69 to 107.09 in).',
+            'Input value is outside the plausible range for in. Try 19.69 to 107.08 in.',
         }),
       ]);
+      for (const suggested of [19.69, 107.08]) {
+        const result = calculate(bmiFormula, {
+          ...baseInputs(),
+          height: { value: suggested, unit: 'in' },
+        });
+        expect(result.status).not.toBe('invalid-input');
+        expect(result.status).not.toBe('unit-error');
+      }
     });
 
     it('rejects missing, zero, and negative anthropometric inputs', () => {
