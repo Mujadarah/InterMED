@@ -1125,4 +1125,423 @@ describe('two-phase chunked primary-key GC', () => {
       marker.db.close();
     }
   }, 15_000);
+
+  it('recovers active generation when in-place repair is interrupted by QuotaExceededError, reopened, and retried', async () => {
+    const name = uniqueName('repair-active-quota-retry');
+    const clock = testClock();
+    const prev = await bundle('prev', {
+      products: [
+        {
+          key: 'SP-FICTIVOL',
+          name: 'Fictivol',
+          ingredientKeys: ['AI-FICTIVOLINUM'],
+        },
+        {
+          key: 'SP-PREVONLY',
+          name: 'Prevonly',
+          ingredientKeys: ['AI-PLACEBEXIUM'],
+        },
+      ],
+    });
+    const active = await bundle('active', {
+      products: [
+        {
+          key: 'SP-FICTIVOL',
+          name: 'Fictivol',
+          ingredientKeys: ['AI-FICTIVOLINUM'],
+        },
+        {
+          key: 'SP-PLACEBEX',
+          name: 'Placebex',
+          ingredientKeys: ['AI-PLACEBEXIUM'],
+        },
+      ],
+    });
+
+    let failWithQuota = false;
+    const store = testStore({
+      name,
+      now: clock.now,
+      retainReadyForMs: 60_000,
+      onStaged: ({ store: storeName }) => {
+        if (failWithQuota && storeName === 'datasetVersions') {
+          throw Object.assign(new Error('Synthetic quota during repair'), {
+            name: 'QuotaExceededError',
+          });
+        }
+      },
+    });
+    await store.updates.stageAndActivate(prev.manifest, prev.text);
+    await store.updates.stageAndActivate(active.manifest, active.text);
+    await store.preferences.addFavorite({
+      productId: active.productIds['SP-FICTIVOL']!,
+      lastKnownDisplayName: 'Fictivol active',
+      lastKnownDatasetVersionId: active.generationId,
+    });
+    await store.preferences.addRecentSearch({
+      query: 'placebex',
+      lastKnownDatasetVersionId: active.generationId,
+    });
+
+    const db = await testDatabase(name);
+    try {
+      // Evict one product row from the active generation.
+      await db.products.delete([
+        active.generationId,
+        active.productIds['SP-PLACEBEX']!,
+      ]);
+
+      // Track any status updates on protected generations to ensure neither is ever tombstoned.
+      const statusesObserved: Array<{ key: string; status: string }> = [];
+      const originalUpdate = db.generations.update.bind(db.generations);
+      const updateSpy = vi
+        .spyOn(db.generations, 'update')
+        .mockImplementation((key, changes) => {
+          if (
+            typeof changes === 'object' &&
+            changes !== null &&
+            'status' in changes
+          ) {
+            statusesObserved.push({
+              key: String(key),
+              status: String(changes.status),
+            });
+          }
+          return originalUpdate(key, changes);
+        });
+
+      try {
+        // First repair attempt hits QuotaExceededError after `generations.put(record)` sets `staging`.
+        failWithQuota = true;
+        const quotaState = await store.updates.stageAndActivate(
+          active.manifest,
+          active.text,
+        );
+        expect(quotaState).toMatchObject({ status: 'storage-quota' });
+
+        // Protected record stays `staging` (never `deleting`, never prematurely `ready`).
+        expect((await db.generations.get(active.generationId))?.status).toBe(
+          'staging',
+        );
+        expect((await db.generations.get(prev.generationId))?.status).toBe(
+          'ready',
+        );
+        const metaAfterQuota = await db.meta.get('dataset-state');
+        expect(metaAfterQuota?.activeGenerationId).toBe(active.generationId);
+        expect(metaAfterQuota?.previousGenerationId).toBe(prev.generationId);
+
+        // Fail-closed while unverified: active and pinned reads return null.
+        expect(await store.openReader()).toBeNull();
+        expect(await store.openPinnedReader(active.generationId)).toBeNull();
+
+        // Close and reopen: startup cleanup must not tombstone or sweep `active`.
+        store.close();
+        const reopened = testStore({
+          name,
+          now: clock.now,
+          retainReadyForMs: 60_000,
+        });
+        try {
+          const openState = await reopened.open();
+          expect(openState).toEqual({
+            status: 'evicted',
+            generationId: active.generationId,
+          });
+          expect((await db.generations.get(active.generationId))?.status).toBe(
+            'staging',
+          );
+          expect(await reopened.openReader()).toBeNull();
+          expect(
+            await reopened.openPinnedReader(active.generationId),
+          ).toBeNull();
+
+          // Storage is available again: retry repair on the reopened store.
+          const repairedState = await reopened.updates.stageAndActivate(
+            active.manifest,
+            active.text,
+          );
+          expect(repairedState).toMatchObject({
+            status: 'ready',
+            generation: { generationId: active.generationId },
+          });
+
+          // Repaired active generation is readable and offline-searchable.
+          const reader = (await reopened.openReader())!;
+          expect(reader).not.toBeNull();
+          expect(
+            (await reader.product(active.productIds['SP-PLACEBEX']!))
+              ?.commercialName,
+          ).toBe('Placebex active');
+          const indexEntries = await reader.searchIndexEntries();
+          expect(
+            indexEntries.map((entry) => entry.foldedCommercialName).sort(),
+          ).toEqual(['fictivol active', 'placebex active']);
+          const hydrated = await reader.searchRecordsByIds([
+            active.productIds['SP-PLACEBEX']!,
+          ]);
+          expect(hydrated[0]?.product.commercialName).toBe('Placebex active');
+          expect(
+            (await reader.productsByNamePrefix('placebex')).map(
+              (product) => product.commercialName,
+            ),
+          ).toEqual(['Placebex active']);
+          reader.release();
+
+          // Pointers, previous generation, rollback, and favorites remain intact.
+          const metaAfterRepair = await db.meta.get('dataset-state');
+          expect(metaAfterRepair?.activeGenerationId).toBe(active.generationId);
+          expect(metaAfterRepair?.previousGenerationId).toBe(prev.generationId);
+          expect(await reopened.preferences.listFavorites()).toMatchObject([
+            {
+              productId: active.productIds['SP-FICTIVOL'],
+              status: 'available',
+            },
+          ]);
+          expect(await reopened.preferences.listRecentSearches()).toMatchObject(
+            [{ query: 'placebex' }],
+          );
+          await expect(reopened.rollback()).resolves.toEqual({ ok: true });
+          await expect(reopened.rollback()).resolves.toEqual({ ok: true });
+
+          // Neither protected generation was ever tombstoned.
+          expect(
+            statusesObserved.filter((entry) => entry.status === 'deleting'),
+          ).toEqual([]);
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        updateSpy.mockRestore();
+      }
+    } finally {
+      store.close();
+      db.close();
+    }
+  }, 15_000);
+
+  it('recovers previous generation when in-place repair is interrupted by QuotaExceededError, reopened, and retried', async () => {
+    const name = uniqueName('repair-previous-quota-retry');
+    const clock = testClock();
+    const prev = await bundle('prev', {
+      products: [
+        {
+          key: 'SP-FICTIVOL',
+          name: 'Fictivol',
+          ingredientKeys: ['AI-FICTIVOLINUM'],
+        },
+        {
+          key: 'SP-PREVONLY',
+          name: 'Prevonly',
+          ingredientKeys: ['AI-PLACEBEXIUM'],
+        },
+      ],
+    });
+    const active = await bundle('active', {
+      products: [
+        {
+          key: 'SP-FICTIVOL',
+          name: 'Fictivol',
+          ingredientKeys: ['AI-FICTIVOLINUM'],
+        },
+        {
+          key: 'SP-PLACEBEX',
+          name: 'Placebex',
+          ingredientKeys: ['AI-PLACEBEXIUM'],
+        },
+      ],
+    });
+
+    let failWithQuota = false;
+    const store = testStore({
+      name,
+      now: clock.now,
+      retainReadyForMs: 60_000,
+      onStaged: ({ store: storeName }) => {
+        if (failWithQuota && storeName === 'datasetVersions') {
+          throw Object.assign(new Error('Synthetic quota during prev repair'), {
+            name: 'QuotaExceededError',
+          });
+        }
+      },
+    });
+    await store.updates.stageAndActivate(prev.manifest, prev.text);
+    await store.updates.stageAndActivate(active.manifest, active.text);
+    await store.preferences.addFavorite({
+      productId: active.productIds['SP-FICTIVOL']!,
+      lastKnownDisplayName: 'Fictivol active',
+      lastKnownDatasetVersionId: active.generationId,
+    });
+
+    const db = await testDatabase(name);
+    try {
+      // Evict one product row from the previous generation.
+      await db.products.delete([
+        prev.generationId,
+        prev.productIds['SP-PREVONLY']!,
+      ]);
+
+      const statusesObserved: Array<{ key: string; status: string }> = [];
+      const originalUpdate = db.generations.update.bind(db.generations);
+      const updateSpy = vi
+        .spyOn(db.generations, 'update')
+        .mockImplementation((key, changes) => {
+          if (
+            typeof changes === 'object' &&
+            changes !== null &&
+            'status' in changes
+          ) {
+            statusesObserved.push({
+              key: String(key),
+              status: String(changes.status),
+            });
+          }
+          return originalUpdate(key, changes);
+        });
+
+      try {
+        // First repair attempt on `prev` hits QuotaExceededError after `staging` is written.
+        failWithQuota = true;
+        const quotaState = await store.updates.stageAndActivate(
+          prev.manifest,
+          prev.text,
+        );
+        expect(quotaState).toMatchObject({
+          status: 'storage-quota',
+          generation: { generationId: active.generationId },
+        });
+
+        expect((await db.generations.get(prev.generationId))?.status).toBe(
+          'staging',
+        );
+        expect((await db.generations.get(active.generationId))?.status).toBe(
+          'ready',
+        );
+        const metaAfterQuota = await db.meta.get('dataset-state');
+        expect(metaAfterQuota?.activeGenerationId).toBe(active.generationId);
+        expect(metaAfterQuota?.previousGenerationId).toBe(prev.generationId);
+
+        // Fail-closed for `prev`, while `active` stays usable.
+        expect(await store.openPinnedReader(prev.generationId)).toBeNull();
+        await expect(store.rollback()).resolves.toEqual({
+          ok: false,
+          reason: 'none',
+        });
+        const stillActiveReader = (await store.openReader())!;
+        expect(stillActiveReader.generationId).toBe(active.generationId);
+        stillActiveReader.release();
+
+        // Close and reopen: `prev` is not tombstoned or swept; `active` stays ready.
+        store.close();
+        const reopened = testStore({
+          name,
+          now: clock.now,
+          retainReadyForMs: 60_000,
+        });
+        try {
+          const openState = await reopened.open();
+          expect(openState).toMatchObject({
+            status: 'ready',
+            generation: { generationId: active.generationId },
+          });
+          expect((await db.generations.get(prev.generationId))?.status).toBe(
+            'staging',
+          );
+
+          // Retry repair of `prev` once storage is available.
+          const repairedState = await reopened.updates.stageAndActivate(
+            prev.manifest,
+            prev.text,
+          );
+          expect(repairedState).toMatchObject({
+            status: 'ready',
+            generation: { generationId: prev.generationId },
+          });
+
+          // Repaired `prev` is readable and offline-searchable; `active` is now `previousGenerationId`.
+          const repairedReader = (await reopened.openReader())!;
+          expect(repairedReader.generationId).toBe(prev.generationId);
+          expect(
+            (await repairedReader.product(prev.productIds['SP-PREVONLY']!))
+              ?.commercialName,
+          ).toBe('Prevonly prev');
+          const entries = await repairedReader.searchIndexEntries();
+          expect(
+            entries.map((entry) => entry.foldedCommercialName).sort(),
+          ).toEqual(['fictivol prev', 'prevonly prev']);
+          expect(
+            (await repairedReader.productsByNamePrefix('prevonly')).map(
+              (product) => product.commercialName,
+            ),
+          ).toEqual(['Prevonly prev']);
+          repairedReader.release();
+
+          const metaAfterRepair = await db.meta.get('dataset-state');
+          expect(metaAfterRepair?.activeGenerationId).toBe(prev.generationId);
+          expect(metaAfterRepair?.previousGenerationId).toBe(
+            active.generationId,
+          );
+          expect(await reopened.preferences.listFavorites()).toMatchObject([
+            {
+              productId: prev.productIds['SP-FICTIVOL'],
+              status: 'available',
+            },
+          ]);
+
+          // Rollback cleanly switches back to `active`.
+          await expect(reopened.rollback()).resolves.toEqual({ ok: true });
+          expect(reopened.getState()).toMatchObject({
+            status: 'ready',
+            generation: { generationId: active.generationId },
+          });
+
+          // Neither protected generation was ever tombstoned.
+          expect(
+            statusesObserved.filter((entry) => entry.status === 'deleting'),
+          ).toEqual([]);
+        } finally {
+          reopened.close();
+        }
+      } finally {
+        updateSpy.mockRestore();
+      }
+    } finally {
+      store.close();
+      db.close();
+    }
+  }, 15_000);
+
+  it('still rejects re-staging a referenced generation in deleting status without deleting it', async () => {
+    const name = uniqueName('repair-rejects-deleting');
+    const clock = testClock();
+    const store = testStore({ name, now: clock.now, retainReadyForMs: 60_000 });
+    const active = await bundle('active');
+    await store.updates.stageAndActivate(active.manifest, active.text);
+
+    const db = await testDatabase(name);
+    try {
+      await db.generations.update(active.generationId, { status: 'deleting' });
+
+      const retry = await store.updates.stageAndActivate(
+        active.manifest,
+        active.text,
+      );
+      expect(retry).toMatchObject({
+        status: 'update-failed',
+        reason: 'interrupted',
+      });
+      expect((await db.generations.get(active.generationId))?.status).toBe(
+        'deleting',
+      );
+      expect(
+        await db.products
+          .where('generationId')
+          .equals(active.generationId)
+          .count(),
+      ).toBe(2);
+      expect(await store.openPinnedReader(active.generationId)).toBeNull();
+    } finally {
+      store.close();
+      db.close();
+    }
+  }, 15_000);
 });
