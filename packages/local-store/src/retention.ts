@@ -118,6 +118,8 @@ export interface RetentionDeps {
   /** Diagnostics/test seam invoked at the start of a collection run. */
   readonly onMaintenance?:
     ((task: MaintenanceTask) => void | Promise<void>) | undefined;
+  /** Invoked when a reader observes missing rows or broken referential integrity. */
+  readonly onIntegrityFailure?: (() => void | Promise<unknown>) | undefined;
   /** Run fire-and-forget work whose failure becomes a diagnostic. */
   readonly background: (label: string, work: () => Promise<unknown>) => void;
   /** The writer lease, or null when the store cannot write. */
@@ -190,111 +192,120 @@ export function createRetention(deps: RetentionDeps): Retention {
         // reference resolved at import, so an id that does not resolve here is
         // local data damage. The read fails closed on it instead of dropping
         // the row and presenting damage as a source gap.
-        return Dexie.ignoreTransaction(() =>
-          db.transaction('r', CATALOGUE_STORE_NAMES, async () => {
-            const productRow = await db.products.get([generationId, productId]);
-            if (!productRow) return null;
-            const product = productRow.entity;
+        try {
+          return await Dexie.ignoreTransaction(() =>
+            db.transaction('r', CATALOGUE_STORE_NAMES, async () => {
+              const productRow = await db.products.get([
+                generationId,
+                productId,
+              ]);
+              if (!productRow) return null;
+              const product = productRow.entity;
 
-            const joinRows = await db.productIngredients
-              .where('[generationId+productId]')
-              .equals([generationId, productId])
-              .toArray();
-            const ingredients: MedicationProductDetailIngredient[] = [];
-            for (const row of joinRows) {
-              const medicationIngredient = row.entity;
-              const ingredientId = medicationIngredient.ingredientId;
-              if (ingredientId.status !== 'present') {
+              const joinRows = await db.productIngredients
+                .where('[generationId+productId]')
+                .equals([generationId, productId])
+                .toArray();
+              const ingredients: MedicationProductDetailIngredient[] = [];
+              for (const row of joinRows) {
+                const medicationIngredient = row.entity;
+                const ingredientId = medicationIngredient.ingredientId;
+                if (ingredientId.status !== 'present') {
+                  ingredients.push({
+                    medicationIngredient,
+                    activeIngredient: null,
+                  });
+                  continue;
+                }
                 ingredients.push({
                   medicationIngredient,
-                  activeIngredient: null,
+                  activeIngredient: await entityOf(
+                    'ActiveIngredient',
+                    db.ingredients.get([generationId, ingredientId.value]),
+                  ),
                 });
-                continue;
               }
-              ingredients.push({
-                medicationIngredient,
-                activeIngredient: await entityOf(
-                  'ActiveIngredient',
-                  db.ingredients.get([generationId, ingredientId.value]),
-                ),
-              });
-            }
 
-            const [
-              dosageForm,
-              atcCodes,
-              manufacturers,
-              marketingAuthorizationHolder,
-              regulatoryDocuments,
-              dataSource,
-              datasetVersion,
-            ] = await Promise.all([
-              product.dosageFormId.status === 'present'
-                ? entityOf(
-                    'DosageForm',
-                    db.dosageForms.get([
-                      generationId,
-                      product.dosageFormId.value,
-                    ]),
-                  )
-                : Promise.resolve(null),
-              Promise.all(
-                product.atcCodeIds.map((id) =>
-                  entityOf('ATCCode', db.atcCodes.get([generationId, id])),
-                ),
-              ),
-              Promise.all(
-                product.manufacturerIds.map((id) =>
-                  entityOf(
-                    'Manufacturer',
-                    db.manufacturers.get([generationId, id]),
+              const [
+                dosageForm,
+                atcCodes,
+                manufacturers,
+                marketingAuthorizationHolder,
+                regulatoryDocuments,
+                dataSource,
+                datasetVersion,
+              ] = await Promise.all([
+                product.dosageFormId.status === 'present'
+                  ? entityOf(
+                      'DosageForm',
+                      db.dosageForms.get([
+                        generationId,
+                        product.dosageFormId.value,
+                      ]),
+                    )
+                  : Promise.resolve(null),
+                Promise.all(
+                  product.atcCodeIds.map((id) =>
+                    entityOf('ATCCode', db.atcCodes.get([generationId, id])),
                   ),
                 ),
-              ),
-              product.marketingAuthorizationHolderId.status === 'present'
-                ? entityOf(
-                    'MarketingAuthorizationHolder',
-                    db.holders.get([
-                      generationId,
-                      product.marketingAuthorizationHolderId.value,
-                    ]),
-                  )
-                : Promise.resolve(null),
-              Promise.all(
-                product.regulatoryDocumentIds.map((id) =>
-                  entityOf(
-                    'RegulatoryDocument',
-                    db.documents.get([generationId, id]),
+                Promise.all(
+                  product.manufacturerIds.map((id) =>
+                    entityOf(
+                      'Manufacturer',
+                      db.manufacturers.get([generationId, id]),
+                    ),
                   ),
                 ),
-              ),
-              entityOf(
-                'DataSource',
-                db.sources.get([generationId, product.sourceId]),
-              ),
-              entityOf(
-                'DatasetVersion',
-                db.datasetVersions.get([
-                  generationId,
-                  product.datasetVersionId,
-                ]),
-              ),
-            ]);
+                product.marketingAuthorizationHolderId.status === 'present'
+                  ? entityOf(
+                      'MarketingAuthorizationHolder',
+                      db.holders.get([
+                        generationId,
+                        product.marketingAuthorizationHolderId.value,
+                      ]),
+                    )
+                  : Promise.resolve(null),
+                Promise.all(
+                  product.regulatoryDocumentIds.map((id) =>
+                    entityOf(
+                      'RegulatoryDocument',
+                      db.documents.get([generationId, id]),
+                    ),
+                  ),
+                ),
+                entityOf(
+                  'DataSource',
+                  db.sources.get([generationId, product.sourceId]),
+                ),
+                entityOf(
+                  'DatasetVersion',
+                  db.datasetVersions.get([
+                    generationId,
+                    product.datasetVersionId,
+                  ]),
+                ),
+              ]);
 
-            return {
-              generation,
-              product,
-              ingredients,
-              dosageForm,
-              atcCodes,
-              manufacturers,
-              marketingAuthorizationHolder,
-              regulatoryDocuments,
-              dataSource,
-              datasetVersion,
-            };
-          }),
-        );
+              return {
+                generation,
+                product,
+                ingredients,
+                dosageForm,
+                atcCodes,
+                manufacturers,
+                marketingAuthorizationHolder,
+                regulatoryDocuments,
+                dataSource,
+                datasetVersion,
+              };
+            }),
+          );
+        } catch (error) {
+          if (error instanceof MedicationDetailIntegrityError)
+            await deps.onIntegrityFailure?.();
+          throw error;
+        }
       },
       productsByNamePrefix: async (prefix) => {
         const folded = foldForIndex(prefix);
@@ -589,7 +600,8 @@ export function createRetention(deps: RetentionDeps): Retention {
         if (requestedIds.length === 0) return [];
         const db = deps.requireDatabase();
         const indexedNames = namesByProduct;
-        return Dexie.ignoreTransaction(() =>
+        let missingProducts = false;
+        const records = await Dexie.ignoreTransaction(() =>
           db.transaction(
             'r',
             [
@@ -625,7 +637,10 @@ export function createRetention(deps: RetentionDeps): Retention {
               const ingredientIds = new Set<string>();
               for (let i = 0; i < uniqueRequestedIds.length; i += 1) {
                 const row = productRows[i];
-                if (!row) continue;
+                if (!row) {
+                  missingProducts = true;
+                  continue;
+                }
                 const product = row.entity;
                 productById.set(product.id, product);
                 const productLinks = linkArrays[i] ?? [];
@@ -702,11 +717,11 @@ export function createRetention(deps: RetentionDeps): Retention {
                 if (row) manufacturerById.set(row.id, row.entity.name);
               }
 
-              const records: MedicationSearchRecord[] = [];
+              const hydrated: MedicationSearchRecord[] = [];
               for (const id of requestedIds) {
                 const product = productById.get(id);
                 if (!product) continue;
-                records.push(
+                hydrated.push(
                   assembleSearchRecord(
                     product,
                     linksByProduct.get(id) ?? [],
@@ -718,10 +733,12 @@ export function createRetention(deps: RetentionDeps): Retention {
                   ),
                 );
               }
-              return records;
+              return hydrated;
             },
           ),
         );
+        if (missingProducts) await deps.onIntegrityFailure?.();
+        return records;
       },
       release: () => {
         if (released) return;

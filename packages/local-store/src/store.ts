@@ -139,6 +139,7 @@ export function createLocalDatasetStore(
   let database: LocalDatasetDatabase | null = null;
   let writerLock: DatasetWriterLock | null = options.lock ?? null;
   let opening: Promise<DatasetUpdateState> | null = null;
+  let reconciling: Promise<DatasetUpdateState> | null = null;
   let unsubscribe: (() => void) | null = null;
 
   const setState = (next: DatasetUpdateState): DatasetUpdateState => {
@@ -203,6 +204,46 @@ export function createLocalDatasetStore(
   const refresh = async (): Promise<DatasetUpdateState> =>
     setState(await baseState());
 
+  const isSettledState = (current: DatasetUpdateState): boolean =>
+    current.status === 'ready' ||
+    current.status === 'evicted' ||
+    current.status === 'never-downloaded';
+
+  const sameSettledState = (
+    current: DatasetUpdateState,
+    next: DatasetUpdateState,
+  ): boolean => {
+    if (current.status !== next.status) return false;
+    if (current.status === 'never-downloaded') return true;
+    if (current.status === 'evicted' && next.status === 'evicted')
+      return current.generationId === next.generationId;
+    if (current.status === 'ready' && next.status === 'ready')
+      return (
+        current.generation.generationId === next.generation.generationId &&
+        current.generation.downloadedAt === next.generation.downloadedAt
+      );
+    return false;
+  };
+
+  function reconcileState(): Promise<DatasetUpdateState> {
+    if (reconciling) return reconciling;
+    const run = (async (): Promise<DatasetUpdateState> => {
+      if (!isSettledState(state)) return state;
+      try {
+        const next = await baseState();
+        if (!database || !isSettledState(state)) return state;
+        if (sameSettledState(state, next)) return state;
+        return setState(next);
+      } catch {
+        return state;
+      }
+    })().finally(() => {
+      if (reconciling === run) reconciling = null;
+    });
+    reconciling = run;
+    return run;
+  }
+
   async function currentGenerationRecord(): Promise<GenerationRecord | null> {
     const db = database;
     if (!db) return null;
@@ -247,6 +288,7 @@ export function createLocalDatasetStore(
     database: () => database,
     requireDatabase,
     onMaintenance: options.onMaintenance,
+    onIntegrityFailure: reconcileState,
     background: (label, work) => maintenance.background(label, work),
     writerLock: () => writerLock,
   });
@@ -383,6 +425,7 @@ export function createLocalDatasetStore(
       database = null;
       writerLock = options.lock ?? null;
       opening = null;
+      reconciling = null;
       setState({ status: 'opening' });
     },
     updates: pipeline.updates,
@@ -391,12 +434,18 @@ export function createLocalDatasetStore(
     openReader: async () => {
       await open();
       const record = await currentGenerationRecord();
-      return record ? retention.pinnedReader(record) : null;
+      if (!record) {
+        await reconcileState();
+        return null;
+      }
+      return retention.pinnedReader(record);
     },
     openPinnedReader: async (generationId: string) => {
       await open();
       // The pin is taken before the reader is validated (Greptile G2).
-      return retention.openPinned(generationId);
+      const reader = await retention.openPinned(generationId);
+      if (!reader) await reconcileState();
+      return reader;
     },
     rollback: pipeline.rollback,
     collect: async () => {
