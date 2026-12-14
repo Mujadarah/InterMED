@@ -55,7 +55,7 @@ export interface Preferences {
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
-const MAX_FALLBACK_KEY_LENGTH = 128;
+const RESTORED_FAVORITE_FALLBACK_DISPLAY_NAME = 'Saved medication';
 
 interface NormalizedRestoreFavorite {
   readonly productId: MedicationProductId;
@@ -71,10 +71,7 @@ function normalizeRestoreInputs(
   const normalized: NormalizedRestoreFavorite[] = [];
   for (const item of favorites) {
     const parsedId = parseStableId('MedicationProduct', item.productId);
-    if (
-      !parsedId.ok ||
-      parsedId.sourceRecordKey.length > MAX_FALLBACK_KEY_LENGTH
-    ) {
+    if (!parsedId.ok) {
       throw new Error('Cannot restore an invalid medication identifier.');
     }
     const timestampMs = Date.parse(item.createdAt);
@@ -89,7 +86,7 @@ function normalizeRestoreInputs(
     normalized.push({
       productId: parsedId.id,
       createdAt: new Date(timestampMs).toISOString(),
-      fallbackDisplayName: `Saved medication (${parsedId.sourceRecordKey})`,
+      fallbackDisplayName: RESTORED_FAVORITE_FALLBACK_DISPLAY_NAME,
     });
   }
   return normalized;

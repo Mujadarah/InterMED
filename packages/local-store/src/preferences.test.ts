@@ -757,14 +757,14 @@ it('restores favorites atomically, reconciles present and missing products, and 
   expect(byId.get(missingId.id)).toEqual({
     productId: missingId.id,
     createdAt: '2026-05-02T11:30:00.000Z',
-    lastKnownDisplayName: 'Saved medication (SP-MISSING)',
+    lastKnownDisplayName: 'Saved medication',
     lastKnownDatasetVersionId: null,
     status: 'removed',
   });
   expect(await store.preferences.listProductTombstones()).toMatchObject([
     {
       productId: missingId.id,
-      lastKnownDisplayName: 'Saved medication (SP-MISSING)',
+      lastKnownDisplayName: 'Saved medication',
     },
   ]);
   expect(await store.preferences.listRecentSearches()).toEqual([]);
@@ -895,7 +895,7 @@ it.each(['active generation lookup', 'reconciliation'] as const)(
       expect(await store.preferences.listFavorites()).toEqual([
         {
           ...restored,
-          lastKnownDisplayName: 'Saved medication (SP-FICTIVOL)',
+          lastKnownDisplayName: 'Saved medication',
           lastKnownDatasetVersionId: null,
           status: 'unresolved',
         },
@@ -1053,7 +1053,7 @@ it('keeps restored favorites unresolved when no active dataset exists and reconc
     {
       productId: alpha.productIds['SP-FICTIVOL']!,
       createdAt: '2026-05-01T10:00:00.000Z',
-      lastKnownDisplayName: 'Saved medication (SP-FICTIVOL)',
+      lastKnownDisplayName: 'Saved medication',
       lastKnownDatasetVersionId: null,
       status: 'unresolved',
     },
@@ -1092,35 +1092,16 @@ it('rejects invalid medication identifiers in restoreFavorites without modifying
   expect(await store.preferences.listFavorites()).toHaveLength(1);
 });
 
-it('rejects crafted medication IDs with spaces, bidi overrides, Unicode controls, or oversized keys in restoreFavorites', async () => {
+it('preserves older accepted identifier formats and uses a constant safe fallback label without echoing identifier text', async () => {
   const store = testStore();
-  const unit = '\u001f';
-  const craftedIds = [
-    `mp${unit}synthetic-source${unit}SP FICTIVOL free text`,
-    `mp${unit}synthetic-source${unit}SP-\u202eFICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u2066FICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u200bFICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u0085FICTIVOL`,
-    `mp${unit}synthetic-source${unit}${'A'.repeat(129)}`,
-    `mp${unit}${'s'.repeat(65)}${unit}SP-FICTIVOL`,
-  ];
+  const alpha = await bundle('alpha');
+  await store.updates.stageAndActivate(alpha.manifest, alpha.text);
 
-  for (const productId of craftedIds) {
-    await expect(
-      store.preferences.restoreFavorites([
-        {
-          productId: productId as MedicationProductId,
-          createdAt: '2026-05-01T10:00:00.000Z',
-        },
-      ]),
-    ).rejects.toThrow(/invalid medication identifier/i);
-  }
-
-  expect(await store.preferences.listFavorites()).toEqual([]);
-});
-
-it('restores valid composite synthetic and Romanian NFC keys with Saved medication (<key>) fallback names', async () => {
-  const store = testStore();
+  const legacySpacedId = deriveStableId(
+    'MedicationProduct',
+    'legacy source',
+    'SP FICTIVOL (500 mg) [legacy]',
+  );
   const compositeId = deriveStableId(
     'MedicationProduct',
     'synthetic-source',
@@ -1131,31 +1112,61 @@ it('restores valid composite synthetic and Romanian NFC keys with Saved medicati
     'ro.anm.fictiv',
     'produs-șțăâî-01',
   );
-  expect(compositeId.ok && romanianId.ok).toBe(true);
-  if (!compositeId.ok || !romanianId.ok) return;
+  const craftedLongTextId = deriveStableId(
+    'MedicationProduct',
+    'synthetic-source',
+    `SP-\u202eFICTIVOL free text ${'X'.repeat(160)}`,
+  );
+  expect(
+    legacySpacedId.ok &&
+      compositeId.ok &&
+      romanianId.ok &&
+      craftedLongTextId.ok,
+  ).toBe(true);
+  if (
+    !legacySpacedId.ok ||
+    !compositeId.ok ||
+    !romanianId.ok ||
+    !craftedLongTextId.ok
+  ) {
+    return;
+  }
 
   const result = await store.preferences.restoreFavorites([
     {
-      productId: compositeId.id,
+      productId: legacySpacedId.id,
       createdAt: '2026-05-01T10:00:00.000Z',
     },
     {
-      productId: romanianId.id,
+      productId: compositeId.id,
       createdAt: '2026-05-02T10:00:00.000Z',
+    },
+    {
+      productId: romanianId.id,
+      createdAt: '2026-05-03T10:00:00.000Z',
+    },
+    {
+      productId: craftedLongTextId.id,
+      createdAt: '2026-05-04T10:00:00.000Z',
     },
   ]);
 
   expect(result).toEqual({
     status: 'restored',
-    addedCount: 2,
+    addedCount: 4,
     existingCount: 0,
   });
+
   const favorites = await store.preferences.listFavorites();
-  const byId = new Map(favorites.map((entry) => [entry.productId, entry]));
-  expect(byId.get(compositeId.id)?.lastKnownDisplayName).toBe(
-    'Saved medication (SP-PLACEBEX+AI-PLACEBEXIUM)',
-  );
-  expect(byId.get(romanianId.id)?.lastKnownDisplayName).toBe(
-    'Saved medication (produs-șțăâî-01)',
-  );
+  expect(favorites).toHaveLength(4);
+  for (const favorite of favorites) {
+    expect(favorite.lastKnownDisplayName).toBe('Saved medication');
+    expect(favorite.status).toBe('removed');
+  }
+
+  const tombstones = await store.preferences.listProductTombstones();
+  expect(tombstones).toHaveLength(4);
+  for (const tombstone of tombstones) {
+    expect(tombstone.lastKnownDisplayName).toBe('Saved medication');
+  }
 });

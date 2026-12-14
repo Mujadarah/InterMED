@@ -373,57 +373,12 @@ it('computes preview counts against existing favorites without mutating storage'
   expect(restoreFavorites).not.toHaveBeenCalled();
 });
 
-it('rejects crafted backup IDs containing spaces, bidi overrides, Unicode controls, or oversized segments', () => {
-  const unit = '\u001f';
-  const craftedProductIds = [
-    `mp${unit}synthetic-source${unit}SP FICTIVOL free text`,
-    `mp${unit}synthetic source${unit}SP-FICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u202eFICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u2066FICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u200bFICTIVOL`,
-    `mp${unit}synthetic-source${unit}SP-\u0085FICTIVOL`,
-    `mp${unit}synthetic-source${unit}${'A'.repeat(129)}`,
-    `mp${unit}${'s'.repeat(65)}${unit}SP-FICTIVOL`,
-  ];
-
-  for (const badProductId of craftedProductIds) {
-    const raw = JSON.stringify({
-      format: 'intermed-preferences',
-      version: 1,
-      exportedAt: '2026-10-09T08:15:30.000Z',
-      favorites: [{ ...favorite, productId: badProductId }],
-      recentSearches: [],
-    });
-    expect(parsePreferencesBackup(raw)).toMatchObject({
-      ok: false,
-      code: 'invalid-favorite-id',
-    });
-  }
-
-  const craftedDatasetVersionIds = [
-    `dv${unit}synthetic-source${unit}gen free text`,
-    `dv${unit}synthetic-source${unit}gen-\u202ealpha`,
-    `dv${unit}synthetic-source${unit}gen-\u2066alpha`,
-    `dv${unit}synthetic-source${unit}${'a'.repeat(129)}`,
-    `dv${unit}${'s'.repeat(65)}${unit}alpha`,
-  ];
-
-  for (const badVersionId of craftedDatasetVersionIds) {
-    const raw = JSON.stringify({
-      format: 'intermed-preferences',
-      version: 1,
-      exportedAt: '2026-10-09T08:15:30.000Z',
-      favorites: [{ ...favorite, lastKnownDatasetVersionId: badVersionId }],
-      recentSearches: [],
-    });
-    expect(parsePreferencesBackup(raw)).toMatchObject({
-      ok: false,
-      code: 'invalid-shape',
-    });
-  }
-});
-
-it('accepts valid composite synthetic keys, gen-<sha256> versions, and Romanian NFC keys in backups', () => {
+it('preserves older accepted identifier formats and legacy characters in backups while rejecting invalid control characters', () => {
+  const legacySpacedProduct = deriveStableId(
+    'MedicationProduct',
+    'legacy source',
+    'SP FICTIVOL (500 mg) [legacy]',
+  );
   const compositeProduct = deriveStableId(
     'MedicationProduct',
     'synthetic-source',
@@ -439,13 +394,31 @@ it('accepts valid composite synthetic keys, gen-<sha256> versions, and Romanian 
     'synthetic-source',
     `gen-${'a'.repeat(64)}`,
   );
-  expect(compositeProduct.ok && romanianProduct.ok && genVersion.ok).toBe(true);
-  if (!compositeProduct.ok || !romanianProduct.ok || !genVersion.ok) return;
+  expect(
+    legacySpacedProduct.ok &&
+      compositeProduct.ok &&
+      romanianProduct.ok &&
+      genVersion.ok,
+  ).toBe(true);
+  if (
+    !legacySpacedProduct.ok ||
+    !compositeProduct.ok ||
+    !romanianProduct.ok ||
+    !genVersion.ok
+  ) {
+    return;
+  }
 
   const raw = JSON.stringify(
     buildPreferencesExport({
       exportedAt: '2026-10-09T08:15:30.000Z',
       favorites: [
+        {
+          ...favorite,
+          productId: legacySpacedProduct.id,
+          lastKnownDisplayName: 'Untrusted free-text label ignored on restore',
+          lastKnownDatasetVersionId: genVersion.id,
+        },
         {
           ...favorite,
           productId: compositeProduct.id,
@@ -465,11 +438,30 @@ it('accepts valid composite synthetic keys, gen-<sha256> versions, and Romanian 
     ok: true,
     exportedAt: '2026-10-09T08:15:30.000Z',
     favorites: [
+      { productId: legacySpacedProduct.id, createdAt: favorite.createdAt },
       { productId: compositeProduct.id, createdAt: favorite.createdAt },
       { productId: romanianProduct.id, createdAt: favorite.createdAt },
     ],
-    totalEntriesInFile: 2,
+    totalEntriesInFile: 3,
     duplicateEntriesInFile: 0,
     ignoredRecentSearchesCount: 0,
+  });
+
+  const unit = '\u001f';
+  const controlCharBackup = JSON.stringify({
+    format: 'intermed-preferences',
+    version: 1,
+    exportedAt: '2026-10-09T08:15:30.000Z',
+    favorites: [
+      {
+        ...favorite,
+        productId: `mp${unit}synthetic-source${unit}SP\u0000FICTIVOL`,
+      },
+    ],
+    recentSearches: [],
+  });
+  expect(parsePreferencesBackup(controlCharBackup)).toMatchObject({
+    ok: false,
+    code: 'invalid-favorite-id',
   });
 });
