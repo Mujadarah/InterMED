@@ -59,7 +59,6 @@ interface PendingBuild {
   readonly generationId: string;
   readonly controller: AbortController;
   readonly promise: Promise<IndexedGeneration>;
-  waiters: number;
 }
 
 export class MedicationSearchUnavailableError extends Error {
@@ -199,43 +198,35 @@ export function createMedicationSearchService(
     signal?: AbortSignal,
   ): Promise<IndexedGeneration> {
     if (signal?.aborted) return Promise.reject(abortError());
-    entry.waiters += 1;
+    if (!signal) return entry.promise;
     let settled = false;
 
     return new Promise<IndexedGeneration>((resolve, reject) => {
       const onAbort = () => {
         if (settled) return;
         settled = true;
-        signal?.removeEventListener('abort', onAbort);
-        entry.waiters -= 1;
-        if (entry.waiters <= 0) {
-          if (pending.get(entry.generationId) === entry)
-            pending.delete(entry.generationId);
-          entry.controller.abort();
-        }
+        signal.removeEventListener('abort', onAbort);
         reject(abortError());
       };
 
-      signal?.addEventListener('abort', onAbort, { once: true });
+      signal.addEventListener('abort', onAbort, { once: true });
 
       entry.promise.then(
         (value) => {
           if (settled) return;
           settled = true;
-          signal?.removeEventListener('abort', onAbort);
-          entry.waiters -= 1;
+          signal.removeEventListener('abort', onAbort);
           resolve(value);
         },
         (error: unknown) => {
           if (settled) return;
           settled = true;
-          signal?.removeEventListener('abort', onAbort);
-          entry.waiters -= 1;
+          signal.removeEventListener('abort', onAbort);
           reject(error);
         },
       );
 
-      if (signal?.aborted) onAbort();
+      if (signal.aborted) onAbort();
     });
   }
 
@@ -249,6 +240,12 @@ export function createMedicationSearchService(
       return Promise.resolve(cached);
     }
     if (cached && cached.generationId !== generationId) evictCached();
+    for (const [pendingGenerationId, staleEntry] of pending) {
+      if (pendingGenerationId !== generationId) {
+        pending.delete(pendingGenerationId);
+        staleEntry.controller.abort();
+      }
+    }
 
     let entry = pending.get(generationId);
     if (!entry) {
@@ -258,7 +255,6 @@ export function createMedicationSearchService(
         generationId,
         controller,
         promise,
-        waiters: 0,
       };
       pending.set(generationId, entry);
       const currentEntry = entry;
