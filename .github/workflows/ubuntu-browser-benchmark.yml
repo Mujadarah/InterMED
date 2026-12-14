@@ -1,0 +1,123 @@
+name: Ubuntu browser benchmark (not required)
+on:
+  push:
+    branches: [benchmark/playwright-ubuntu-container]
+    paths: [.github/workflows/ubuntu-browser-benchmark.yml]
+
+permissions:
+  contents: read
+
+# Branch-only experiment. Keep all existing required workflows and Windows unchanged.
+jobs:
+  baseline:
+    name: Baseline Ubuntu (${{ matrix.sample }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then
+            local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+            cache_path="${local_app_data}\\ms-playwright"
+          else
+            cache_path="~/.cache/ms-playwright"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-${{ matrix.os }}-${{ steps.playwright-cache-meta.outputs.version }}
+      - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Install Linux browser OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true' && runner.os == 'Linux'
+        run: npx playwright install-deps chromium webkit
+      - name: Run browser tests
+        run: npm run test:browser
+
+  container:
+    name: Playwright container (${{ matrix.sample }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: [1, 2, 3]
+    container:
+      # v1.65.1-noble, matching the pinned @playwright/test package.
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Run browser tests
+        run: npm run test:browser
