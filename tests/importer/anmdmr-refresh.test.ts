@@ -6,6 +6,7 @@ import {
   publishReviewedAnmdmrCatalogue,
   type AnmdmrReleaseApproval,
 } from '../../packages/importer/src/anmdmr-publication';
+import { downloadAnmdmrWorkbook } from '../../scripts/anmdmr-workbook-transport';
 import { FakeStore } from './support/fake-ports';
 import { testConfig } from './support/synthetic-raws';
 import { buildXlsxWorkbook } from './support/xlsx-fixture-builder';
@@ -39,7 +40,11 @@ function scenario() {
     rightsReference: 'fixture-only',
     clinicalReviewReference: 'fixture-only',
   };
+  const fetchWorkbook = vi.fn(
+    async () => new Response(Uint8Array.from(workbook)),
+  );
   return {
+    fetchWorkbook,
     input: {
       enabled: true,
       sourceVersion: permission.sourceVersion,
@@ -48,7 +53,7 @@ function scenario() {
       now: () => time,
     },
     ports: {
-      fetchWorkbook: vi.fn(async () => new Response(Uint8Array.from(workbook))),
+      downloadWorkbook: () => downloadAnmdmrWorkbook(fetchWorkbook),
       sha256: hash,
       hasStagedWorkbook: vi.fn(async () => false),
       stagePrivately: vi.fn<
@@ -60,7 +65,7 @@ function scenario() {
 
 describe('scheduled ANMDMR refresh', () => {
   it('does not contact the source without an enabled, correctly scoped grant', async () => {
-    const { input, ports } = scenario();
+    const { input, ports, fetchWorkbook } = scenario();
     for (const patch of [
       { enabled: false },
       { permission: null },
@@ -78,18 +83,18 @@ describe('scheduled ANMDMR refresh', () => {
       );
       expect(result.status).toBe('blocked');
     }
-    expect(ports.fetchWorkbook).not.toHaveBeenCalled();
+    expect(fetchWorkbook).not.toHaveBeenCalled();
     expect(ports.stagePrivately).not.toHaveBeenCalled();
   });
 
   it('stages only the accepted records and identifies the snapshot by its SHA-256', async () => {
-    const { input, ports } = scenario();
+    const { input, ports, fetchWorkbook } = scenario();
     await expect(refreshAnmdmrCatalogue(input, ports)).resolves.toMatchObject({
       status: 'staged',
       acceptedProducts: 1,
       quarantinedRows: 2,
     });
-    expect(ports.fetchWorkbook).toHaveBeenCalledWith(
+    expect(fetchWorkbook).toHaveBeenCalledWith(
       'https://nomenclator.anm.ro/files/nomenclator.xlsx',
       expect.objectContaining({ redirect: 'error' }),
     );
@@ -107,8 +112,8 @@ describe('scheduled ANMDMR refresh', () => {
   });
 
   it('does not parse or stage a changed workbook without a matching review', async () => {
-    const { input, ports } = scenario();
-    ports.fetchWorkbook.mockResolvedValueOnce(new Response('changed workbook'));
+    const { input, ports, fetchWorkbook } = scenario();
+    fetchWorkbook.mockResolvedValueOnce(new Response('changed workbook'));
     await expect(refreshAnmdmrCatalogue(input, ports)).resolves.toEqual({
       status: 'blocked',
       reason: 'workbook-not-approved',
@@ -118,8 +123,8 @@ describe('scheduled ANMDMR refresh', () => {
   });
 
   it('rejects an oversized response and a grant that expires before staging', async () => {
-    const { input, ports } = scenario();
-    ports.fetchWorkbook.mockResolvedValueOnce(
+    const { input, ports, fetchWorkbook } = scenario();
+    fetchWorkbook.mockResolvedValueOnce(
       new Response('small fixture', {
         headers: { 'content-length': '999999999' },
       }),
@@ -141,12 +146,12 @@ describe('scheduled ANMDMR refresh', () => {
   });
 
   it('skips previously staged bytes and writes nothing on upstream failure', async () => {
-    const { input, ports } = scenario();
+    const { input, ports, fetchWorkbook } = scenario();
     ports.hasStagedWorkbook.mockResolvedValueOnce(true);
     await expect(refreshAnmdmrCatalogue(input, ports)).resolves.toMatchObject({
       status: 'unchanged',
     });
-    ports.fetchWorkbook.mockResolvedValueOnce(
+    fetchWorkbook.mockResolvedValueOnce(
       new Response('unavailable', { status: 503 }),
     );
     await expect(refreshAnmdmrCatalogue(input, ports)).resolves.toMatchObject({

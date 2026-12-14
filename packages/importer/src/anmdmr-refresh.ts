@@ -9,11 +9,7 @@ import {
   buildDryRunCatalogueSnapshot,
 } from './anmdmr-xlsx-adapter';
 
-export const ANMDMR_XLSX_URL =
-  'https://nomenclator.anm.ro/files/nomenclator.xlsx';
 export const ANMDMR_DATASET = 'anmdmr';
-const MAX_WORKBOOK_BYTES = 16 * 1024 * 1024;
-const REQUEST_TIMEOUT_MS = 60_000;
 
 export interface AnmdmrRefreshSettings {
   readonly enabled: boolean;
@@ -36,12 +32,19 @@ export interface PrivateAnmdmrStage {
 }
 
 export interface AnmdmrRefreshPorts {
-  readonly fetchWorkbook: typeof fetch;
+  readonly downloadWorkbook: () => Promise<WorkbookDownload>;
   readonly sha256: (bytes: Uint8Array) => string;
   readonly hasStagedWorkbook: (sha256: string) => Promise<boolean>;
   /** Must be atomic and idempotent on workbookSha256; no publication side effects. */
   readonly stagePrivately: (candidate: PrivateAnmdmrStage) => Promise<void>;
 }
+
+export type WorkbookDownload =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | {
+      readonly ok: false;
+      readonly reason: 'upstream-http' | 'download' | 'size';
+    };
 
 export type AnmdmrRefreshResult =
   | {
@@ -64,40 +67,6 @@ export type AnmdmrRefreshResult =
       readonly acceptedProducts: number;
       readonly quarantinedRows: number;
     };
-
-async function readWorkbook(response: Response): Promise<Uint8Array | null> {
-  const size = response.headers.get('content-length');
-  if (size !== null && Number(size) > MAX_WORKBOOK_BYTES) {
-    await response.body?.cancel();
-    return null;
-  }
-  if (!response.body) return null;
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.byteLength;
-      if (length > MAX_WORKBOOK_BYTES) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (length === 0) return null;
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 export function hasExplicitAnmdmrUses(
   permission: SourcePermissionRecord | null,
@@ -139,22 +108,14 @@ export async function refreshAnmdmrCatalogue(
     return { status: 'blocked', reason: 'rights' };
   if (!/^[a-f0-9]{64}$/.test(settings.workbookSha256))
     return { status: 'blocked', reason: 'workbook-not-approved' };
-  let bytes: Uint8Array | null;
+  let download: WorkbookDownload;
   try {
-    const response = await ports.fetchWorkbook(ANMDMR_XLSX_URL, {
-      method: 'GET',
-      redirect: 'error',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return { status: 'failed', reason: 'upstream-http' };
-    }
-    bytes = await readWorkbook(response);
+    download = await ports.downloadWorkbook();
   } catch {
     return { status: 'failed', reason: 'download' };
   }
-  if (!bytes) return { status: 'failed', reason: 'size' };
+  if (!download.ok) return { status: 'failed', reason: download.reason };
+  const { bytes } = download;
   const workbookSha256 = ports.sha256(bytes);
   if (workbookSha256 !== settings.workbookSha256)
     return { status: 'blocked', reason: 'workbook-not-approved' };

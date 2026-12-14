@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, link, readFile, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { SourcePermissionRecord } from '@intermed/domain';
+import { downloadAnmdmrWorkbook } from './anmdmr-workbook-transport';
 import { refreshAnmdmrCatalogue } from '../packages/importer/src/anmdmr-refresh';
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -68,7 +69,7 @@ async function main(): Promise<void> {
       now: () => new Date().toISOString(),
     },
     {
-      fetchWorkbook: fetch,
+      downloadWorkbook: () => downloadAnmdmrWorkbook(fetch),
       sha256: (bytes) => createHash('sha256').update(bytes).digest('hex'),
       hasStagedWorkbook: async (sha256) => {
         try {
