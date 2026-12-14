@@ -436,6 +436,7 @@ describe('hosted Shell Test connection', () => {
     await expect(loader.loadBundle(desc)).resolves.toEqual({
       status: 'available',
       text: expected,
+      verifiedCompressedByteLength: gzip.length,
     });
     await expect(
       loader.loadBundle({ ...desc, byteSize: gzip.length - 1 }),

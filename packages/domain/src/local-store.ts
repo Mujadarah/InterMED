@@ -412,7 +412,12 @@ export interface LocalCatalogueStore
 
 /** Result of loading one published bundle's bytes as text. */
 export type PublishedBundleRead =
-  | { readonly status: 'available'; readonly text: string }
+  | {
+      readonly status: 'available';
+      readonly text: string;
+      /** Verified on-wire byte count when the loader decodes a compressed representation. */
+      readonly verifiedCompressedByteLength?: number;
+    }
   | {
       readonly status: 'absent';
       readonly reason: PublishedDatasetAbsentReason;

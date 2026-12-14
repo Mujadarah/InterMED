@@ -207,7 +207,13 @@ export function createAppwriteBundleLoader(
       if (text === null) {
         return { status: 'unavailable', reason: 'invalid-response' };
       }
-      return { status: 'available', text };
+      return descriptor.contentType === 'application/gzip'
+        ? {
+            status: 'available',
+            text,
+            verifiedCompressedByteLength: descriptor.byteSize,
+          }
+        : { status: 'available', text };
     },
   };
 }

@@ -268,4 +268,26 @@ describe('reviewed ANMDMR publication', () => {
       },
     });
   });
+
+  it('read-verifies a prior commit after the baseline advances without writing it again', async () => {
+    const { store, request } = await releaseScenario();
+    const first = await publishReviewedAnmdmrCatalogue(request);
+    expect(first).toMatchObject({ status: 'published' });
+    const [version] = store.manifests.keys();
+    store.baseline = {
+      baselineVersionId: version ?? 'advanced-version',
+      baselineFingerprint: 'advanced-fingerprint',
+    };
+    const previousWrites = store.calls.filter((name) =>
+      name.startsWith('write'),
+    );
+    await expect(
+      publishReviewedAnmdmrCatalogue(request),
+    ).resolves.toMatchObject({
+      status: 'already-published',
+    });
+    expect(store.calls.filter((name) => name.startsWith('write'))).toEqual(
+      previousWrites,
+    );
+  });
 });

@@ -604,7 +604,11 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
         }
         if (bundle.status !== 'available')
           return deps.fail('bundle-unavailable');
-        if (bundleByteLength(bundle.text) !== descriptor.value.byteSize)
+        const transferredBytes =
+          descriptor.value.contentType === 'application/gzip'
+            ? bundle.verifiedCompressedByteLength
+            : bundleByteLength(bundle.text);
+        if (transferredBytes !== descriptor.value.byteSize)
           return deps.fail('invalid-bundle');
         return stageAndActivateUnlocked(
           result.manifest,

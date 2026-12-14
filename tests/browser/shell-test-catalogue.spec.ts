@@ -331,12 +331,15 @@ async function verifyFailedRefreshesPreserveV1(
   );
 }
 
-test('built hosted-mode Shell Test ANMDMR app under unchanged connect-src self CSP acquires v1 automatically, refreshes to v2, and works after cold offline reopen', async ({
+test('built hosted-mode Shell Test ANMDMR app under unchanged connect-src self CSP acquires gzip v1 automatically, refreshes to v2, and works after cold offline reopen', async ({
   page,
   context,
   request,
 }) => {
-  const server = await productionServer(undefined, { securityHeaders: true });
+  const server = await productionServer(undefined, {
+    securityHeaders: true,
+    gzipCatalogue: true,
+  });
   server.revision('shell-test-anmdmr');
   const v1 = await prepareAppwriteCatalogueVersion({
     dataset: 'anmdmr',

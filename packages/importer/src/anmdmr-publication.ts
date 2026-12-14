@@ -175,6 +175,43 @@ function readReviewedStage(
   return candidate ? { stage, candidate } : null;
 }
 
+function guardReleaseWrites(
+  ports: AnmdmrReleasePorts,
+  writable: boolean,
+  approval: AnmdmrReleaseApproval,
+  sourceVersion: string,
+  now: () => string,
+): AnmdmrReleasePorts {
+  function guard(): void {
+    if (!writable)
+      throw new Error('ANMDMR baseline is not available for writes');
+    if (!permits(approval, sourceVersion, now()))
+      throw new Error('ANMDMR permission no longer valid');
+  }
+  return {
+    ...ports,
+    readBaseline: writable
+      ? ports.readBaseline
+      : async () => ({
+          baselineVersionId: approval.baselineVersionId,
+          baselineFingerprint:
+            approval.baselineFingerprint === null ? 'read-only-retry' : null,
+        }),
+    writeBundleFile: (...args) => {
+      guard();
+      return ports.writeBundleFile(...args);
+    },
+    writeDescriptorRow: (...args) => {
+      guard();
+      return ports.writeDescriptorRow(...args);
+    },
+    writeManifestRow: (...args) => {
+      guard();
+      return ports.writeManifestRow(...args);
+    },
+  };
+}
+
 /** Promote an exact private, reviewed stage through the existing atomic publisher.
  * The scheduled fetcher cannot call this without a separate, trusted approval.
  */
@@ -226,14 +263,16 @@ export async function publishReviewedAnmdmrCatalogue({
     return blocked('quarantined-rows-not-reviewed');
 
   const baseline = await ports.readBaseline(approval);
-  if (
-    baseline.baselineVersionId !== approval.baselineVersionId ||
-    baseline.baselineFingerprint !== approval.baselineFingerprint ||
-    (baseline.baselineVersionId !== null && !baseline.catalogue)
-  )
+  const writable =
+    baseline.baselineVersionId === approval.baselineVersionId &&
+    baseline.baselineFingerprint === approval.baselineFingerprint &&
+    (baseline.baselineVersionId === null || baseline.catalogue !== undefined);
+  // A moved baseline must never authorize writes. An existing manifest still
+  // goes through the publisher's full file/descriptor/manifest idempotency check.
+  if (!writable && !(await ports.readPublishedManifest(version.id)))
     return blocked('baseline-changed');
   const { diff, largeRemovalRequired } = diffProducts(
-    baseline.catalogue,
+    writable ? baseline.catalogue : undefined,
     candidate,
     config,
   );
@@ -247,17 +286,12 @@ export async function publishReviewedAnmdmrCatalogue({
     candidateSha256: ports.sha256.hash(candidateBytes),
     rawSnapshotSha256: stage.workbookSha256,
     configSha256: ports.sha256.hash(canonicalizeConfig(config)),
-    baselineVersionId: baseline.baselineVersionId,
-    baselineFingerprint: baseline.baselineFingerprint,
+    baselineVersionId: approval.baselineVersionId,
+    baselineFingerprint: approval.baselineFingerprint,
     largeRemovalRequired,
   };
   if (!permits(approval, config.sourceVersion, now()))
     return blocked('rights-not-permitted');
-
-  function checkCurrentRights(): void {
-    if (!permits(approval, config.sourceVersion, now()))
-      throw new Error('ANMDMR permission no longer valid');
-  }
 
   return publish({
     config,
@@ -271,7 +305,13 @@ export async function publishReviewedAnmdmrCatalogue({
       operationalApproval: true,
     },
     ports: {
-      ...ports,
+      ...guardReleaseWrites(
+        ports,
+        writable,
+        approval,
+        config.sourceVersion,
+        now,
+      ),
       readCandidate: async () => candidateBytes,
       readReview: async () => ({
         ...binding,
@@ -282,18 +322,6 @@ export async function publishReviewedAnmdmrCatalogue({
         diffSummary: diff,
         issues: [],
       }),
-      writeBundleFile: (...args) => {
-        checkCurrentRights();
-        return ports.writeBundleFile(...args);
-      },
-      writeDescriptorRow: (...args) => {
-        checkCurrentRights();
-        return ports.writeDescriptorRow(...args);
-      },
-      writeManifestRow: (...args) => {
-        checkCurrentRights();
-        return ports.writeManifestRow(...args);
-      },
     },
   });
 }

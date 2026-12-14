@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -55,7 +56,7 @@ export type CatalogueOverride =
 /** Node-only test controls: no admin endpoints are served to the application. */
 export async function productionServer(
   precacheAssets?: number,
-  options?: { securityHeaders?: boolean },
+  options?: { securityHeaders?: boolean; gzipCatalogue?: boolean },
 ) {
   const syntheticAssets = new Map<string, string>();
   let revision = 'a';
@@ -130,6 +131,23 @@ export async function productionServer(
         catalogueOverride.kind === 'custom'
           ? catalogueOverride.state
           : await getDefaultAppwriteState();
+      const wireState = options?.gzipCatalogue
+        ? {
+            ...state,
+            bundles: state.bundles.map((bundle) => {
+              const contents = state.files[bundle.fileId];
+              if (contents === undefined) return bundle;
+              const zip = gzipSync(contents);
+              return {
+                ...bundle,
+                contentType: 'application/gzip',
+                byteSize: zip.length,
+                checksum:
+                  'sha256:' + createHash('sha256').update(zip).digest('hex'),
+              };
+            }),
+          }
+        : state;
       const matched = dispatchAppwriteContractRequest(
         {
           method: request.method ?? 'GET',
@@ -137,12 +155,21 @@ export async function productionServer(
           searchParams: parsedUrl.searchParams,
           headers: request.headers,
         },
-        state,
+        wireState,
       );
       if (matched) {
         response.statusCode = matched.status;
-        response.setHeader('Content-Type', matched.contentType);
-        sendBody(matched.body);
+        if (
+          options?.gzipCatalogue &&
+          matched.status === 200 &&
+          path.includes('/storage/')
+        ) {
+          response.setHeader('Content-Type', 'application/gzip');
+          sendBody(gzipSync(matched.body));
+        } else {
+          response.setHeader('Content-Type', matched.contentType);
+          sendBody(matched.body);
+        }
         return;
       }
     }
