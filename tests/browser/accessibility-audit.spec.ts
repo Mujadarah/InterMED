@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import type { Page, TestInfo } from '@playwright/test';
+import type { Locator, Page, TestInfo } from '@playwright/test';
 import type { LocalStoreHarness } from '../../apps/web/src/dev/local-store-harness';
 import { productionServer } from './production-server';
 
@@ -14,14 +14,13 @@ type StagedAlpha = {
 
 /**
  * M12 accessibility, responsive and touch audit (automated, no new
- * dependencies). Every route that exists on main is audited with synthetic
+ * dependencies). Audits every route and key interactive state with synthetic
  * data: home, search (with results), medication detail, favorites (with one
- * entry), calculators (with a result), and status/diagnostics/settings.
- * (The unknown-route fallback is covered by shell.spec.ts on the dev
- * server; the synthetic production server has no SPA fallback for it.)
- * Only Playwright 1.63 built-ins are used
- * (`toMatchAriaSnapshot`, `getByRole`, `page.setViewportSize`,
- * `locator.boundingBox`, keyboard).
+ * entry), calculators (with a result and with validation errors),
+ * status/diagnostics/settings, confirmation modal dialog, /interactions
+ * (clinical-preview), and /unavailable.
+ * Only Playwright built-ins are used (`toMatchAriaSnapshot`, `getByRole`,
+ * `page.setViewportSize`, `locator.boundingBox`, `evaluate`, keyboard).
  */
 
 const INTERACTIVE_SELECTOR =
@@ -238,15 +237,23 @@ async function tabbableIndexes(page: Page): Promise<number[]> {
       )
         checkedRadio.add(element.name);
     }
+    const seenUncheckedRadio = new Set<string>();
     const tabbable: number[] = [];
     elements.forEach((element, index) => {
       if (!visible(element)) return;
       if (element instanceof HTMLInputElement && element.type === 'radio') {
         // In a checked radio group only the checked radio is in Tab order;
-        // the rest are reached with arrow keys. In an unchecked group every
-        // radio is a Tab stop.
-        if (element.name && checkedRadio.has(element.name) && !element.checked)
-          return;
+        // in an unchecked group only the first radio is a forward Tab stop
+        // (remaining options are reached with arrow keys).
+        if (element.name) {
+          if (checkedRadio.has(element.name)) {
+            if (!element.checked) return;
+          } else if (seenUncheckedRadio.has(element.name)) {
+            return;
+          } else {
+            seenUncheckedRadio.add(element.name);
+          }
+        }
       }
       tabbable.push(index);
     });
@@ -477,6 +484,264 @@ async function auditTouchTargets(
   );
 }
 
+async function auditAriaReferences(page: Page) {
+  const violations = await page.evaluate(() => {
+    const attrs = ['aria-labelledby', 'aria-describedby', 'aria-controls'];
+    const selector = attrs.map((attr) => `[${attr}]`).join(', ');
+    const issues: string[] = [];
+    for (const element of document.querySelectorAll(selector)) {
+      const className = element.getAttribute('class')?.trim().split(/\s+/)[0];
+      const tag =
+        element.tagName.toLowerCase() + (className ? `.${className}` : '');
+      for (const attr of attrs) {
+        const raw = element.getAttribute(attr);
+        if (raw === null) continue;
+        const ids = raw.trim().split(/\s+/).filter(Boolean);
+        if (ids.length === 0) {
+          issues.push(`${tag} has empty ${attr}`);
+          continue;
+        }
+        for (const id of ids) {
+          if (document.getElementById(id) === null) {
+            issues.push(`${tag} ${attr} references missing id "${id}"`);
+          }
+        }
+      }
+    }
+    return issues;
+  });
+  expect(
+    violations,
+    'every aria-labelledby, aria-describedby, and aria-controls IDREF resolves',
+  ).toEqual([]);
+}
+
+type RgbaColor = {
+  readonly r: number;
+  readonly g: number;
+  readonly b: number;
+  readonly a: number;
+};
+
+function parseRgbaColor(raw: string): RgbaColor | null {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+  const match = /^rgba?\(([^)]+)\)$/.exec(normalized);
+  if (!match?.[1]) return null;
+  const parts = match[1].split(/[\s,/]+/).filter(Boolean);
+  if (parts.length < 3 || parts.length > 4) return null;
+  const r = Number.parseFloat(parts[0] ?? '');
+  const g = Number.parseFloat(parts[1] ?? '');
+  const b = Number.parseFloat(parts[2] ?? '');
+  const a = parts.length === 4 ? Number.parseFloat(parts[3] ?? '1') : 1;
+  if ([r, g, b, a].some(Number.isNaN)) return null;
+  return { r, g, b, a };
+}
+
+function relativeLuminance(color: RgbaColor): number {
+  const linearize = (channel: number) => {
+    const srgb = channel / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  };
+  return (
+    0.2126 * linearize(color.r) +
+    0.7152 * linearize(color.g) +
+    0.0722 * linearize(color.b)
+  );
+}
+
+function contrastRatioOf(fg: RgbaColor, bg: RgbaColor): number {
+  const l1 = relativeLuminance(fg);
+  const l2 = relativeLuminance(bg);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+async function auditTextContrast(page: Page) {
+  const samples = await page.evaluate(() => {
+    const isHiddenHost = (element: HTMLElement, style: CSSStyleDeclaration) => {
+      if (
+        element.closest(
+          '[hidden], .skip-link, .sr-only, .visually-hidden, .calculator-unit-label',
+        )
+      )
+        return true;
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        Number.parseFloat(style.opacity) === 0 ||
+        style.clipPath !== 'none'
+      )
+        return true;
+      const rect = element.getBoundingClientRect();
+      return rect.width <= 1 || rect.height <= 1;
+    };
+    const opaqueBg = (start: Element): string | null => {
+      let current: Element | null = start;
+      while (current) {
+        const style = getComputedStyle(current);
+        if (style.backgroundImage !== 'none') return null;
+        const bg = style.backgroundColor.trim().toLowerCase();
+        if (bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
+        current = current.parentElement;
+      }
+      return 'rgb(255, 255, 255)';
+    };
+    const seen = new Set<HTMLElement>();
+    const results: {
+      label: string;
+      text: string;
+      color: string;
+      backgroundColor: string;
+      fontSize: string;
+      fontWeight: string;
+    }[] = [];
+    const walker = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT,
+    );
+    let node = walker.nextNode();
+    while (node) {
+      const text = (node.nodeValue ?? '').trim();
+      const parent = node.parentElement;
+      if (
+        text &&
+        parent instanceof HTMLElement &&
+        !seen.has(parent) &&
+        !parent.matches('script, style, noscript, template')
+      ) {
+        seen.add(parent);
+        const style = getComputedStyle(parent);
+        const bg = isHiddenHost(parent, style) ? null : opaqueBg(parent);
+        if (bg !== null) {
+          const cls = parent.getAttribute('class')?.trim().split(/\s+/)[0];
+          results.push({
+            label: parent.tagName.toLowerCase() + (cls ? `.${cls}` : ''),
+            text: text.slice(0, 30),
+            color: style.color,
+            backgroundColor: bg,
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+          });
+        }
+      }
+      node = walker.nextNode();
+    }
+    return results;
+  });
+
+  const violations: string[] = [];
+  for (const sample of samples) {
+    const fg = parseRgbaColor(sample.color);
+    const bg = parseRgbaColor(sample.backgroundColor);
+    if (!fg || !bg || fg.a < 0.999 || bg.a < 0.999) continue;
+    const fontSize = Number.parseFloat(sample.fontSize);
+    const weight =
+      Number.parseInt(sample.fontWeight, 10) ||
+      (sample.fontWeight === 'bold' ? 700 : 400);
+    const threshold =
+      fontSize >= 24 || (fontSize >= 18.66 && weight >= 700) ? 3 : 4.5;
+    const ratio = contrastRatioOf(fg, bg);
+    if (ratio < threshold) {
+      violations.push(
+        `${sample.label} "${sample.text}" contrast ${ratio.toFixed(2)}:1 < ${threshold}:1 (${sample.color} on ${sample.backgroundColor})`,
+      );
+    }
+  }
+  expect(
+    violations.slice(0, 20),
+    'visible text meets WCAG 1.4.3 contrast minimums (4.5:1 normal, 3:1 large)',
+  ).toEqual([]);
+}
+
+async function auditModalDialog(
+  page: Page,
+  dialog: Locator,
+  trigger?: Locator,
+) {
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('role', 'alertdialog');
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  const labels = await dialog.evaluate((element) => {
+    const resolveAttr = (attr: 'aria-labelledby' | 'aria-describedby') => {
+      const raw = element.getAttribute(attr)?.trim() ?? '';
+      if (!raw) return { missing: ['<empty>'], text: '' };
+      const missing: string[] = [];
+      const parts: string[] = [];
+      for (const id of raw.split(/\s+/).filter(Boolean)) {
+        const target = element.ownerDocument.getElementById(id);
+        if (!target) missing.push(id);
+        else parts.push((target.textContent ?? '').trim());
+      }
+      return { missing, text: parts.join(' ').trim() };
+    };
+    return {
+      labelledBy: resolveAttr('aria-labelledby'),
+      describedBy: resolveAttr('aria-describedby'),
+    };
+  });
+  expect(labels.labelledBy.missing, 'modal aria-labelledby resolves').toEqual(
+    [],
+  );
+  expect(labels.labelledBy.text, 'modal aria-labelledby has text').not.toBe('');
+  await expect(dialog).toHaveAccessibleName(labels.labelledBy.text);
+  expect(labels.describedBy.missing, 'modal aria-describedby resolves').toEqual(
+    [],
+  );
+  expect(labels.describedBy.text, 'modal aria-describedby has text').not.toBe(
+    '',
+  );
+
+  await auditAriaReferences(page);
+  await auditTextContrast(page);
+
+  const buttons = dialog.locator('button:not([disabled])');
+  const count = await buttons.count();
+  expect(count).toBeGreaterThanOrEqual(2);
+  await expect(
+    buttons.first(),
+    'modal opens with focus on first button',
+  ).toBeFocused();
+
+  const unfocusedOthers = await unfocusedStyleSnapshots(buttons);
+  for (let index = 1; index < count; index += 1) {
+    await page.keyboard.press('Tab');
+    await expect(buttons.nth(index)).toBeFocused();
+    const before = unfocusedOthers[index];
+    if (before === undefined)
+      throw new Error(`missing unfocused snapshot for modal button ${index}`);
+    await expectVisibleFocusIndicator(buttons.nth(index), before);
+  }
+  const firstUnfocused = (await unfocusedStyleSnapshots(buttons.first()))[0];
+  if (firstUnfocused === undefined)
+    throw new Error('missing unfocused snapshot for first modal button');
+
+  await page.keyboard.press('Tab');
+  await expect(
+    buttons.first(),
+    'Tab wraps from last to first modal button',
+  ).toBeFocused();
+  await expectVisibleFocusIndicator(buttons.first(), firstUnfocused);
+
+  await page.keyboard.press('Shift+Tab');
+  await expect(
+    buttons.last(),
+    'Shift+Tab wraps from first to last modal button',
+  ).toBeFocused();
+  for (let index = count - 2; index >= 0; index -= 1) {
+    await page.keyboard.press('Shift+Tab');
+    await expect(buttons.nth(index)).toBeFocused();
+  }
+
+  await page.keyboard.press('Escape');
+  await expect(dialog, 'Escape dismisses modal dialog').toBeHidden();
+  if (trigger) {
+    await expect(
+      trigger,
+      'Escape restores focus to dialog trigger',
+    ).toBeFocused();
+  }
+}
+
 async function auditRoute(
   page: Page,
   testInfo: TestInfo,
@@ -488,6 +753,8 @@ async function auditRoute(
   await auditTitle(page, expectedTitle);
   await auditLandmarksAndHeadings(page, h1Name);
   await auditControlNames(page);
+  await auditAriaReferences(page);
+  await auditTextContrast(page);
   await auditSkipLink(page);
   await auditTabTraversal(page);
   await auditNarrowViewport(page);
@@ -687,6 +954,151 @@ test.describe('m12 accessibility audit', () => {
         'status',
         'Development status',
         'Development status · InterMED · Development',
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('confirmation modal dialog traps focus, announces semantics and restores focus on Escape', async ({
+    page,
+  }) => {
+    test.slow();
+    const server = await productionServer();
+    server.revision('harness');
+    try {
+      await page.goto(`${server.url}/status`);
+      await stageAlpha(page);
+      await gotoRoute(page, server.url, '/status');
+      const trigger = page.getByRole('button', {
+        name: 'Clear recent searches',
+      });
+      await expect(trigger).toBeVisible();
+      await trigger.focus();
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('alertdialog', {
+        name: 'Clear recent searches?',
+      });
+      await auditModalDialog(page, dialog, trigger);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('calculators route validation errors announce issues, link descriptions and remain accessible', async ({
+    page,
+  }, testInfo) => {
+    test.slow();
+    const server = await productionServer();
+    try {
+      await gotoRoute(page, server.url, '/calculators');
+      await page
+        .getByRole('radio', { name: /eGFR, CKD-EPI 2021 creatinine/ })
+        .check();
+      await page.getByLabel('Serum creatinine', { exact: true }).fill('abc');
+      await page.getByRole('button', { name: 'Calculate' }).click();
+
+      const firstInvalid = page.locator('input[aria-invalid="true"]').first();
+      await expect(
+        firstInvalid,
+        'initial focus moves to the first invalid control',
+      ).toBeFocused();
+
+      const invalidNumerics = page.locator('input[aria-invalid="true"]');
+      expect(await invalidNumerics.count()).toBeGreaterThanOrEqual(2);
+      const invalidCategory = page.locator(
+        'fieldset[role="radiogroup"][aria-invalid="true"]',
+      );
+      await expect(invalidCategory).toHaveCount(1);
+
+      const errorLinks = await page.evaluate(() => {
+        const targets = Array.from(
+          document.querySelectorAll(
+            'input[aria-invalid="true"], fieldset[role="radiogroup"][aria-invalid="true"]',
+          ),
+        );
+        return targets.map((element) => {
+          const ids = (element.getAttribute('aria-describedby') ?? '')
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+          const errorTexts = ids
+            .filter((id) => id.endsWith('-error'))
+            .map((id) =>
+              (document.getElementById(id)?.textContent ?? '').trim(),
+            )
+            .filter(Boolean);
+          return {
+            tag: element.tagName.toLowerCase(),
+            describedByCount: ids.length,
+            errorTexts,
+          };
+        });
+      });
+      expect(errorLinks.length).toBeGreaterThanOrEqual(3);
+      for (const link of errorLinks) {
+        expect(link.describedByCount).toBeGreaterThanOrEqual(2);
+        expect(link.errorTexts.length).toBeGreaterThan(0);
+      }
+
+      const alertRegion = page.locator('.calculator-errors[role="alert"]');
+      await expect(alertRegion).toBeVisible();
+      await expect(alertRegion).toHaveAttribute('aria-atomic', 'true');
+      await expect(alertRegion).toContainText(
+        'These inputs cannot be calculated:',
+      );
+
+      await auditRoute(
+        page,
+        testInfo,
+        'calculators-errors',
+        'Calculators',
+        'Calculators · InterMED · Development',
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('interactions preview route is accessible, responsive and touch-ready', async ({
+    page,
+  }, testInfo) => {
+    test.slow();
+    const server = await productionServer();
+    server.revision('clinical-preview');
+    try {
+      await gotoRoute(page, server.url, '/interactions');
+      await page
+        .getByRole('button', { name: 'Load fictional examples' })
+        .click();
+      await expect(
+        page.getByRole('link', { name: /Find a fictional/ }),
+      ).toBeVisible();
+      await auditRoute(
+        page,
+        testInfo,
+        'interactions',
+        'Interaction preview',
+        'Interaction preview · InterMED · Development',
+      );
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('unavailable fallback route is accessible, responsive and touch-ready', async ({
+    page,
+  }, testInfo) => {
+    test.slow();
+    const server = await productionServer();
+    try {
+      await gotoRoute(page, server.url, '/unavailable');
+      await auditRoute(
+        page,
+        testInfo,
+        'unavailable',
+        'Page unavailable',
+        'Page unavailable · InterMED · Development',
       );
     } finally {
       await server.close();
