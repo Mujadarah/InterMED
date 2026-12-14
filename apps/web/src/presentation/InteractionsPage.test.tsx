@@ -222,9 +222,16 @@ it('keeps the checking-examples polite live region persistently mounted as the s
   const view = render(renderPage());
 
   // Mounted before dataset generation is loaded (empty).
-  const initialStatusNode = screen.getByRole('status');
+  const initialStatusNodes = screen.getAllByRole('status');
+  expect(initialStatusNodes).toHaveLength(2);
+  const [initialStatusNode, initialCoverageNode] = initialStatusNodes as [
+    HTMLElement,
+    HTMLElement,
+  ];
   expect(initialStatusNode).toHaveAttribute('aria-live', 'polite');
   expect(initialStatusNode).toBeEmptyDOMElement();
+  expect(initialCoverageNode).toHaveAttribute('aria-live', 'polite');
+  expect(initialCoverageNode).toBeEmptyDOMElement();
 
   const announcements: string[] = [];
   const observer = new MutationObserver(() => {
@@ -237,20 +244,28 @@ it('keeps the checking-examples polite live region persistently mounted as the s
   });
 
   try {
-    // Dataset becomes ready with empty selection — same node, still empty.
+    // Dataset becomes ready with empty selection — same nodes, still empty.
     act(() => {
       activeState = { status: 'ready', generation: syntheticGeneration };
       for (const listener of listeners) listener();
     });
-    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(screen.getAllByRole('status')).toEqual([
+      initialStatusNode,
+      initialCoverageNode,
+    ]);
     expect(initialStatusNode).toBeEmptyDOMElement();
+    expect(initialCoverageNode).toBeEmptyDOMElement();
 
     // Products selected -> checking state announces inside the same node.
     selection = [productAlpha.id, productBeta.id];
     view.rerender(renderPage());
 
-    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(screen.getAllByRole('status')).toEqual([
+      initialStatusNode,
+      initialCoverageNode,
+    ]);
     expect(initialStatusNode).toHaveTextContent('Checking examples…');
+    expect(initialCoverageNode).toBeEmptyDOMElement();
 
     // Reader resolves -> evaluation completes, checking node returns to empty.
     await act(async () => {
@@ -262,7 +277,10 @@ it('keeps the checking-examples polite live region persistently mounted as the s
     });
     expect(initialStatusNode).toBeInTheDocument();
     expect(initialStatusNode).toBeEmptyDOMElement();
-    expect(screen.getAllByRole('status')).toContain(initialStatusNode);
+    expect(screen.getAllByRole('status')).toEqual([
+      initialStatusNode,
+      initialCoverageNode,
+    ]);
 
     // Clear selection -> checking node remains the exact same DOM node.
     await user.click(screen.getByRole('button', { name: 'Clear selection' }));
@@ -270,8 +288,12 @@ it('keeps the checking-examples polite live region persistently mounted as the s
     selection = [];
     view.rerender(renderPage());
 
-    expect(screen.getByRole('status')).toBe(initialStatusNode);
+    expect(screen.getAllByRole('status')).toEqual([
+      initialStatusNode,
+      initialCoverageNode,
+    ]);
     expect(initialStatusNode).toBeEmptyDOMElement();
+    expect(initialCoverageNode).toBeEmptyDOMElement();
 
     await Promise.resolve();
     expect(announcements).toEqual(['Checking examples…', '']);
@@ -280,7 +302,111 @@ it('keeps the checking-examples polite live region persistently mounted as the s
   }
 });
 
-it('keeps the polite status region empty and separate from urgent alerts when evaluation fails', async () => {
+it('mounts the coverage polite live region empty before the first async evaluation resolves, announces the first incomplete-coverage warning on the same DOM node without duplication, and clears on reset', async () => {
+  const user = userEvent.setup();
+  const readyState: DatasetUpdateState = {
+    status: 'ready',
+    generation: syntheticGeneration,
+  };
+  const dataset: DatasetStateSource = {
+    getState: () => readyState,
+    subscribe: () => () => {},
+  };
+
+  let resolveReader!: (reader: GenerationReader | null) => void;
+  const preview: PreviewStore = {
+    load: vi.fn(async () => {}),
+    openReader: vi.fn(
+      () =>
+        new Promise<GenerationReader | null>((resolve) => {
+          resolveReader = resolve;
+        }),
+    ),
+  };
+
+  let selection: readonly MedicationProductId[] = [
+    productAlpha.id,
+    productBeta.id,
+  ];
+  const setSelection = vi.fn((next: readonly MedicationProductId[]) => {
+    selection = next;
+  });
+
+  const renderPage = () => (
+    <MemoryRouter initialEntries={['/interactions']}>
+      <InteractionsPage
+        preview={preview}
+        dataset={dataset}
+        selection={selection}
+        setSelection={setSelection}
+      />
+    </MemoryRouter>
+  );
+
+  const view = render(renderPage());
+
+  // Before the first async evaluation resolves, the coverage polite live region
+  // is already mounted empty while the checking live region is active.
+  const initialStatusNodes = screen.getAllByRole('status');
+  expect(initialStatusNodes).toHaveLength(2);
+  const [checkingNode, coverageNode] = initialStatusNodes as [
+    HTMLElement,
+    HTMLElement,
+  ];
+  expect(checkingNode).toHaveAttribute('aria-live', 'polite');
+  expect(checkingNode).toHaveTextContent('Checking examples…');
+  expect(coverageNode).toHaveAttribute('aria-live', 'polite');
+  expect(coverageNode).toBeEmptyDOMElement();
+
+  const coverageAnnouncements: string[] = [];
+  const observer = new MutationObserver(() => {
+    coverageAnnouncements.push(coverageNode.textContent ?? '');
+  });
+  observer.observe(coverageNode, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+
+  try {
+    // First async evaluation resolves with incomplete coverage from synthetic fixtures.
+    await act(async () => {
+      resolveReader(makeReader());
+    });
+
+    await waitFor(() => {
+      expect(coverageNode).toHaveTextContent(
+        'Not all inputs or pairs were evaluated. unresolved-inputs',
+      );
+    });
+
+    // Exact same coverage DOM node received the first warning, with no duplicate live region or copy.
+    expect(screen.getAllByRole('status')).toEqual([checkingNode, coverageNode]);
+    expect(checkingNode).toBeEmptyDOMElement();
+    expect(
+      screen.getAllByText(/Not all inputs or pairs were evaluated\./),
+    ).toHaveLength(1);
+
+    // Clearing selection empties the exact same coverage DOM node.
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(setSelection).toHaveBeenCalledWith([]);
+    selection = [];
+    view.rerender(renderPage());
+
+    expect(screen.getAllByRole('status')).toEqual([checkingNode, coverageNode]);
+    expect(coverageNode).toBeEmptyDOMElement();
+
+    await Promise.resolve();
+    expect(coverageAnnouncements).toEqual([
+      'Not all inputs or pairs were evaluated. unresolved-inputs',
+      '',
+    ]);
+  } finally {
+    observer.disconnect();
+  }
+});
+
+it('keeps the polite status regions empty and separate from urgent alerts when evaluation fails', async () => {
   const readyState: DatasetUpdateState = {
     status: 'ready',
     generation: syntheticGeneration,
@@ -307,16 +433,21 @@ it('keeps the polite status region empty and separate from urgent alerts when ev
     </MemoryRouter>,
   );
 
-  const statusNode = screen.getByRole('status');
-  expect(statusNode).toHaveAttribute('aria-live', 'polite');
+  const statusNodes = screen.getAllByRole('status');
+  expect(statusNodes).toHaveLength(2);
+  for (const statusNode of statusNodes) {
+    expect(statusNode).toHaveAttribute('aria-live', 'polite');
+  }
 
   const alertNode = await screen.findByRole('alert');
   expect(alertNode).toHaveTextContent(
     'Not evaluated. Clear the selection and check the local dataset.',
   );
-  expect(screen.getByRole('status')).toBe(statusNode);
-  expect(statusNode).toBeEmptyDOMElement();
-  expect(statusNode).not.toBe(alertNode);
+  expect(screen.getAllByRole('status')).toEqual(statusNodes);
+  for (const statusNode of statusNodes) {
+    expect(statusNode).toBeEmptyDOMElement();
+    expect(statusNode).not.toBe(alertNode);
+  }
 });
 
 it('persists the same polite status region node in Evaluation across complete and incomplete coverage transitions', async () => {

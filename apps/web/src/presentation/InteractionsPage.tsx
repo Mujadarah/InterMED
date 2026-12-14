@@ -14,6 +14,12 @@ import { useRouteHeadingFocus } from './route-focus';
 
 type Result = Awaited<ReturnType<typeof checkInteractions>>;
 
+function hasIncompleteCoverage(evaluation: Result['evaluation']) {
+  return (
+    !evaluation.coverageComplete || !evaluation.evaluatedPairCoverage.length
+  );
+}
+
 export default function InteractionsPage({
   preview,
   dataset,
@@ -56,6 +62,10 @@ export default function InteractionsPage({
       ? result
       : null;
   const checking = Boolean(generationId && selection.length > 0 && !current);
+  const coverageEvaluation =
+    generationId && selection.length > 0
+      ? (current?.data?.evaluation ?? null)
+      : null;
   async function load() {
     setFailed(false);
     setPending(true);
@@ -128,7 +138,10 @@ export default function InteractionsPage({
                   </li>
                 ))}
               </ul>
-              <Evaluation data={current.data} />
+              <EvaluationContent
+                data={current.data}
+                includeCoverageStatus={false}
+              />
             </>
           )}
         </>
@@ -136,11 +149,29 @@ export default function InteractionsPage({
       <div role="status" aria-live="polite">
         {checking && <p>Checking examples…</p>}
       </div>
+      <div role="status" aria-live="polite">
+        {coverageEvaluation && hasIncompleteCoverage(coverageEvaluation) && (
+          <p>
+            Not all inputs or pairs were evaluated.{' '}
+            {coverageEvaluation.incompleteReasons.join(', ')}
+          </p>
+        )}
+      </div>
     </section>
   );
 }
 
 export function Evaluation({ data }: { data: Result }) {
+  return <EvaluationContent data={data} includeCoverageStatus />;
+}
+
+function EvaluationContent({
+  data,
+  includeCoverageStatus,
+}: {
+  data: Result;
+  includeCoverageStatus: boolean;
+}) {
   const { evaluation, ingredients } = data;
   const name = (id: Parameters<typeof ingredients.get>[0]) =>
     ingredients.get(id)?.preferredName ?? 'Unresolved ingredient';
@@ -152,15 +183,16 @@ export function Evaluation({ data }: { data: Result }) {
           Duplicate exposure to {name(item.ingredientId)}
         </p>
       ))}
-      <div role="status" aria-live="polite">
-        {(!evaluation.coverageComplete ||
-          !evaluation.evaluatedPairCoverage.length) && (
-          <p>
-            Not all inputs or pairs were evaluated.{' '}
-            {evaluation.incompleteReasons.join(', ')}
-          </p>
-        )}
-      </div>
+      {includeCoverageStatus && (
+        <div role="status" aria-live="polite">
+          {hasIncompleteCoverage(evaluation) && (
+            <p>
+              Not all inputs or pairs were evaluated.{' '}
+              {evaluation.incompleteReasons.join(', ')}
+            </p>
+          )}
+        </div>
+      )}
       <ul>
         {evaluation.evaluatedPairCoverage.map((entry) => (
           <li key={entry.pair.join('|')}>
