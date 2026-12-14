@@ -133,11 +133,14 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
     };
   }
 
-  async function cleanupPartial(generationId: string): Promise<void> {
+  async function cleanupPartial(
+    generationId: string,
+    lease: WriterLease,
+  ): Promise<void> {
     const db = deps.requireDatabase();
     const record = await db.generations.get(generationId);
     if (!record || record.status === 'ready') return;
-    await deps.retention.deleteGenerationRows(generationId);
+    await deps.retention.deleteGenerationRows(generationId, lease);
   }
 
   /**
@@ -170,7 +173,14 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       (await deps.retention.countsMatch(existing))
     )
       return { ok: true, generationId };
-    if (existing) await deps.retention.deleteGenerationRows(generationId);
+    if (existing) {
+      const cleaned = await deps.retention.deleteGenerationRows(
+        generationId,
+        lease,
+      );
+      if (!cleaned)
+        return { ok: false, state: await abortStaging('lease-lost') };
+    }
     const manifestProblem = checkManifest(manifest, deps.dataset);
     if (manifestProblem)
       return { ok: false, state: await deps.fail(manifestProblem) };
@@ -330,7 +340,7 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       if (completed !== 'written')
         return { ok: false, state: await abortStaging(completed) };
     } catch (error) {
-      await cleanupPartial(generationId);
+      await cleanupPartial(generationId, lease);
       if (isQuotaError(error)) {
         await deps.writeStatus('storage-quota', 'storage-quota');
         return {
@@ -379,6 +389,10 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
           }
           const staged = await transaction.generations.get(generationId);
           if (!staged) throw new Error('The staged generation is missing');
+          if (staged.status === 'deleting') {
+            abort = 'deleting';
+            throw new Error('The generation is being deleted');
+          }
           if (staged.status === 'staging') {
             abort = 'incomplete';
             throw new Error('The staged generation is incomplete');
@@ -413,25 +427,29 @@ export function createUpdatePipeline(deps: PipelineDeps): UpdatePipeline {
       if (abort === 'cleared') return deps.refresh();
       if (abort === 'lease-lost') return deps.fail('writer-busy');
       if (abort === 'count-mismatch') return deps.fail('count-mismatch');
-      await cleanupPartial(generationId);
+      if (abort === 'deleting') return deps.fail('interrupted');
+      await cleanupPartial(generationId, lease);
       return deps.fail('interrupted');
     }
     // The pointer switch committed: the activation succeeded. Refresh and
     // broadcast first, then run maintenance in isolation (Codex review fix #2).
     const activated = await deps.refresh();
     deps.events.post({ type: 'activated', generationId });
-    await postCommit(generationId);
+    await postCommit(generationId, lease);
     return activated;
   }
 
   /** Refresh, broadcast and run post-commit maintenance for one generation. */
-  async function postCommit(generationId: string): Promise<void> {
+  async function postCommit(
+    generationId: string,
+    lease: WriterLease,
+  ): Promise<void> {
     await deps.maintenance.run(
       { kind: 'preference-reconciliation', generationId },
       () => deps.preferences.reconcilePreferences(generationId),
     );
     await deps.maintenance.run({ kind: 'generation-gc' }, async () => {
-      await deps.retention.collectGenerations();
+      await deps.retention.collectGenerations(lease);
     });
   }
 

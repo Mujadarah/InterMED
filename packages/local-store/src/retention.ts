@@ -20,26 +20,37 @@ import {
   normalizeMedicationSearchQuery,
   type MedicationDetailEntityKind,
 } from '@intermed/domain';
-import Dexie, { type Transaction } from 'dexie';
+import Dexie from 'dexie';
 import { foldForIndex } from './fold';
 import type { MaintenanceTask } from './maintenance';
-import type { DatasetWriterLock } from './locks';
+import type { DatasetWriterLock, WriterLease } from './locks';
 import { atcKey } from './rows';
 import {
   CATALOGUE_STORE_NAMES,
   catalogueTable,
-  catalogueTables,
   scopedCatalogueTable,
   RECORD_COUNT_COLLECTIONS,
   toLocalGeneration,
   type AnyCatalogueTable,
   type CatalogueStoreName,
+  type DatasetStateRecord,
   type EntityRow,
   type GenerationRecord,
   type LocalDatasetDatabase,
   type ProductIngredientRow,
   type RowKey,
+  type WriterLockRecord,
 } from './schema';
+
+/** Maximum number of rows deleted in a single IndexedDB GC transaction. */
+export const DELETE_CHUNK_SIZE = 500;
+
+/** Yield one macrotask turn so concurrent reads and writer-lease heartbeats can run. */
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
 
 /**
  * One stored row of a pinned, published generation, or a fail-closed
@@ -134,12 +145,11 @@ export interface Retention {
     record: GenerationRecord,
     table?: (name: CatalogueStoreName) => AnyCatalogueTable,
   ): Promise<boolean>;
-  deleteGenerationRows(generationId: string): Promise<void>;
-  deleteGenerationRowsIn(
-    transaction: Transaction,
+  deleteGenerationRows(
     generationId: string,
-  ): Promise<void>;
-  collectGenerations(): Promise<readonly string[]>;
+    lease?: WriterLease,
+  ): Promise<boolean>;
+  collectGenerations(lease?: WriterLease): Promise<readonly string[]>;
   collectUnderLock(): Promise<readonly string[]>;
   cleanupIncompleteStaging(): Promise<void>;
 }
@@ -850,30 +860,189 @@ export function createRetention(deps: RetentionDeps): Retention {
     );
   }
 
-  async function deleteGenerationRows(generationId: string): Promise<void> {
-    const db = deps.requireDatabase();
-    for (const name of CATALOGUE_STORE_NAMES)
-      await catalogueTable(db, name)
-        .where('generationId')
-        .equals(generationId)
-        .delete();
-    await db.generations.delete(generationId);
-  }
-
-  /** The same deletion, on one already open transaction. */
-  async function deleteGenerationRowsIn(
-    transaction: Transaction,
+  /**
+   * Phase 1: claim one generation for deletion in a metadata-only rw
+   * transaction. Re-checks active/previous pointers, in-tab pins, and the
+   * writer lease before marking the record `deleting`. An existing `deleting`
+   * record is claimed immediately so an interrupted sweep can resume.
+   */
+  async function claimForDeletion(
+    db: LocalDatasetDatabase,
     generationId: string,
-  ): Promise<void> {
-    for (const name of CATALOGUE_STORE_NAMES)
-      await scopedCatalogueTable(transaction, name)
-        .where('generationId')
-        .equals(generationId)
-        .delete();
-    await transaction.table('generations').delete(generationId);
+    options: {
+      readonly lease?: WriterLease | undefined;
+      readonly onlyStaging?: boolean;
+    },
+  ): Promise<'claimed' | 'skip' | 'lease-lost'> {
+    const tables = options.lease
+      ? [db.generations, db.meta, db.writerLock]
+      : [db.generations, db.meta];
+    return db.transaction('rw', tables, async (transaction) => {
+      if (
+        options.lease &&
+        !(await options.lease.revalidate(
+          transaction.table<WriterLockRecord, string>('writerLock'),
+        ))
+      )
+        return 'lease-lost';
+      const generations = transaction.table<GenerationRecord, string>(
+        'generations',
+      );
+      const staged = await generations.get(generationId);
+      if (!staged) return 'skip';
+      if (staged.status === 'deleting') return 'claimed';
+      const current = await transaction
+        .table<DatasetStateRecord, string>('meta')
+        .get('dataset-state');
+      if (current?.activeGenerationId === generationId) return 'skip';
+      if (current?.previousGenerationId === generationId) return 'skip';
+      if ((pins.get(generationId) ?? 0) > 0) return 'skip';
+      if (options.onlyStaging && staged.status !== 'staging') return 'skip';
+      await generations.update(generationId, { status: 'deleting' });
+      return 'claimed';
+    });
   }
 
-  async function collectGenerations(): Promise<readonly string[]> {
+  /**
+   * Phase 2: sweep one generation across every catalogue store using
+   * single-store primary-key range transactions bounded to DELETE_CHUNK_SIZE
+   * rows. Revalidates the writer lease on every chunk and yields to the event
+   * loop between chunks so concurrent reads and heartbeats are never starved.
+   */
+  async function sweepGenerationRows(
+    db: LocalDatasetDatabase,
+    generationId: string,
+    lease?: WriterLease,
+    expectedStatus?: GenerationRecord['status'],
+  ): Promise<boolean> {
+    for (const name of CATALOGUE_STORE_NAMES) {
+      const storeTable = catalogueTable(db, name);
+      const tables = [
+        ...(lease ? [db.writerLock] : []),
+        ...(expectedStatus ? [db.generations] : []),
+        storeTable,
+      ];
+      for (;;) {
+        const deleted = await db.transaction(
+          'rw',
+          tables,
+          async (transaction): Promise<number | 'aborted'> => {
+            if (
+              lease &&
+              !(await lease.revalidate(
+                transaction.table<WriterLockRecord, string>('writerLock'),
+              ))
+            )
+              return 'aborted';
+            if (expectedStatus) {
+              const record = await transaction
+                .table<GenerationRecord, string>('generations')
+                .get(generationId);
+              if (!record || record.status !== expectedStatus) return 'aborted';
+            }
+            const table = scopedCatalogueTable(transaction, name);
+            const keys = await table
+              .where('[generationId+id]')
+              .between(
+                [generationId, Dexie.minKey],
+                [generationId, Dexie.maxKey],
+                true,
+                true,
+              )
+              .limit(DELETE_CHUNK_SIZE)
+              .primaryKeys();
+            if (keys.length > 0) {
+              await table
+                .where('[generationId+id]')
+                .between(keys[0]!, keys[keys.length - 1]!, true, true)
+                .delete();
+            }
+            return keys.length;
+          },
+        );
+        if (deleted === 'aborted') return false;
+        if (deleted > 0) await yieldToEventLoop();
+        if (deleted < DELETE_CHUNK_SIZE) break;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Phase 3: delete the `generations` metadata row only after all 10 catalogue
+   * stores are empty for `generationId`.
+   */
+  async function finalizeDeletion(
+    db: LocalDatasetDatabase,
+    generationId: string,
+    lease?: WriterLease,
+    expectedStatus?: GenerationRecord['status'],
+  ): Promise<boolean> {
+    const tables = lease ? [db.generations, db.writerLock] : [db.generations];
+    return db.transaction('rw', tables, async (transaction) => {
+      if (
+        lease &&
+        !(await lease.revalidate(
+          transaction.table<WriterLockRecord, string>('writerLock'),
+        ))
+      )
+        return false;
+      const generations = transaction.table<GenerationRecord, string>(
+        'generations',
+      );
+      if (expectedStatus) {
+        const record = await generations.get(generationId);
+        if (!record || record.status !== expectedStatus) return false;
+      }
+      await generations.delete(generationId);
+      return true;
+    });
+  }
+
+  async function deleteGenerationRows(
+    generationId: string,
+    lease?: WriterLease,
+  ): Promise<boolean> {
+    const db = deps.requireDatabase();
+    const markTables = lease
+      ? [db.generations, db.writerLock]
+      : [db.generations];
+    const markResult = await db.transaction(
+      'rw',
+      markTables,
+      async (transaction): Promise<'marked' | 'absent' | 'lease-lost'> => {
+        if (
+          lease &&
+          !(await lease.revalidate(
+            transaction.table<WriterLockRecord, string>('writerLock'),
+          ))
+        )
+          return 'lease-lost';
+        const generations = transaction.table<GenerationRecord, string>(
+          'generations',
+        );
+        const existing = await generations.get(generationId);
+        if (!existing) return 'absent';
+        if (existing.status !== 'deleting')
+          await generations.update(generationId, { status: 'deleting' });
+        return 'marked';
+      },
+    );
+    if (markResult === 'lease-lost') return false;
+    const expectedStatus = markResult === 'marked' ? 'deleting' : undefined;
+    const swept = await sweepGenerationRows(
+      db,
+      generationId,
+      lease,
+      expectedStatus,
+    );
+    if (!swept) return false;
+    return finalizeDeletion(db, generationId, lease, expectedStatus);
+  }
+
+  async function collectGenerations(
+    lease?: WriterLease,
+  ): Promise<readonly string[]> {
     await deps.onMaintenance?.({ kind: 'generation-gc' });
     const db = deps.database();
     if (!db) return [];
@@ -885,6 +1054,12 @@ export function createRetention(deps: RetentionDeps): Retention {
       if (count > 0) keep.add(generationId);
     const candidates: GenerationRecord[] = [];
     for (const record of await db.generations.toArray()) {
+      // Any generation already marked `deleting` is immediately eligible for
+      // Phase 2 resumption, bypassing staleStagingMs and retainReadyForMs.
+      if (record.status === 'deleting') {
+        candidates.push(record);
+        continue;
+      }
       if (keep.has(record.generationId)) continue;
       const abandonedStaging =
         record.status !== 'ready' &&
@@ -900,25 +1075,30 @@ export function createRetention(deps: RetentionDeps): Retention {
     }
     const removed: string[] = [];
     for (const record of candidates) {
-      // The decision is taken again inside the deleting transaction: a pointer
-      // switch or a pin that happened after the snapshot protects the
-      // generation it targets (Greptile review fix G2).
-      const deleted = await db.transaction(
-        'rw',
-        [db.generations, db.meta, ...catalogueTables(db)],
-        async (transaction) => {
-          const current = await transaction.meta.get('dataset-state');
-          if (current?.activeGenerationId === record.generationId) return false;
-          if (current?.previousGenerationId === record.generationId)
-            return false;
-          if ((pins.get(record.generationId) ?? 0) > 0) return false;
-          const staged = await transaction.generations.get(record.generationId);
-          if (!staged) return false;
-          await deleteGenerationRowsIn(transaction, record.generationId);
-          return true;
-        },
+      // Phase 1: re-check pointers, pins, and lease in a metadata-only tx
+      // before transitioning to `deleting` (Greptile review fix G2).
+      const claimed = await claimForDeletion(db, record.generationId, {
+        lease,
+      });
+      if (claimed === 'lease-lost') break;
+      if (claimed === 'skip') continue;
+      // Phase 2: chunked single-store primary-key sweep.
+      const swept = await sweepGenerationRows(
+        db,
+        record.generationId,
+        lease,
+        'deleting',
       );
-      if (deleted) removed.push(record.generationId);
+      if (!swept) break;
+      // Phase 3: delete the metadata row once all 10 stores are empty.
+      const finalized = await finalizeDeletion(
+        db,
+        record.generationId,
+        lease,
+        'deleting',
+      );
+      if (!finalized) break;
+      removed.push(record.generationId);
     }
     return removed;
   }
@@ -930,18 +1110,19 @@ export function createRetention(deps: RetentionDeps): Retention {
   async function collectUnderLock(): Promise<readonly string[]> {
     const writerLock = deps.writerLock();
     if (!writerLock) return [];
-    const outcome = await writerLock.withExclusiveUpdate(async () =>
-      collectGenerations(),
+    const outcome = await writerLock.withExclusiveUpdate(async (lease) =>
+      collectGenerations(lease),
     );
     return outcome.ok ? outcome.value : [];
   }
 
   /**
-   * Remove staging generations whose writer crashed mid-write (Greptile G3).
-   * Only leftovers past the grace period are touched, and the lease is claimed
-   * only when there is something to clean. Every candidate is re-checked
-   * inside the deleting transaction: the scan happens before the claim, and a
-   * writer can complete and activate in between (Greptile round 2 finding 2).
+   * Remove staging generations whose writer crashed mid-write (Greptile G3)
+   * and resume any interrupted `deleting` generations. Only stale staging
+   * leftovers or `deleting` records are touched, and the lease is claimed only
+   * when there is something to clean. Every candidate is re-checked in a
+   * metadata-only transaction before its rows are swept in chunks (Greptile
+   * round 2 finding 2).
    */
   async function cleanupIncompleteStaging(): Promise<void> {
     const db = deps.database();
@@ -949,27 +1130,33 @@ export function createRetention(deps: RetentionDeps): Retention {
     if (!db || !writerLock) return;
     const leftovers = (await db.generations.toArray()).filter(
       (record) =>
-        record.status === 'staging' &&
-        deps.now() - Date.parse(record.stagedAt) >= deps.staleStagingMs,
+        record.status === 'deleting' ||
+        (record.status === 'staging' &&
+          deps.now() - Date.parse(record.stagedAt) >= deps.staleStagingMs),
     );
     if (leftovers.length === 0) return;
-    await writerLock.withExclusiveUpdate(async () => {
+    await writerLock.withExclusiveUpdate(async (lease) => {
       for (const record of leftovers) {
-        await db.transaction(
-          'rw',
-          [db.generations, db.meta, ...catalogueTables(db)],
-          async (transaction) => {
-            const current = await transaction.meta.get('dataset-state');
-            if (current?.activeGenerationId === record.generationId) return;
-            if (current?.previousGenerationId === record.generationId) return;
-            if ((pins.get(record.generationId) ?? 0) > 0) return;
-            const staged = await transaction.generations.get(
-              record.generationId,
-            );
-            if (!staged || staged.status !== 'staging') return;
-            await deleteGenerationRowsIn(transaction, record.generationId);
-          },
+        const claimed = await claimForDeletion(db, record.generationId, {
+          lease,
+          onlyStaging: true,
+        });
+        if (claimed === 'lease-lost') break;
+        if (claimed === 'skip') continue;
+        const swept = await sweepGenerationRows(
+          db,
+          record.generationId,
+          lease,
+          'deleting',
         );
+        if (!swept) break;
+        const finalized = await finalizeDeletion(
+          db,
+          record.generationId,
+          lease,
+          'deleting',
+        );
+        if (!finalized) break;
       }
       return true;
     });
@@ -981,7 +1168,6 @@ export function createRetention(deps: RetentionDeps): Retention {
     openPinned,
     countsMatch,
     deleteGenerationRows,
-    deleteGenerationRowsIn,
     collectGenerations,
     collectUnderLock,
     cleanupIncompleteStaging,

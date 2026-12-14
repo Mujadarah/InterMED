@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it, vi } from 'vitest';
-import { createRetention } from './retention';
+import { createRetention, DELETE_CHUNK_SIZE } from './retention';
 import {
   CATALOGUE_STORE_NAMES,
   RECORD_COUNT_COLLECTIONS,
@@ -16,6 +16,7 @@ import {
   bundle,
   testClock,
   testDatabase,
+  testMarkerLock,
   testStore,
   uniqueName,
 } from './test-support';
@@ -303,4 +304,308 @@ describe('retention.countsMatch', () => {
       db.close();
     }
   });
+});
+
+/** Extract the table names passed to a Dexie `db.transaction(mode, tables, fn)` call. */
+function transactionStoreNames(tablesArg: unknown): string[] {
+  const list = Array.isArray(tablesArg) ? tablesArg : [tablesArg];
+  return list.map((entry) =>
+    typeof entry === 'string'
+      ? entry
+      : ((entry as { readonly name?: string } | null)?.name ?? ''),
+  );
+}
+
+const CATALOGUE_STORE_SET = new Set<string>(CATALOGUE_STORE_NAMES);
+const PREFERENCE_STORE_SET = new Set<string>([
+  'favorites',
+  'recentSearches',
+  'tombstones',
+]);
+
+async function multiChunkGcBundle(label: string, productCount: number) {
+  const ingredients = [{ key: 'AI-GC-001', name: 'Sweptium' }];
+  const products = Array.from({ length: productCount }, (_, index) => {
+    const suffix = index.toString().padStart(4, '0');
+    return {
+      key: `SP-GC-${suffix}`,
+      name: `Sweepmed ${suffix}`,
+      ingredientKeys: ['AI-GC-001'],
+    };
+  });
+  return bundle(label, { products, ingredients });
+}
+
+describe('two-phase chunked primary-key GC', () => {
+  it('never opens a rw transaction spanning multiple catalogue stores during collectGenerations or cleanupIncompleteStaging', async () => {
+    const name = uniqueName('gc-single-store-tx');
+    const clock = testClock();
+    const store = testStore({ name, now: clock.now, retainReadyForMs: 60_000 });
+    const expired = await multiChunkGcBundle('expired', DELETE_CHUNK_SIZE + 25);
+    const prev = await bundle('prev');
+    const active = await bundle('active');
+
+    await store.updates.stageAndActivate(expired.manifest, expired.text);
+    clock.tick(120_000);
+    await store.updates.stageAndActivate(prev.manifest, prev.text);
+    // Keep expired from being collected on activation by staging active only
+    // after we prepare a direct retention spy.
+    store.close();
+
+    const db = await testDatabase(name);
+    const marker = await testMarkerLock(name, clock.now, { ttlMs: 60_000 });
+    try {
+      // Point active & previous away from `expired` so `collectGenerations`
+      // targets `expired`.
+      await db.generations.put(
+        makeGenerationRecord(active.generationId, ZERO_COUNTS),
+      );
+      await db.meta.update('dataset-state', {
+        activeGenerationId: active.generationId,
+        previousGenerationId: prev.generationId,
+      });
+
+      const retention = createRetention({
+        now: clock.now,
+        retainReadyForMs: 60_000,
+        staleStagingMs: 60_000,
+        database: () => db,
+        requireDatabase: () => db,
+        background: () => {},
+        writerLock: () => marker.lock,
+      });
+
+      const txSpy = vi.spyOn(db, 'transaction');
+      const removed = await retention.collectUnderLock();
+      expect(removed).toEqual([expired.generationId]);
+
+      const rwCalls = txSpy.mock.calls.filter((call) => call[0] === 'rw');
+      expect(rwCalls.length).toBeGreaterThan(CATALOGUE_STORE_NAMES.length);
+      for (const call of rwCalls) {
+        const stores = transactionStoreNames(call[1]);
+        const catalogueCount = stores.filter((s) =>
+          CATALOGUE_STORE_SET.has(s),
+        ).length;
+        expect(catalogueCount).toBeLessThanOrEqual(1);
+        for (const s of stores) {
+          expect(PREFERENCE_STORE_SET.has(s)).toBe(false);
+        }
+      }
+
+      // Every catalogue store and the generations row for `expired` are empty.
+      expect(await db.generations.get(expired.generationId)).toBeUndefined();
+      for (const storeName of CATALOGUE_STORE_NAMES) {
+        expect(
+          await catalogueTable(db, storeName)
+            .where('generationId')
+            .equals(expired.generationId)
+            .count(),
+        ).toBe(0);
+      }
+
+      // Also verify `cleanupIncompleteStaging` never opens a multi-catalogue-store rw tx.
+      await db.generations.put({
+        ...makeGenerationRecord('crashed-staging', ZERO_COUNTS),
+        status: 'staging',
+        stagedAt: '2026-06-01T00:00:00Z',
+        readyAt: null,
+        lastUsedAt: null,
+      });
+      await db.products.put({
+        generationId: 'crashed-staging',
+        id: 'prod-1',
+        nameFolded: 'crashed',
+        dciFolded: 'crashed',
+        status: 'active',
+        atcKeys: [],
+        entity: { id: 'prod-1' } as never,
+      });
+
+      txSpy.mockClear();
+      await retention.cleanupIncompleteStaging();
+      expect(await db.generations.get('crashed-staging')).toBeUndefined();
+      expect(
+        await db.products
+          .where('generationId')
+          .equals('crashed-staging')
+          .count(),
+      ).toBe(0);
+
+      const startupRwCalls = txSpy.mock.calls.filter(
+        (call) => call[0] === 'rw',
+      );
+      expect(startupRwCalls.length).toBeGreaterThan(0);
+      for (const call of startupRwCalls) {
+        const stores = transactionStoreNames(call[1]);
+        const catalogueCount = stores.filter((s) =>
+          CATALOGUE_STORE_SET.has(s),
+        ).length;
+        expect(catalogueCount).toBeLessThanOrEqual(1);
+      }
+      txSpy.mockRestore();
+    } finally {
+      db.close();
+      marker.db.close();
+    }
+  }, 15_000);
+
+  it('leaves a crashed deletion in status deleting, refuses openPinned and activate, and resumes on next open or collect', async () => {
+    const name = uniqueName('gc-crash-resume');
+    const clock = testClock();
+    const store = testStore({ name, now: clock.now, retainReadyForMs: 60_000 });
+    const victim = await multiChunkGcBundle('victim', DELETE_CHUNK_SIZE + 10);
+    const active = await bundle('active');
+
+    await store.updates.stageAndActivate(victim.manifest, victim.text);
+    await store.updates.stageAndActivate(active.manifest, active.text);
+
+    // Simulate a browser crash mid-sweep: the generation is marked `deleting`
+    // with a brand-new timestamp (inside staleStagingMs and retainReadyForMs)
+    // and half its product rows already deleted.
+    const db = await testDatabase(name);
+    try {
+      const nowIso = new Date(clock.now()).toISOString();
+      await db.generations.update(victim.generationId, {
+        status: 'deleting',
+        stagedAt: nowIso,
+        readyAt: nowIso,
+        lastUsedAt: nowIso,
+      });
+      await db.meta.update('dataset-state', {
+        previousGenerationId: null,
+      });
+      const firstChunkKeys = await db.products
+        .where('[generationId+id]')
+        .between([victim.generationId, ''], [victim.generationId, '\uffff'])
+        .limit(DELETE_CHUNK_SIZE)
+        .primaryKeys();
+      await db.products.bulkDelete(firstChunkKeys);
+      expect(
+        await db.products
+          .where('generationId')
+          .equals(victim.generationId)
+          .count(),
+      ).toBe(10);
+
+      // `openPinned` refuses a `deleting` generation.
+      expect(await store.openPinnedReader(victim.generationId)).toBeNull();
+
+      // `activate` refuses a `deleting` generation and leaves it in `deleting`
+      // without corrupting the active generation.
+      const activateState = await store.updates.activate(victim.generationId);
+      expect(activateState).toMatchObject({
+        status: 'update-failed',
+        reason: 'interrupted',
+        generation: { generationId: active.generationId },
+      });
+      expect((await db.generations.get(victim.generationId))?.status).toBe(
+        'deleting',
+      );
+      expect(
+        await db.products
+          .where('generationId')
+          .equals(victim.generationId)
+          .count(),
+      ).toBe(10);
+
+      // Next `open()` immediately resumes Phase 2 (bypassing staleStagingMs
+      // and retainReadyForMs) and deletes all remaining rows + metadata.
+      store.close();
+      const reopened = testStore({
+        name,
+        now: clock.now,
+        retainReadyForMs: 60_000,
+      });
+      await reopened.open();
+
+      expect(await db.generations.get(victim.generationId)).toBeUndefined();
+      for (const storeName of CATALOGUE_STORE_NAMES) {
+        expect(
+          await catalogueTable(db, storeName)
+            .where('generationId')
+            .equals(victim.generationId)
+            .count(),
+        ).toBe(0);
+      }
+      const activeReader = (await reopened.openReader())!;
+      expect(activeReader.generationId).toBe(active.generationId);
+      expect(await activeReader.productIds()).toHaveLength(2);
+      activeReader.release();
+
+      // Also verify `collect()` immediately resumes a fresh `deleting` record.
+      await db.generations.put({
+        ...makeGenerationRecord('deleting-via-collect', ZERO_COUNTS),
+        status: 'deleting',
+        stagedAt: nowIso,
+        readyAt: nowIso,
+        lastUsedAt: nowIso,
+      });
+      await db.products.put({
+        generationId: 'deleting-via-collect',
+        id: 'rem-1',
+        nameFolded: 'rem',
+        dciFolded: 'rem',
+        status: 'active',
+        atcKeys: [],
+        entity: { id: 'rem-1' } as never,
+      });
+      const collected = await reopened.collect();
+      expect(collected).toEqual(['deleting-via-collect']);
+      expect(await db.generations.get('deleting-via-collect')).toBeUndefined();
+      expect(
+        await db.products
+          .where('generationId')
+          .equals('deleting-via-collect')
+          .count(),
+      ).toBe(0);
+
+      reopened.close();
+    } finally {
+      db.close();
+    }
+  }, 15_000);
+
+  it('routes deleteGenerationRows through single-store chunked primary-key deletion', async () => {
+    const name = uniqueName('gc-delete-rows-chunked');
+    const store = testStore({ name });
+    const large = await multiChunkGcBundle(
+      'delete-direct',
+      DELETE_CHUNK_SIZE + 15,
+    );
+    await store.updates.stageBundle(large.manifest, large.text);
+    store.close();
+
+    const db = await testDatabase(name);
+    try {
+      const retention = makeRetention(db);
+      const txSpy = vi.spyOn(db, 'transaction');
+
+      await expect(
+        retention.deleteGenerationRows(large.generationId),
+      ).resolves.toBe(true);
+
+      const rwCalls = txSpy.mock.calls.filter((call) => call[0] === 'rw');
+      expect(rwCalls.length).toBeGreaterThan(CATALOGUE_STORE_NAMES.length);
+      for (const call of rwCalls) {
+        const stores = transactionStoreNames(call[1]);
+        const catalogueCount = stores.filter((s) =>
+          CATALOGUE_STORE_SET.has(s),
+        ).length;
+        expect(catalogueCount).toBeLessThanOrEqual(1);
+      }
+
+      expect(await db.generations.get(large.generationId)).toBeUndefined();
+      for (const storeName of CATALOGUE_STORE_NAMES) {
+        expect(
+          await catalogueTable(db, storeName)
+            .where('generationId')
+            .equals(large.generationId)
+            .count(),
+        ).toBe(0);
+      }
+      txSpy.mockRestore();
+    } finally {
+      db.close();
+    }
+  }, 15_000);
 });

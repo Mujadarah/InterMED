@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { createBroadcastEventBus } from './events';
-import type { LockManagerLike } from './locks';
+import type { DatasetWriterLock, LockManagerLike, WriterLease } from './locks';
 import { createWebWriterLock } from './locks';
+import { DELETE_CHUNK_SIZE } from './retention';
 import {
   bundle,
   sharedBus,
@@ -380,3 +381,128 @@ it('uses unpredictable UUIDs for writer tokens and tab ids', async () => {
   release();
   await running;
 });
+
+it('halts a mid-sweep GC when the writer lease is lost without corrupting a newly re-staged generation', async () => {
+  const productCount = DELETE_CHUNK_SIZE + 25;
+  const ingredients = [{ key: 'AI-SWEEP-001', name: 'Sweepium' }];
+  const products = Array.from({ length: productCount }, (_, index) => {
+    const suffix = index.toString().padStart(4, '0');
+    return {
+      key: `SP-SWEEP-${suffix}`,
+      name: `Sweepmed ${suffix}`,
+      ingredientKeys: ['AI-SWEEP-001'],
+    };
+  });
+  const alpha = await bundle('alpha-sweep', { products, ingredients });
+  const beta = await bundle('beta-sweep');
+  const gamma = await bundle('gamma-sweep');
+
+  const name = uniqueName();
+  const clock = testClock();
+  const setup = testStore({ name, now: clock.now, retainReadyForMs: 60_000 });
+  await setup.updates.stageAndActivate(alpha.manifest, alpha.text);
+  await setup.updates.stageAndActivate(beta.manifest, beta.text);
+  await setup.updates.stageAndActivate(gamma.manifest, gamma.text);
+  // Advance past the retention window so `alpha` is eligible for collection.
+  clock.tick(120_000);
+  setup.close();
+
+  const stalled = await testMarkerLock(name, clock.now, {
+    ttlMs: LEASE_TTL_MS,
+  });
+  let pauseNextYield = false;
+  let reachedMidSweep: () => void = () => {};
+  let releaseStalled: () => void = () => {};
+  const midSweep = new Promise<void>((resolve) => {
+    reachedMidSweep = resolve;
+  });
+  const resumeSweep = new Promise<void>((resolve) => {
+    releaseStalled = resolve;
+  });
+
+  // Pause deterministically at `yieldToEventLoop()` between chunk 1 and chunk 2
+  // of `products` (with no IndexedDB transaction open), modeling a stalled tab.
+  const realSetTimeout = globalThis.setTimeout;
+  const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((
+    callback: () => void,
+    ms?: number,
+  ) => {
+    if (pauseNextYield) {
+      pauseNextYield = false;
+      reachedMidSweep();
+      void resumeSweep.then(() => {
+        realSetTimeout(callback, 0);
+      });
+      return 0 as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(callback, ms);
+  }) as typeof setTimeout);
+
+  let revalidateCalls = 0;
+  const stalledLock: DatasetWriterLock = {
+    withExclusiveUpdate: (work) =>
+      stalled.lock.withExclusiveUpdate((innerLease: WriterLease) => {
+        const wrappedLease: WriterLease = {
+          ...innerLease,
+          revalidate: async (table) => {
+            revalidateCalls += 1;
+            const ok = await innerLease.revalidate(table);
+            // 1 (Phase 1 claim) + 6 (small stores) + 2 (atcCodes) + 1 (ingredients) + 1 (products chunk 1) = 11
+            if (revalidateCalls === 11) pauseNextYield = true;
+            return ok;
+          },
+        };
+        return work(wrappedLease);
+      }),
+  };
+
+  const collector = testStore({
+    name,
+    now: clock.now,
+    retainReadyForMs: 60_000,
+    lock: stalledLock,
+  });
+  const takeover = testStore({
+    name,
+    now: clock.now,
+    retainReadyForMs: 60_000,
+  });
+
+  try {
+    const collecting = collector.collect();
+    await midSweep;
+
+    // The stalled collector's lease expires; another tab takes over and
+    // re-stages and activates the exact same `alpha` generation.
+    clock.tick(LEASE_TTL_MS + 1_000);
+    const takeoverState = await takeover.updates.stageAndActivate(
+      alpha.manifest,
+      alpha.text,
+    );
+    expect(takeoverState).toMatchObject({
+      status: 'ready',
+      generation: { generationId: alpha.generationId },
+    });
+
+    // Wake up the stalled collector: it must detect the lost lease and stop
+    // without deleting any of the newly re-staged rows.
+    releaseStalled();
+    await expect(collecting).resolves.toEqual([]);
+
+    expect(
+      await stalled.db.products
+        .where('generationId')
+        .equals(alpha.generationId)
+        .count(),
+    ).toBe(productCount);
+    const reader = (await takeover.openPinnedReader(alpha.generationId))!;
+    expect(reader).not.toBeNull();
+    expect(await reader.productIds()).toHaveLength(productCount);
+    reader.release();
+  } finally {
+    timeoutSpy.mockRestore();
+    collector.close();
+    takeover.close();
+    stalled.db.close();
+  }
+}, 15_000);
