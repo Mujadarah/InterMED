@@ -82,6 +82,7 @@ function preferences(
 ): LocalPreferencesStore {
   return {
     listFavorites: async () => [],
+    hasFavorite: async () => false,
     addFavorite: async () => favorite,
     removeFavorite: async () => undefined,
     restoreFavorites: async (favorites) => ({
@@ -464,4 +465,32 @@ it('preserves older accepted identifier formats and legacy characters in backups
     ok: false,
     code: 'invalid-favorite-id',
   });
+});
+
+it('checks favorite membership via hasFavorite without calling listFavorites', async () => {
+  const listFavorites = vi.fn(async () => [favorite]);
+  const hasFavorite = vi.fn(async (id) => id === favorite.productId);
+  const service = createPreferencesService(
+    preferences({ listFavorites, hasFavorite }),
+    dataset({ status: 'ready', generation }),
+  );
+
+  await expect(service.isFavorite(favorite.productId)).resolves.toBe(true);
+  await expect(service.isFavorite(removedProductId.id)).resolves.toBe(false);
+  expect(hasFavorite).toHaveBeenNthCalledWith(1, favorite.productId);
+  expect(hasFavorite).toHaveBeenNthCalledWith(2, removedProductId.id);
+  expect(listFavorites).not.toHaveBeenCalled();
+});
+
+it('returns false from isFavorite for invalid product ids without querying storage', async () => {
+  const listFavorites = vi.fn(async () => [favorite]);
+  const hasFavorite = vi.fn(async () => true);
+  const service = createPreferencesService(
+    preferences({ listFavorites, hasFavorite }),
+    dataset({ status: 'ready', generation }),
+  );
+
+  await expect(service.isFavorite('not-a-stable-id')).resolves.toBe(false);
+  expect(hasFavorite).not.toHaveBeenCalled();
+  expect(listFavorites).not.toHaveBeenCalled();
 });

@@ -338,6 +338,7 @@ export type RestoreFavoritesResult =
  */
 export interface LocalPreferencesStore {
   listFavorites(): Promise<readonly FavoriteEntry[]>;
+  hasFavorite(productId: MedicationProductId): Promise<boolean>;
   addFavorite(input: {
     readonly productId: MedicationProductId;
     readonly lastKnownDisplayName: string;
