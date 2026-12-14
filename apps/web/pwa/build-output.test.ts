@@ -50,7 +50,7 @@ function effectiveHeaders(
   return Object.fromEntries(
     Object.entries(effective).map(([name, values]) => [
       name,
-      [...new Set(values)].join(', '),
+      values.join(', '),
     ]),
   );
 }
@@ -264,8 +264,8 @@ it('emits _headers and security-headers.json agreeing with buildSecurityHeaders(
   );
   expect(headersFile).toContain('  X-Frame-Options: DENY');
   expect(headersFile).toContain('  Cache-Control: no-cache');
-  // Overlapping rules must resolve to exactly the intended set per route:
-  // `/sw.js` also matches `/*`, so every shared header must be identical.
+  // Overlapping rules are additive on Cloudflare Pages: `/sw.js` inherits
+  // every `/*` header and adds only its route-specific `Cache-Control`.
   expect(effectiveHeaders(headersFile, '/')).toEqual(headers);
   expect(effectiveHeaders(headersFile, '/status')).toEqual(headers);
   expect(effectiveHeaders(headersFile, '/manifest.webmanifest')).toEqual(
@@ -273,10 +273,12 @@ it('emits _headers and security-headers.json agreeing with buildSecurityHeaders(
   );
   expect(effectiveHeaders(headersFile, '/medications/SP-1')).toEqual(headers);
   expect(effectiveHeaders(headersFile, '/sw.js')).toEqual(swHeaders);
-  const rawSwValues = headersFile
+  const cspLines = headersFile
     .split('\n')
     .filter((line) => line.startsWith('  Content-Security-Policy:'));
-  expect(new Set(rawSwValues).size).toBe(1);
+  expect(cspLines).toEqual([
+    `  Content-Security-Policy: ${headerContentSecurityPolicy}`,
+  ]);
   // Unmatched paths use the Pages-native SPA fallback. A catch-all proxy
   // would also match the worker, the manifest and static asset requests.
   const paths = await readdir(buildDirectory);

@@ -97,10 +97,28 @@ export function buildSwSecurityHeaders(): Record<string, string> {
 }
 
 /**
- * Render `dist/_headers` in Netlify / Cloudflare Pages format: `/*` gets
- * every header, and `/sw.js` gets the same CSP plus `Cache-Control`.
+ * Render `dist/_headers` in Netlify / Cloudflare Pages format.
+ *
+ * Matching rules are applied additively in order, so `/*` carries the shared
+ * security headers and `/sw.js` emits only route-specific extra headers.
  */
 export function renderHeadersFile(): string {
+  const shared = buildSecurityHeaders();
+  const sw = buildSwSecurityHeaders();
+  const sharedByLower = new Map(
+    Object.entries(shared).map(([name, value]) => [name.toLowerCase(), value]),
+  );
+  const swDelta: Record<string, string> = {};
+  for (const [name, value] of Object.entries(sw)) {
+    const existing = sharedByLower.get(name.toLowerCase());
+    if (existing === undefined) {
+      swDelta[name] = value;
+    } else if (existing !== value) {
+      throw new Error(
+        `Header "${name}" on /sw.js differs from /*; Cloudflare Pages _headers rules are additive and require an explicit detach (! ${name}) to override.`,
+      );
+    }
+  }
   const renderBlock = (
     path: string,
     headers: Record<string, string>,
@@ -110,10 +128,7 @@ export function renderHeadersFile(): string {
     );
     return `${path}\n${lines.join('\n')}\n`;
   };
-  return (
-    renderBlock('/*', buildSecurityHeaders()) +
-    renderBlock('/sw.js', buildSwSecurityHeaders())
-  );
+  return renderBlock('/*', shared) + renderBlock('/sw.js', swDelta);
 }
 
 /** Neutral manifest any edge or reverse proxy can consume. */
