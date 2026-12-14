@@ -314,7 +314,8 @@ self.addEventListener('message', event => {
         | 'catalogue-pilot'
         | 'clinical-preview'
         | 'dataset-preview'
-        | 'shell-test-catalogue',
+        | 'shell-test-catalogue'
+        | 'shell-test-anmdmr',
     ) => {
       revision = value;
     },

@@ -133,7 +133,10 @@ function browserDatasetStore(
 ): LocalDatasetStore {
   // The standard build neither includes the fictional catalogue nor changes
   // its database. Opt-in modes use separate IndexedDB namespaces.
-  if (import.meta.env.MODE === 'shell-test-catalogue') {
+  if (
+    import.meta.env.MODE === 'shell-test-catalogue' ||
+    import.meta.env.MODE === 'shell-test-anmdmr'
+  ) {
     if (!shellTestCatalogueDataset) {
       const appwriteConfig = resolveAppwriteCatalogueConfig(
         publishedDatasets,
@@ -141,9 +144,12 @@ function browserDatasetStore(
           ? __INTERMED_SHELL_TEST_APPWRITE__
           : undefined,
       );
+      const hosted = import.meta.env.MODE === 'shell-test-anmdmr';
       const store = createLocalDatasetStore({
-        name: 'intermed-shell-test-catalogue',
-        dataset: SYNTHETIC_DATASET,
+        name: hosted
+          ? 'intermed-shell-test-anmdmr'
+          : 'intermed-shell-test-catalogue',
+        dataset: hosted ? 'anmdmr' : SYNTHETIC_DATASET,
         ...createAppwriteCatalogueSource({
           config: appwriteConfig,
           decodeBundleBytes,
@@ -310,7 +316,8 @@ export function Bootstrap({
     localStore?.updates &&
     (injectedLocalStore === localStore ||
       import.meta.env.MODE === 'dataset-preview' ||
-      import.meta.env.MODE === 'shell-test-catalogue')
+      import.meta.env.MODE === 'shell-test-catalogue' ||
+      import.meta.env.MODE === 'shell-test-anmdmr')
       ? datasetUpdateFor(localStore)
       : unavailableDatasetUpdateService;
   const searchService =

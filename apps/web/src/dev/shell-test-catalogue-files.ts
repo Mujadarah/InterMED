@@ -84,11 +84,12 @@ export async function prepareAppwriteCatalogueVersion(options?: {
   readonly label?: string;
   readonly publishedAt?: string;
   readonly bundleTextOverride?: string;
+  readonly dataset?: string;
 }): Promise<AppwriteCatalogueVersionFixture> {
   const label = options?.label ?? SHELL_TEST_CATALOGUE_LABEL;
   const bundle = await buildSyntheticCatalogueBundle({
     label,
-    dataset: SYNTHETIC_DATASET,
+    dataset: options?.dataset ?? SYNTHETIC_DATASET,
   });
   const fileId = `synthetic-bundle-${label}`;
   const publishedAt = options?.publishedAt ?? bundle.manifest.publishedAt;

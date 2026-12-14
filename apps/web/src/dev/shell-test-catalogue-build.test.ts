@@ -201,3 +201,61 @@ describe('shellTestCataloguePlugin', () => {
     }
   });
 });
+
+describe('hosted Shell Test ANMDMR build', () => {
+  const environment = {
+    INTERMED_SHELL_TEST_ENDPOINT: '/appwrite/v1',
+    INTERMED_SHELL_TEST_PROJECT_ID: 'hosted-test-project',
+    INTERMED_SHELL_TEST_DATABASE_ID: 'catalogue',
+    INTERMED_SHELL_TEST_VERSIONS_TABLE_ID: 'versions',
+    INTERMED_SHELL_TEST_BUNDLES_TABLE_ID: 'bundles',
+    INTERMED_SHELL_TEST_BUCKET_ID: 'published',
+  };
+
+  it('fails closed without explicit public configuration or with a cross-origin endpoint', () => {
+    expect(() => shellTestCataloguePlugin('shell-test-anmdmr', {})).toThrow(
+      'requires all six public Appwrite settings',
+    );
+    expect(() =>
+      shellTestCataloguePlugin('shell-test-anmdmr', {
+        ...environment,
+        INTERMED_SHELL_TEST_ENDPOINT: 'https://other.invalid/appwrite/v1',
+      }),
+    ).toThrow('Untrusted Appwrite endpoint');
+  });
+
+  it('injects hosted configuration without installing or packaging fixtures', async () => {
+    const plugin = shellTestCataloguePlugin('shell-test-anmdmr', environment);
+    if (
+      typeof plugin.config !== 'function' ||
+      typeof plugin.configureServer !== 'function' ||
+      typeof plugin.configurePreviewServer !== 'function' ||
+      typeof plugin.writeBundle !== 'function'
+    )
+      throw new Error('Expected catalogue build hooks');
+    expect(
+      plugin.config.call(
+        {} as never,
+        {},
+        {
+          command: 'build',
+          mode: 'shell-test-anmdmr',
+        },
+      ),
+    ).toMatchObject({
+      define: {
+        __INTERMED_SHELL_TEST_APPWRITE__: JSON.stringify({
+          endpoint: '/appwrite/v1',
+          projectId: 'hosted-test-project',
+          databaseId: 'catalogue',
+          versionsTableId: 'versions',
+          bundlesTableId: 'bundles',
+          bundleBucketId: 'published',
+        }),
+      },
+    });
+    plugin.configureServer.call({} as never, {} as never);
+    plugin.configurePreviewServer.call({} as never, {} as never);
+    await plugin.writeBundle.call({} as never, {} as never, {});
+  });
+});
