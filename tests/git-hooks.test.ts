@@ -13,6 +13,7 @@ import {
   formatCheckoutIndexPrefix,
   materializeStagedIndex,
   runPreCommit,
+  selectSnapshotPaths,
   shouldRunBoundaryCheck,
 } from '../scripts/pre-commit.mjs';
 
@@ -211,6 +212,33 @@ describe('pre-commit helpers', () => {
     );
   });
 
+  it('selects only minimal snapshot paths for docs-only vs boundary commits', () => {
+    const tracked = [
+      '.prettierrc.json',
+      '.prettierignore',
+      'package.json',
+      'docs/note.md',
+      'assets/large.png',
+      'packages/domain/package.json',
+      'packages/domain/src/rule.ts',
+      'apps/web/src/App.tsx',
+    ];
+    expect(selectSnapshotPaths(tracked, ['docs/note.md'])).toEqual([
+      'docs/note.md',
+      '.prettierrc.json',
+      '.prettierignore',
+      'package.json',
+    ]);
+    expect(selectSnapshotPaths(tracked, ['apps/web/src/App.tsx'])).toEqual([
+      'apps/web/src/App.tsx',
+      '.prettierrc.json',
+      '.prettierignore',
+      'package.json',
+      'packages/domain/package.json',
+      'packages/domain/src/rule.ts',
+    ]);
+  });
+
   it('wires all four gates to the temporary snapshot and removes it on pass, failure, and throw', () => {
     const observed: Array<{
       label: string;
@@ -287,7 +315,10 @@ interface TempGitRepo {
   cleanup: () => Promise<void>;
 }
 
-async function createTempGitRepo(): Promise<TempGitRepo> {
+async function createTempGitRepo(
+  options: { withGitAttributes?: boolean } = {},
+): Promise<TempGitRepo> {
+  const { withGitAttributes = true } = options;
   const dir = await mkdtemp(resolve(tmpdir(), 'intermed-partial-staging-'));
   const runGit = (...args: string[]) => {
     execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
@@ -304,6 +335,18 @@ async function createTempGitRepo(): Promise<TempGitRepo> {
     readFileSync(resolve(dir, relativePath), 'utf8');
 
   runGit('init', '-q');
+  runGit('config', 'core.autocrlf', 'false');
+  runGit('config', 'core.eol', 'lf');
+  const baselineFiles = [
+    '.prettierrc.json',
+    'packages/domain/package.json',
+    'packages/domain/src/rule.ts',
+    'docs/note.md',
+  ];
+  if (withGitAttributes) {
+    write('.gitattributes', '* text=auto eol=lf\n');
+    baselineFiles.unshift('.gitattributes');
+  }
   write(
     '.prettierrc.json',
     '{\n  "singleQuote": true,\n  "trailingComma": "all"\n}\n',
@@ -314,12 +357,7 @@ async function createTempGitRepo(): Promise<TempGitRepo> {
   );
   write('packages/domain/src/rule.ts', "export const baseline = 'ok';\n");
   write('docs/note.md', '# Notes\n');
-  stage(
-    '.prettierrc.json',
-    'packages/domain/package.json',
-    'packages/domain/src/rule.ts',
-    'docs/note.md',
-  );
+  stage(...baselineFiles);
   runGit(
     '-c',
     'user.email=test@example.com',
@@ -351,8 +389,8 @@ function buildSyntheticSecret(): string {
 const subprocessIntegrationTimeout = 30_000;
 
 describe('pre-commit staged-index snapshot integration', () => {
-  it('preserves LF line endings in materialized snapshots even when core.autocrlf=true', async () => {
-    const repo = await createTempGitRepo();
+  it('preserves LF line endings and materializes only selected paths even when core.autocrlf=true', async () => {
+    const repo = await createTempGitRepo({ withGitAttributes: false });
     const snapshotDir = await mkdtemp(
       resolve(tmpdir(), 'intermed-autocrlf-snapshot-'),
     );
@@ -361,13 +399,17 @@ describe('pre-commit staged-index snapshot integration', () => {
         cwd: repo.dir,
         stdio: 'pipe',
       });
-      materializeStagedIndex(repo.dir, snapshotDir);
+      materializeStagedIndex(repo.dir, snapshotDir, ['docs/note.md']);
       const materialized = readFileSync(
-        resolve(snapshotDir, 'packages/domain/src/rule.ts'),
+        resolve(snapshotDir, 'docs/note.md'),
         'utf8',
       );
-      expect(materialized).toBe("export const baseline = 'ok';\n");
+      expect(materialized).toBe('# Notes\n');
       expect(materialized).not.toContain('\r\n');
+      expect(existsSync(resolve(snapshotDir, '.prettierrc.json'))).toBe(true);
+      expect(
+        existsSync(resolve(snapshotDir, 'packages/domain/src/rule.ts')),
+      ).toBe(false);
     } finally {
       await rm(snapshotDir, { recursive: true, force: true });
       await repo.cleanup();

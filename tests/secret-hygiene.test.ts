@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -67,6 +67,7 @@ function isBinary(source: Buffer): boolean {
 function scanTrackedFiles(
   repositoryRoot: string,
   contentRoot: string = repositoryRoot,
+  onlyMaterialized = false,
 ): Array<{ path: string; line: number; label: string }> {
   const rules = secretRules();
   const allowListed = new Set(allowListedPaths);
@@ -79,7 +80,9 @@ function scanTrackedFiles(
     .filter((path) => !allowListed.has(path));
   const findings: Array<{ path: string; line: number; label: string }> = [];
   for (const path of paths) {
-    const source = readFileSync(resolve(contentRoot, path));
+    const filePath = resolve(contentRoot, path);
+    if (onlyMaterialized && !existsSync(filePath)) continue;
+    const source = readFileSync(filePath);
     if (isBinary(source)) continue;
     const lines = source.toString('utf8').split('\n');
     lines.forEach((line, index) => {
@@ -140,7 +143,11 @@ describe('secret hygiene', () => {
     const repoRootEnv = process.env.INTERMED_SECRET_REPO_ROOT?.trim();
     const repositoryRoot = repoRootEnv ? resolve(repoRootEnv) : defaultRoot;
     const contentRoot = scanRootEnv ? resolve(scanRootEnv) : defaultRoot;
-    const findings = scanTrackedFiles(repositoryRoot, contentRoot);
+    const findings = scanTrackedFiles(
+      repositoryRoot,
+      contentRoot,
+      Boolean(scanRootEnv),
+    );
     // File and line only: values must never reach the failure message.
     expect(
       findings.map(({ path, line, label }) => `${path}:${line} (${label})`),

@@ -19,6 +19,18 @@ import { fileURLToPath } from 'node:url';
 
 const defaultRepoRoot = fileURLToPath(new URL('..', import.meta.url));
 const ESLINT_FILE_PATTERN = /\.(?:[cm]?js|[cm]?ts|[jt]sx)$/i;
+const BOUNDARY_SOURCE_PATTERN =
+  /^(?:apps|packages)\/.*\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const PRETTIER_CONFIG_FILES = [
+  '.prettierrc.json',
+  '.prettierignore',
+  '.prettierrc',
+  '.prettierrc.js',
+  '.prettierrc.cjs',
+  '.prettierrc.mjs',
+  'package.json',
+  '.editorconfig',
+];
 const CLI_BATCH_SIZE = 100;
 
 /**
@@ -107,15 +119,99 @@ export function formatCheckoutIndexPrefix(directory) {
 }
 
 /**
- * Materialize the staged Git index into an empty temporary snapshot directory
- * without touching the working tree, index, or stash stack.
+ * List repository-relative tracked file paths from the Git index.
+ *
+ * @param {string} repoRoot
+ * @returns {string[]}
+ */
+function collectTrackedFiles(repoRoot) {
+  const output = execFileSync('git', ['ls-files', '-z'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return output.split('\0').filter(Boolean);
+}
+
+/**
+ * Select the minimal set of tracked index paths required to validate
+ * `stagedFiles` across Prettier, ESLint, boundary checks, and secret hygiene.
+ *
+ * @param {readonly string[]} trackedFiles
+ * @param {readonly string[]} stagedFiles
+ * @returns {string[]}
+ */
+export function selectSnapshotPaths(trackedFiles, stagedFiles) {
+  const trackedSet = new Set(trackedFiles);
+  const selected = new Set();
+
+  for (const file of stagedFiles) {
+    const normalized = file.replaceAll('\\', '/');
+    if (trackedSet.has(normalized)) {
+      selected.add(normalized);
+    }
+  }
+
+  for (const configFile of PRETTIER_CONFIG_FILES) {
+    if (trackedSet.has(configFile)) {
+      selected.add(configFile);
+    }
+  }
+
+  if (shouldRunBoundaryCheck(stagedFiles)) {
+    for (const tracked of trackedFiles) {
+      if (
+        tracked === 'packages/domain/package.json' ||
+        BOUNDARY_SOURCE_PATTERN.test(tracked)
+      ) {
+        selected.add(tracked);
+      }
+    }
+  }
+
+  return [...selected];
+}
+
+/**
+ * Materialize the needed staged Git index paths into an empty temporary
+ * snapshot directory without touching the working tree, index, or stash stack.
  *
  * @param {string} repoRoot
  * @param {string} snapshotDir
+ * @param {readonly string[]} [stagedFiles]
  * @returns {void}
  */
-export function materializeStagedIndex(repoRoot, snapshotDir) {
+export function materializeStagedIndex(repoRoot, snapshotDir, stagedFiles) {
   const prefix = formatCheckoutIndexPrefix(snapshotDir);
+  if (stagedFiles !== undefined) {
+    const paths = selectSnapshotPaths(
+      collectTrackedFiles(repoRoot),
+      stagedFiles,
+    );
+    if (paths.length === 0) {
+      return;
+    }
+    execFileSync(
+      'git',
+      [
+        '-c',
+        'core.autocrlf=false',
+        'checkout-index',
+        '--force',
+        `--prefix=${prefix}`,
+        '--stdin',
+        '-z',
+      ],
+      {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        input: `${paths.join('\0')}\0`,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
+    return;
+  }
+
   execFileSync(
     'git',
     [
@@ -123,6 +219,7 @@ export function materializeStagedIndex(repoRoot, snapshotDir) {
       'core.autocrlf=false',
       'checkout-index',
       '--all',
+      '--force',
       `--prefix=${prefix}`,
     ],
     {
@@ -304,7 +401,11 @@ function executeSnapshotChecks({
  *     cwd: string,
  *     env?: Record<string, string>,
  *   ) => number;
- *   materializeIndex?: (repoRoot: string, snapshotDir: string) => void;
+ *   materializeIndex?: (
+ *     repoRoot: string,
+ *     snapshotDir: string,
+ *     stagedFiles: readonly string[],
+ *   ) => void;
  *   onError?: (message: string) => void;
  *   onLog?: (message: string) => void;
  * }} [options]
@@ -343,7 +444,7 @@ export function runPreCommit(options = {}) {
   const snapshotDir = mkdtempSync(join(tmpdir(), 'intermed-pre-commit-'));
   try {
     try {
-      materializeIndex(repoRoot, snapshotDir);
+      materializeIndex(repoRoot, snapshotDir, stagedFiles);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onError(`pre-commit: failed to materialize staged index: ${message}`);
