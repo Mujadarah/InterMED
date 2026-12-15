@@ -164,3 +164,24 @@ it('keeps the domain package free of local-store types', () => {
     ]),
   ).not.toHaveLength(0);
 });
+
+it('requires data-access to import domain enum tuples from the public barrel', () => {
+  expect(
+    inspectBoundary([
+      {
+        path: 'packages/data-access/src/validate-synthetic-source.ts',
+        source:
+          "import { PRODUCT_STATUSES, UNKNOWN_REASONS } from '@intermed/domain';\n",
+      },
+    ]),
+  ).toEqual([]);
+  expect(
+    inspectBoundary([
+      {
+        path: 'packages/data-access/src/validate-synthetic-source.ts',
+        source:
+          "import { PRODUCT_STATUSES } from '@intermed/domain/src/entities';\n",
+      },
+    ]),
+  ).not.toHaveLength(0);
+});

@@ -1,10 +1,19 @@
 import {
   assessQuantity,
+  CACHE_RIGHTS_STATUSES,
+  DATASET_STATUSES,
   deriveStableId,
-  isPreservedSourceText,
-  sealCatalogue,
   INTERMED_ID_NAMESPACE,
+  isPreservedSourceText,
+  MAPPING_REVIEW_STATUSES,
+  MAPPING_STATUSES,
   MEDICATION_CATALOGUE_SCHEMA_VERSION,
+  PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_TYPES,
+  RIGHTS_STATUSES,
+  sealCatalogue,
+  SOURCE_USES,
+  UNKNOWN_REASONS,
   type DataSource,
   type DatasetVersion,
   type EntityKind,
@@ -14,14 +23,7 @@ import {
 } from '@intermed/domain';
 import { z } from 'zod';
 
-const unknownReason = z.enum([
-  'source-marked-unknown',
-  'ambiguous-decimal',
-  'not-a-decimal',
-  'unrecognized-unit',
-  'conflicting-values',
-  'not-determinable',
-]);
+const unknownReason = z.enum(UNKNOWN_REASONS);
 
 function isRecordKey(value: string): boolean {
   if (value.length === 0 || value !== value.trim()) return false;
@@ -49,16 +51,7 @@ const stringField = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('present'), value: text }),
 ]);
 
-const sourceUse = z.enum([
-  'retrieval',
-  'server-storage',
-  'transformation',
-  'display',
-  'redistribution',
-  'offline-cache',
-  'commercial-use',
-  'automated-test',
-]);
+const sourceUse = z.enum(SOURCE_USES);
 
 const provenance = {
   sourceKey: recordKey,
@@ -72,7 +65,7 @@ const rawDataSource = z.strictObject({
   jurisdiction: stringField,
   url: text,
   licenseOrPermissionReference: stringField,
-  rightsStatus: z.enum(['unresolved', 'granted', 'denied', 'expired']),
+  rightsStatus: z.enum(RIGHTS_STATUSES),
   allowedUses: z.array(sourceUse),
   prohibitedUses: z.array(sourceUse),
   permissionExpiresAt: stringField,
@@ -97,13 +90,7 @@ const rawDatasetVersion = z.strictObject({
   rightsApprovalReference: text,
   clinicalReviewReference: text,
   previousVersionKey: stringField,
-  status: z.enum([
-    'staging',
-    'validated',
-    'published',
-    'rejected',
-    'withdrawn',
-  ]),
+  status: z.enum(DATASET_STATUSES),
 });
 
 const rawProduct = z.strictObject({
@@ -126,14 +113,14 @@ const rawProduct = z.strictObject({
   sourceVersion: text,
   firstSeenAt: instant,
   lastSeenAt: instant,
-  status: z.enum(['active', 'removed', 'unresolved']),
+  status: z.enum(PRODUCT_STATUSES),
 });
 
 const rawMapping = z.strictObject({
   sourceKey: recordKey,
   sourceIngredientId: recordKey,
   mappingVersion: text,
-  reviewStatus: z.enum(['unreviewed', 'reviewed', 'rejected']),
+  reviewStatus: z.enum(MAPPING_REVIEW_STATUSES),
 });
 
 const rawIngredient = z.strictObject({
@@ -164,7 +151,7 @@ const rawJoin = z.strictObject({
   ingredientKey: stringField,
   sourceIngredientText: text,
   strength: rawStrength,
-  mappingStatus: z.enum(['confirmed', 'unresolved']),
+  mappingStatus: z.enum(MAPPING_STATUSES),
   mappingVersion: text,
 });
 
@@ -199,7 +186,7 @@ const rawDocument = z.strictObject({
   sourceRecordKey: recordKey,
   productSourceKey: recordKey,
   productSourceKeySource: recordKey,
-  type: z.enum(['RCP', 'SmPC', 'PIL', 'other']),
+  type: z.enum(REGULATORY_DOCUMENT_TYPES),
   title: stringField,
   url: text,
   language: stringField,
@@ -209,7 +196,7 @@ const rawDocument = z.strictObject({
   lastCheckedAt: instant,
   sourceVersion: text,
   cachedContentReference: stringField,
-  cacheRightsStatus: z.enum(['not-assessed', 'prohibited', 'permitted']),
+  cacheRightsStatus: z.enum(CACHE_RIGHTS_STATUSES),
   checksum: stringField,
 });
 

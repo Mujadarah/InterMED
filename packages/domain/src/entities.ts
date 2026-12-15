@@ -13,25 +13,63 @@ import type {
 } from './ids';
 import type { UnitField } from './quantity';
 
-export type ProductStatus = 'active' | 'removed' | 'unresolved';
-export type MappingStatus = 'confirmed' | 'unresolved';
-export type MappingReviewStatus = 'unreviewed' | 'reviewed' | 'rejected';
-export type RegulatoryDocumentType = 'RCP' | 'SmPC' | 'PIL' | 'other';
-export type CacheRightsStatus = 'not-assessed' | 'prohibited' | 'permitted';
-export type DatasetStatus =
-  'staging' | 'validated' | 'published' | 'rejected' | 'withdrawn';
-export type RightsStatus = 'unresolved' | 'granted' | 'denied' | 'expired';
+export const PRODUCT_STATUSES = ['active', 'removed', 'unresolved'] as const;
+export type ProductStatus = (typeof PRODUCT_STATUSES)[number];
+
+export const MAPPING_STATUSES = ['confirmed', 'unresolved'] as const;
+export type MappingStatus = (typeof MAPPING_STATUSES)[number];
+
+export const MAPPING_REVIEW_STATUSES = [
+  'unreviewed',
+  'reviewed',
+  'rejected',
+] as const;
+export type MappingReviewStatus = (typeof MAPPING_REVIEW_STATUSES)[number];
+
+export const REGULATORY_DOCUMENT_TYPES = [
+  'RCP',
+  'SmPC',
+  'PIL',
+  'other',
+] as const;
+export type RegulatoryDocumentType = (typeof REGULATORY_DOCUMENT_TYPES)[number];
+
+export const CACHE_RIGHTS_STATUSES = [
+  'not-assessed',
+  'prohibited',
+  'permitted',
+] as const;
+export type CacheRightsStatus = (typeof CACHE_RIGHTS_STATUSES)[number];
+
+export const DATASET_STATUSES = [
+  'staging',
+  'validated',
+  'published',
+  'rejected',
+  'withdrawn',
+] as const;
+export type DatasetStatus = (typeof DATASET_STATUSES)[number];
+
+export const RIGHTS_STATUSES = [
+  'unresolved',
+  'granted',
+  'denied',
+  'expired',
+] as const;
+export type RightsStatus = (typeof RIGHTS_STATUSES)[number];
 
 /** Uses named in DATA_SOURCES.md. automated-test is only for synthetic fixtures. */
-export type SourceUse =
-  | 'retrieval'
-  | 'server-storage'
-  | 'transformation'
-  | 'display'
-  | 'redistribution'
-  | 'offline-cache'
-  | 'commercial-use'
-  | 'automated-test';
+export const SOURCE_USES = [
+  'retrieval',
+  'server-storage',
+  'transformation',
+  'display',
+  'redistribution',
+  'offline-cache',
+  'commercial-use',
+  'automated-test',
+] as const;
+export type SourceUse = (typeof SOURCE_USES)[number];
 
 export interface MedicationProduct {
   readonly id: MedicationProductId;
