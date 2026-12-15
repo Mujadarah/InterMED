@@ -46,8 +46,10 @@ async function acquireV1AndSaveFavorite(
 
   await navigateTo(page, 'Development status');
   const datasetSection = page.getByTestId('dataset-section');
+  await expect(
+    datasetSection.locator('dt:text-is("Dataset version") + dd'),
+  ).toHaveText('synthetic-shell-test-v1');
   await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
-  await expect(datasetSection).toContainText('synthetic-shell-test-v1');
 
   await navigateTo(page, 'Medication search');
   await searchAndExpectMedication(
@@ -128,8 +130,10 @@ async function verifyColdOfflineReopenPreservesV1AndFavorite(
 
     await navigateTo(reopened, 'Development status');
     const datasetSection = reopened.getByTestId('dataset-section');
+    await expect(
+      datasetSection.locator('dt:text-is("Dataset version") + dd'),
+    ).toHaveText('synthetic-shell-test-v1');
     await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
-    await expect(datasetSection).toContainText('synthetic-shell-test-v1');
 
     await verifyV1UsableAndFavoriteIntact(reopened);
 
@@ -169,8 +173,10 @@ async function verifyOnlineRecoveryToV2AndFavorite(
   try {
     await recovered.goto(`${server.url}/status`);
     const datasetSection = recovered.getByTestId('dataset-section');
+    await expect(
+      datasetSection.locator('dt:text-is("Dataset version") + dd'),
+    ).toHaveText('synthetic-shell-test-v2');
     await expect(datasetSection).toHaveAttribute('data-dataset-state', 'ready');
-    await expect(datasetSection).toContainText('synthetic-shell-test-v2');
 
     expect(
       appwritePaths(server.requests.slice(requestsBeforeRecovery)),
@@ -260,7 +266,9 @@ test('mid-stream Storage drop during gzip v1 to v2 update preserves v1 and saved
     await expect(datasetSection.getByRole('alert')).toContainText(
       'The previously downloaded dataset is kept.',
     );
-    await expect(datasetSection).toContainText('synthetic-shell-test-v1');
+    await expect(
+      datasetSection.locator('dt:text-is("Dataset version") + dd'),
+    ).toHaveText('synthetic-shell-test-v1');
     expect(partialChunksSent).toBeGreaterThanOrEqual(1);
     expect(
       appwritePaths(server.requests.slice(requestsBeforeInterruptedV2)),
