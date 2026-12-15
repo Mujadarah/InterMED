@@ -812,6 +812,104 @@ test.describe('m12 accessibility audit', () => {
     }
   });
 
+  test('search recent-search replay restores input focus and keeps polite live region mounted', async ({
+    page,
+  }) => {
+    test.slow();
+    const server = await productionServer();
+    server.revision('harness');
+    try {
+      await page.goto(`${server.url}/status`);
+      await stageAlpha(page);
+      await gotoRoute(page, server.url, '/search');
+      const input = page.locator('#local-medication-search');
+      await expect(input).toBeEnabled();
+      await input.fill('fictivol');
+      const result = page.getByRole('link', { name: /Open Fictivol alpha/ });
+      await expect(result).toBeVisible();
+      await result.click();
+      await expect(
+        page.getByRole('heading', { name: 'Fictivol alpha', level: 1 }),
+      ).toBeVisible();
+
+      await gotoRoute(page, server.url, '/search');
+      const liveRegion = page.locator(
+        'p.preferences-status[role="status"][aria-live="polite"]',
+      );
+      await expect(liveRegion).toHaveCount(1);
+      expect(
+        await liveRegion.evaluate((el) => el.closest('[aria-busy="true"]')),
+      ).toBeNull();
+
+      const replayButton = page.getByRole('button', {
+        name: 'Search again for fictivol',
+      });
+      await expect(replayButton).toBeVisible();
+      await replayButton.focus();
+      await page.keyboard.press('Enter');
+
+      await expect(input).toHaveValue('fictivol');
+      await expect(input).toBeFocused();
+      await expect(liveRegion).toHaveCount(1);
+      await expect(
+        page.getByRole('link', { name: /Open Fictivol alpha/ }),
+      ).toBeVisible();
+
+      await input.fill('');
+      await page.getByRole('button', { name: 'Clear recent searches' }).click();
+      await page.getByRole('button', { name: 'Clear searches' }).click();
+      await expect(liveRegion).toHaveText('Recent searches cleared.');
+    } finally {
+      await server.close();
+    }
+  });
+
+  test('search Retry search restores input focus and renders search-error alert', async ({
+    page,
+  }) => {
+    test.slow();
+    const server = await productionServer();
+    server.revision('harness');
+    try {
+      await page.goto(`${server.url}/status`);
+      await stageAlpha(page);
+      await gotoRoute(page, server.url, '/search');
+      const input = page.locator('#local-medication-search');
+      await expect(input).toBeEnabled();
+      await expect(page.getByText('No recent searches yet.')).toBeVisible();
+
+      await page.evaluate(() => {
+        const original = IDBObjectStore.prototype.index;
+        IDBObjectStore.prototype.index = function (name) {
+          if (this.name === 'products') {
+            IDBObjectStore.prototype.index = original;
+            throw new DOMException(
+              'Synthetic search read failure',
+              'AbortError',
+            );
+          }
+          return original.call(this, name);
+        };
+      });
+
+      await input.fill('fictivol');
+      const alert = page.locator('.search-error[role="alert"]');
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText('Search is temporarily unavailable.');
+
+      const retryButton = page.getByRole('button', { name: 'Retry search' });
+      await retryButton.focus();
+      await page.keyboard.press('Enter');
+
+      await expect(input).toBeFocused();
+      await expect(
+        page.getByRole('link', { name: /Open Fictivol alpha/ }),
+      ).toBeVisible();
+    } finally {
+      await server.close();
+    }
+  });
+
   test('medication detail route with synthetic data is accessible, responsive and touch-ready', async ({
     page,
   }, testInfo) => {
