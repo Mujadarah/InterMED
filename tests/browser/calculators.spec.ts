@@ -9,7 +9,7 @@ test('calculates BMI on the development calculators page', async ({ page }) => {
     page.getByText('Development preview — not for clinical use.'),
   ).toBeVisible();
 
-  await page.getByLabel('Height unit').selectOption('cm');
+  await expect(page.getByLabel('Height unit')).toHaveValue('cm');
   await page.getByLabel('Weight', { exact: true }).fill('70');
   await page.getByLabel('Height', { exact: true }).fill('175');
   await page.getByLabel('Age in years').fill('30');
@@ -175,4 +175,26 @@ test('protects keyboard navigation, clear inputs, and zoom-safe sizing', async (
   expect(zoomOverflow.formRight).toBeLessThanOrEqual(
     zoomOverflow.innerWidth + 1,
   );
+});
+
+test('suggests centimetres without changing the entered value or selected unit', async ({
+  page,
+}) => {
+  await page.goto('/calculators');
+  const unit = page.getByLabel('Height unit');
+  const height = page.getByLabel('Height', { exact: true });
+  const calculate = page.getByRole('button', { name: 'Calculate' });
+  await unit.selectOption('m');
+  await height.fill('168');
+  await page.getByLabel('Weight', { exact: true }).fill('62');
+  await page.getByLabel('Age in years').fill('40');
+  await calculate.click();
+  await expect(page.getByRole('alert')).toContainText(
+    'switch Height unit to cm',
+  );
+  await expect(unit).toHaveValue('m');
+  await expect(height).toHaveValue('168');
+  await unit.selectOption('cm');
+  await calculate.click();
+  await expect(page.getByText('Result: 22.0 kg/m²')).toBeVisible();
 });
