@@ -1,11 +1,13 @@
 /** Why a value is absent without substituting a clinical default. */
-export type UnknownReason =
-  | 'source-marked-unknown'
-  | 'ambiguous-decimal'
-  | 'not-a-decimal'
-  | 'unrecognized-unit'
-  | 'conflicting-values'
-  | 'not-determinable';
+export const UNKNOWN_REASONS = [
+  'source-marked-unknown',
+  'ambiguous-decimal',
+  'not-a-decimal',
+  'unrecognized-unit',
+  'conflicting-values',
+  'not-determinable',
+] as const;
+export type UnknownReason = (typeof UNKNOWN_REASONS)[number];
 
 /**
  * Explicit presence. Missing and unknown are never coerced to a usable value.

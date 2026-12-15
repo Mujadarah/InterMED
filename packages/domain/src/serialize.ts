@@ -1,29 +1,38 @@
 import type { MedicationCatalogueSnapshot } from './catalogue';
 import { canonicalJson } from './checksum';
-import type {
-  ActiveIngredient,
-  ATCCode,
-  CacheRightsStatus,
-  DataSource,
-  DatasetRecordCounts,
-  DatasetStatus,
-  DatasetVersion,
-  DosageForm,
-  ExternalIngredientMapping,
-  Manufacturer,
-  MappingReviewStatus,
-  MappingStatus,
-  MarketingAuthorizationHolder,
-  MedicationIngredient,
-  MedicationProduct,
-  ProductStatus,
-  RegulatoryDocument,
-  RegulatoryDocumentType,
-  RightsStatus,
-  SourceUse,
+import {
+  CACHE_RIGHTS_STATUSES,
+  DATASET_STATUSES,
+  MAPPING_REVIEW_STATUSES,
+  MAPPING_STATUSES,
+  PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_TYPES,
+  RIGHTS_STATUSES,
+  SOURCE_USES,
+  type ActiveIngredient,
+  type ATCCode,
+  type CacheRightsStatus,
+  type DataSource,
+  type DatasetRecordCounts,
+  type DatasetStatus,
+  type DatasetVersion,
+  type DosageForm,
+  type ExternalIngredientMapping,
+  type Manufacturer,
+  type MappingReviewStatus,
+  type MappingStatus,
+  type MarketingAuthorizationHolder,
+  type MedicationIngredient,
+  type MedicationProduct,
+  type ProductStatus,
+  type RegulatoryDocument,
+  type RegulatoryDocumentType,
+  type RightsStatus,
+  type SourceUse,
 } from './entities';
 import {
   isPreservedSourceText,
+  UNKNOWN_REASONS,
   type FieldState,
   type UnknownReason,
 } from './field';
@@ -41,14 +50,7 @@ type Result<T> =
 
 type Read<T> = (value: unknown, path: string) => Result<T>;
 
-const UNKNOWN_REASONS: ReadonlySet<string> = new Set([
-  'source-marked-unknown',
-  'ambiguous-decimal',
-  'not-a-decimal',
-  'unrecognized-unit',
-  'conflicting-values',
-  'not-determinable',
-]);
+const UNKNOWN_REASON_SET: ReadonlySet<string> = new Set(UNKNOWN_REASONS);
 
 function isPlain(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -134,7 +136,7 @@ function readId<K extends EntityKind>(kind: K): Read<IdByKind[K]> {
 }
 
 function isUnknownReason(value: string): value is UnknownReason {
-  return UNKNOWN_REASONS.has(value);
+  return UNKNOWN_REASON_SET.has(value);
 }
 
 function readField<T>(readValue: Read<T>): Read<FieldState<T>> {
@@ -207,51 +209,16 @@ function readUnit(value: unknown, path: string): Result<UnitField> {
 }
 
 const readStringField = readField(readString);
-const readProductStatus = readEnum<ProductStatus>([
-  'active',
-  'removed',
-  'unresolved',
-]);
-const readMappingStatus = readEnum<MappingStatus>(['confirmed', 'unresolved']);
-const readReviewStatus = readEnum<MappingReviewStatus>([
-  'unreviewed',
-  'reviewed',
-  'rejected',
-]);
-const readDocumentType = readEnum<RegulatoryDocumentType>([
-  'RCP',
-  'SmPC',
-  'PIL',
-  'other',
-]);
-const readCacheRights = readEnum<CacheRightsStatus>([
-  'not-assessed',
-  'prohibited',
-  'permitted',
-]);
-const readDatasetStatus = readEnum<DatasetStatus>([
-  'staging',
-  'validated',
-  'published',
-  'rejected',
-  'withdrawn',
-]);
-const readRights = readEnum<RightsStatus>([
-  'unresolved',
-  'granted',
-  'denied',
-  'expired',
-]);
-const readUse = readEnum<SourceUse>([
-  'retrieval',
-  'server-storage',
-  'transformation',
-  'display',
-  'redistribution',
-  'offline-cache',
-  'commercial-use',
-  'automated-test',
-]);
+const readProductStatus = readEnum<ProductStatus>(PRODUCT_STATUSES);
+const readMappingStatus = readEnum<MappingStatus>(MAPPING_STATUSES);
+const readReviewStatus = readEnum<MappingReviewStatus>(MAPPING_REVIEW_STATUSES);
+const readDocumentType = readEnum<RegulatoryDocumentType>(
+  REGULATORY_DOCUMENT_TYPES,
+);
+const readCacheRights = readEnum<CacheRightsStatus>(CACHE_RIGHTS_STATUSES);
+const readDatasetStatus = readEnum<DatasetStatus>(DATASET_STATUSES);
+const readRights = readEnum<RightsStatus>(RIGHTS_STATUSES);
+const readUse = readEnum<SourceUse>(SOURCE_USES);
 
 function readMapping(
   value: unknown,

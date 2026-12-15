@@ -3,6 +3,7 @@ export {
   isPreservedSourceText,
   MISSING,
   presentField,
+  UNKNOWN_REASONS,
   unknownField,
 } from './field';
 export type {
@@ -47,6 +48,16 @@ export type {
   RegulatoryDocumentType,
   RightsStatus,
   SourceUse,
+} from './entities';
+export {
+  CACHE_RIGHTS_STATUSES,
+  DATASET_STATUSES,
+  MAPPING_REVIEW_STATUSES,
+  MAPPING_STATUSES,
+  PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_TYPES,
+  RIGHTS_STATUSES,
+  SOURCE_USES,
 } from './entities';
 export type {
   MedicationCatalogueSnapshot,

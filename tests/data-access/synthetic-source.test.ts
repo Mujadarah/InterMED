@@ -4,10 +4,19 @@ import type {
   MedicationProduct,
 } from '@intermed/domain';
 import {
+  CACHE_RIGHTS_STATUSES,
+  DATASET_STATUSES,
   deserializeCatalogue,
   expandProductIngredients,
   findAmbiguousIdentities,
+  MAPPING_REVIEW_STATUSES,
+  MAPPING_STATUSES,
+  PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_TYPES,
+  RIGHTS_STATUSES,
   serializeCatalogue,
+  SOURCE_USES,
+  UNKNOWN_REASONS,
   validateReferentialIntegrity,
 } from '@intermed/domain';
 import {
@@ -280,4 +289,89 @@ it('rejects a non-synthetic document and an ATC row that claims an official code
     expect(
       rejected.issues.some((issue) => issue.path.includes('atcCodes')),
     ).toBe(true);
+});
+
+it('accepts every exported domain enum tuple value and rejects invalid enum values', () => {
+  const check = (
+    mutate: (doc: Record<string, unknown>) => void,
+    expectedOk: boolean,
+  ) => {
+    const doc = structuredClone(
+      syntheticMedicationFixture,
+    ) as unknown as Record<string, unknown>;
+    mutate(doc);
+    const result = validateSyntheticSource(doc);
+    expect(result.ok).toBe(expectedOk);
+    return result;
+  };
+  const firstOf = (doc: Record<string, unknown>, key: string) =>
+    (doc[key] as Record<string, unknown>[])[0]!;
+
+  for (const status of PRODUCT_STATUSES)
+    check((d) => (firstOf(d, 'products').status = status), true);
+  for (const status of MAPPING_STATUSES)
+    check(
+      (d) => (firstOf(d, 'medicationIngredients').mappingStatus = status),
+      true,
+    );
+  for (const status of MAPPING_REVIEW_STATUSES)
+    check((d) => {
+      const mapping = (
+        firstOf(d, 'activeIngredients').externalMappings as Record<
+          string,
+          unknown
+        >[]
+      )[0]!;
+      mapping.reviewStatus = status;
+    }, true);
+  for (const docType of REGULATORY_DOCUMENT_TYPES)
+    check((d) => (firstOf(d, 'regulatoryDocuments').type = docType), true);
+  for (const cacheRights of CACHE_RIGHTS_STATUSES)
+    check(
+      (d) =>
+        (firstOf(d, 'regulatoryDocuments').cacheRightsStatus = cacheRights),
+      true,
+    );
+  for (const datasetStatus of DATASET_STATUSES)
+    check(
+      (d) =>
+        ((d.datasetVersion as Record<string, unknown>).status = datasetStatus),
+      true,
+    );
+  for (const rights of RIGHTS_STATUSES)
+    check(
+      (d) => ((d.dataSource as Record<string, unknown>).rightsStatus = rights),
+      true,
+    );
+  check((d) => {
+    const source = d.dataSource as Record<string, unknown>;
+    source.allowedUses = [...SOURCE_USES];
+    source.prohibitedUses = [...SOURCE_USES];
+  }, true);
+  for (const reason of UNKNOWN_REASONS)
+    check(
+      (d) => (firstOf(d, 'products').cim = { status: 'unknown', reason }),
+      true,
+    );
+
+  const rejected = check(
+    (d) => (firstOf(d, 'products').status = 'not-a-product-status'),
+    false,
+  );
+  if (!rejected.ok) {
+    expect(rejected.issues[0]?.code).toBe('invalid-source-document');
+    expect(rejected.issues[0]?.path).toBe('products.0.status');
+  }
+  const badReason = check(
+    (d) =>
+      (firstOf(d, 'products').cim = {
+        status: 'unknown',
+        reason: 'not-a-reason',
+      }),
+    false,
+  );
+  if (!badReason.ok) {
+    expect(badReason.issues[0]?.code).toBe('invalid-source-document');
+    expect(badReason.issues[0]?.path).toBe('products.0.cim.reason');
+  }
 });

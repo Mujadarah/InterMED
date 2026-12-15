@@ -1,9 +1,18 @@
 import { expect, it } from 'vitest';
 import {
+  CACHE_RIGHTS_STATUSES,
+  DATASET_STATUSES,
   deserializeCatalogue,
+  MAPPING_REVIEW_STATUSES,
+  MAPPING_STATUSES,
   parseStableId,
+  PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_TYPES,
+  RIGHTS_STATUSES,
   sealCatalogue,
   serializeCatalogue,
+  SOURCE_USES,
+  UNKNOWN_REASONS,
 } from '@intermed/domain';
 import {
   atc,
@@ -245,4 +254,88 @@ it('rejects a non-string and an empty required source string', () => {
   expect(deserializeCatalogue(JSON.stringify(parsed)).ok).toBe(false);
   row.commercialName = null;
   expect(deserializeCatalogue(JSON.stringify(parsed)).ok).toBe(false);
+});
+
+it('round-trips every exported domain enum tuple value and rejects out-of-set values', () => {
+  const base = sample();
+  const baseJson = serializeCatalogue(base);
+  const mutateAndCheck = (
+    mutate: (payload: Record<string, unknown>) => void,
+    expectedOk: boolean,
+  ) => {
+    const payload = JSON.parse(baseJson) as Record<string, unknown>;
+    mutate(payload);
+    const result = deserializeCatalogue(JSON.stringify(payload));
+    expect(result.ok).toBe(expectedOk);
+    return result;
+  };
+  const firstOf = (payload: Record<string, unknown>, key: string) =>
+    (payload[key] as Record<string, unknown>[])[0]!;
+
+  for (const status of PRODUCT_STATUSES)
+    mutateAndCheck((p) => (firstOf(p, 'products').status = status), true);
+  for (const status of MAPPING_STATUSES)
+    mutateAndCheck(
+      (p) => (firstOf(p, 'medicationIngredients').mappingStatus = status),
+      true,
+    );
+  for (const status of MAPPING_REVIEW_STATUSES)
+    mutateAndCheck((p) => {
+      const mapping = (
+        firstOf(p, 'activeIngredients').externalMappings as Record<
+          string,
+          unknown
+        >[]
+      )[0]!;
+      mapping.reviewStatus = status;
+    }, true);
+  for (const docType of REGULATORY_DOCUMENT_TYPES)
+    mutateAndCheck(
+      (p) => (firstOf(p, 'regulatoryDocuments').type = docType),
+      true,
+    );
+  for (const cacheRights of CACHE_RIGHTS_STATUSES)
+    mutateAndCheck(
+      (p) =>
+        (firstOf(p, 'regulatoryDocuments').cacheRightsStatus = cacheRights),
+      true,
+    );
+  for (const datasetStatus of DATASET_STATUSES)
+    mutateAndCheck(
+      (p) => (firstOf(p, 'datasetVersions').status = datasetStatus),
+      true,
+    );
+  for (const rights of RIGHTS_STATUSES)
+    mutateAndCheck(
+      (p) => (firstOf(p, 'dataSources').rightsStatus = rights),
+      true,
+    );
+  mutateAndCheck((p) => {
+    firstOf(p, 'dataSources').allowedUses = [...SOURCE_USES];
+    firstOf(p, 'dataSources').prohibitedUses = [...SOURCE_USES];
+  }, true);
+  for (const reason of UNKNOWN_REASONS)
+    mutateAndCheck(
+      (p) => (firstOf(p, 'products').cim = { status: 'unknown', reason }),
+      true,
+    );
+
+  const rejected = mutateAndCheck(
+    (p) => (firstOf(p, 'products').status = 'not-a-product-status'),
+    false,
+  );
+  if (!rejected.ok) {
+    expect(rejected.issues[0]?.code).toBe('malformed-json');
+    expect(rejected.issues[0]?.detail).toBe(
+      'The value is outside the allowed set.',
+    );
+  }
+  mutateAndCheck(
+    (p) =>
+      (firstOf(p, 'products').cim = {
+        status: 'unknown',
+        reason: 'not-a-reason',
+      }),
+    false,
+  );
 });
