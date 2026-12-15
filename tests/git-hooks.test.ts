@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   installGitHooks,
@@ -10,6 +10,7 @@ import {
 } from '../scripts/install-git-hooks.mjs';
 import {
   filterEslintFiles,
+  formatCheckoutIndexPrefix,
   runPreCommit,
   shouldRunBoundaryCheck,
 } from '../scripts/pre-commit.mjs';
@@ -195,5 +196,261 @@ describe('pre-commit helpers', () => {
     expect(result.exitCode).toBe(1);
     expect(calls).toEqual(['Prettier', 'ESLint']);
     expect(errors.join('\n')).toMatch(/npm run lint/);
+  });
+
+  it('normalizes git checkout-index prefixes with forward slashes and a single trailing slash', () => {
+    expect(
+      formatCheckoutIndexPrefix(
+        'C:\\Users\\dev\\AppData\\Local\\Temp\\intermed-pre-commit-123',
+      ),
+    ).toBe('C:/Users/dev/AppData/Local/Temp/intermed-pre-commit-123/');
+    expect(formatCheckoutIndexPrefix('/tmp/intermed-pre-commit-123')).toBe(
+      '/tmp/intermed-pre-commit-123/',
+    );
+    expect(formatCheckoutIndexPrefix('/tmp/intermed-pre-commit-123/')).toBe(
+      '/tmp/intermed-pre-commit-123/',
+    );
+  });
+
+  it('wires all four gates to the temporary snapshot and removes it on pass, failure, and throw', () => {
+    const observed: Array<{
+      label: string;
+      args: string[];
+      cwd: string;
+      env: Record<string, string> | undefined;
+    }> = [];
+    let snapshotDir = '';
+
+    const passResult = runPreCommit({
+      repoRoot: repositoryRoot,
+      stagedFiles: ['apps/web/src/Bootstrap.tsx'],
+      runCommand: (label, _command, args, cwd, env) => {
+        observed.push({ label, args, cwd, env });
+        if (label === 'Prettier') {
+          snapshotDir = cwd;
+          expect(existsSync(snapshotDir)).toBe(true);
+        }
+        return 0;
+      },
+    });
+
+    expect(passResult.exitCode).toBe(0);
+    expect(snapshotDir).not.toBe(repositoryRoot);
+    expect(existsSync(snapshotDir)).toBe(false);
+    expect(observed[0]?.cwd).toBe(snapshotDir);
+    expect(observed[1]?.cwd).toBe(snapshotDir);
+    expect(observed[1]?.args).toContain('--config');
+    expect(observed[1]?.args).toContain(
+      resolve(repositoryRoot, 'eslint.config.mjs'),
+    );
+    expect(observed[2]?.args).toEqual([
+      resolve(repositoryRoot, 'scripts/check-boundaries.mjs'),
+      '--root',
+      snapshotDir,
+    ]);
+    expect(observed[3]?.env).toEqual({
+      INTERMED_SECRET_SCAN_ROOT: snapshotDir,
+    });
+
+    let failedSnapshot = '';
+    const failResult = runPreCommit({
+      repoRoot: repositoryRoot,
+      stagedFiles: ['apps/web/src/Bootstrap.tsx'],
+      runCommand: (label, _command, _args, cwd) => {
+        if (label === 'Prettier') failedSnapshot = cwd;
+        return 1;
+      },
+      onError: () => {},
+    });
+    expect(failResult).toEqual({ exitCode: 1, failedCheck: 'Prettier' });
+    expect(existsSync(failedSnapshot)).toBe(false);
+
+    let thrownSnapshot = '';
+    expect(() =>
+      runPreCommit({
+        repoRoot: repositoryRoot,
+        stagedFiles: ['apps/web/src/Bootstrap.tsx'],
+        runCommand: (label, _command, _args, cwd) => {
+          if (label === 'Prettier') thrownSnapshot = cwd;
+          throw new Error('simulated runner failure');
+        },
+      }),
+    ).toThrow('simulated runner failure');
+    expect(existsSync(thrownSnapshot)).toBe(false);
+  });
+});
+
+interface TempGitRepo {
+  dir: string;
+  write: (relativePath: string, content: string) => void;
+  stage: (...relativePaths: string[]) => void;
+  read: (relativePath: string) => string;
+  cleanup: () => Promise<void>;
+}
+
+async function createTempGitRepo(): Promise<TempGitRepo> {
+  const dir = await mkdtemp(resolve(tmpdir(), 'intermed-partial-staging-'));
+  const runGit = (...args: string[]) => {
+    execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+  };
+  const write = (relativePath: string, content: string) => {
+    const fullPath = resolve(dir, relativePath);
+    mkdirSync(dirname(fullPath), { recursive: true });
+    writeFileSync(fullPath, content, 'utf8');
+  };
+  const stage = (...relativePaths: string[]) => {
+    runGit('add', '--', ...relativePaths);
+  };
+  const read = (relativePath: string) =>
+    readFileSync(resolve(dir, relativePath), 'utf8');
+
+  runGit('init', '-q');
+  runGit('config', 'user.email', 'test@example.com');
+  runGit('config', 'user.name', 'Test User');
+  write(
+    '.prettierrc.json',
+    '{\n  "singleQuote": true,\n  "trailingComma": "all"\n}\n',
+  );
+  write(
+    'packages/domain/package.json',
+    '{\n  "name": "@intermed/domain",\n  "version": "0.0.0"\n}\n',
+  );
+  write('packages/domain/src/rule.ts', "export const baseline = 'ok';\n");
+  write('docs/note.md', '# Notes\n');
+  stage(
+    '.prettierrc.json',
+    'packages/domain/package.json',
+    'packages/domain/src/rule.ts',
+    'docs/note.md',
+  );
+  runGit('commit', '-q', '-m', 'chore: baseline');
+
+  return {
+    dir,
+    write,
+    stage,
+    read,
+    cleanup: () => rm(dir, { recursive: true, force: true }),
+  };
+}
+
+function buildSyntheticSecret(): string {
+  return `${['gh', 'p_'].join('')}abcdefghij1234`;
+}
+
+describe('pre-commit staged-index snapshot integration', () => {
+  it('blocks staged Prettier violations even when the working tree is clean', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const clean = "export const baseline = 'clean';\n";
+      repo.write('packages/domain/src/rule.ts', 'export const baseline="bad"');
+      repo.stage('packages/domain/src/rule.ts');
+      repo.write('packages/domain/src/rule.ts', clean);
+
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        onError: () => {},
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('Prettier');
+      expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('blocks staged ESLint violations even when the working tree is clean', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const clean = "export const baseline = 'clean';\n";
+      repo.write(
+        'packages/domain/src/rule.ts',
+        "const unused = 1;\nexport const baseline = 'bad';\n",
+      );
+      repo.stage('packages/domain/src/rule.ts');
+      repo.write('packages/domain/src/rule.ts', clean);
+
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        onError: () => {},
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('ESLint');
+      expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('blocks staged architecture boundary violations even when the working tree is clean', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const clean = "export const baseline = 'clean';\n";
+      repo.write(
+        'packages/domain/src/rule.ts',
+        "export const leaked = localStorage.getItem('k');\n",
+      );
+      repo.stage('packages/domain/src/rule.ts');
+      repo.write('packages/domain/src/rule.ts', clean);
+
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        onError: () => {},
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('Architecture boundaries');
+      expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('blocks staged secret shapes even when the working tree is clean', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const clean = '# Clean notes\n';
+      repo.write('docs/note.md', `# Notes\n\n${buildSyntheticSecret()}\n`);
+      repo.stage('docs/note.md');
+      repo.write('docs/note.md', clean);
+
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        onError: () => {},
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('Secret hygiene');
+      expect(repo.read('docs/note.md')).toBe(clean);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('passes clean staged changes even when unstaged working-tree edits violate all four gates', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const cleanStaged = "export const baseline = 'updated';\n";
+      const dirtyWorkingTree = `const unused=1\nexport const dirty=localStorage.getItem("${buildSyntheticSecret()}")`;
+      const dirtyNote = `unstaged secret ${buildSyntheticSecret()}\n`;
+
+      repo.write('packages/domain/src/rule.ts', cleanStaged);
+      repo.stage('packages/domain/src/rule.ts');
+      repo.write('packages/domain/src/rule.ts', dirtyWorkingTree);
+      repo.write('docs/note.md', dirtyNote);
+
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        onError: () => {},
+      });
+      expect(result).toEqual({ exitCode: 0 });
+      expect(repo.read('packages/domain/src/rule.ts')).toBe(dirtyWorkingTree);
+      expect(repo.read('docs/note.md')).toBe(dirtyNote);
+    } finally {
+      await repo.cleanup();
+    }
   });
 });

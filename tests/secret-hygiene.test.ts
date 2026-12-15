@@ -66,6 +66,7 @@ function isBinary(source: Buffer): boolean {
 
 function scanTrackedFiles(
   repositoryRoot: string,
+  contentRoot: string = repositoryRoot,
 ): Array<{ path: string; line: number; label: string }> {
   const rules = secretRules();
   const allowListed = new Set(allowListedPaths);
@@ -78,7 +79,7 @@ function scanTrackedFiles(
     .filter((path) => !allowListed.has(path));
   const findings: Array<{ path: string; line: number; label: string }> = [];
   for (const path of paths) {
-    const source = readFileSync(resolve(repositoryRoot, path));
+    const source = readFileSync(resolve(contentRoot, path));
     if (isBinary(source)) continue;
     const lines = source.toString('utf8').split('\n');
     lines.forEach((line, index) => {
@@ -134,8 +135,12 @@ describe('secret hygiene', () => {
   });
 
   it('finds no secret shapes in tracked files outside the fixture allow-list', () => {
-    const root = resolve(import.meta.dirname, '..');
-    const findings = scanTrackedFiles(root);
+    const defaultRoot = resolve(import.meta.dirname, '..');
+    const scanRootEnv = process.env.INTERMED_SECRET_SCAN_ROOT?.trim();
+    const repoRootEnv = process.env.INTERMED_SECRET_REPO_ROOT?.trim();
+    const repositoryRoot = repoRootEnv ? resolve(repoRootEnv) : defaultRoot;
+    const contentRoot = scanRootEnv ? resolve(scanRootEnv) : defaultRoot;
+    const findings = scanTrackedFiles(repositoryRoot, contentRoot);
     // File and line only: values must never reach the failure message.
     expect(
       findings.map(({ path, line, label }) => `${path}:${line} (${label})`),

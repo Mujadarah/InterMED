@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,19 +137,52 @@ export function inspectBoundary(files) {
 }
 
 /**
+ * Parse optional `--root <dir>` CLI flag for inspecting an alternate tree
+ * such as a pre-commit staged-index snapshot.
+ *
+ * @param {readonly string[]} argv
+ * @param {string} [fallbackRoot]
+ * @returns {string}
+ */
+export function parseRootArg(
+  argv = process.argv.slice(2),
+  fallbackRoot = root,
+) {
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--root') {
+      const value = argv[index + 1];
+      if (!value || value.startsWith('-')) {
+        throw new Error('Missing directory path after --root');
+      }
+      return resolve(value);
+    }
+    if (arg.startsWith('--root=')) {
+      const value = arg.slice('--root='.length);
+      if (!value) {
+        throw new Error('Missing directory path after --root=');
+      }
+      return resolve(value);
+    }
+  }
+  return fallbackRoot;
+}
+
+/**
  * @param {string} directory
+ * @param {string} [baseRoot]
  * @returns {Promise<Array<{path: string, source: string}>>}
  */
-export async function sourceFiles(directory) {
+export async function sourceFiles(directory, baseRoot = root) {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
     if (['node_modules', 'dist'].includes(entry.name)) continue;
     const path = resolve(directory, entry.name);
-    if (entry.isDirectory()) files.push(...(await sourceFiles(path)));
+    if (entry.isDirectory()) files.push(...(await sourceFiles(path, baseRoot)));
     else if (/\.(?:[cm]?[jt]s|[jt]sx)$/.test(entry.name))
       files.push({
-        path: relative(root, path),
+        path: relative(baseRoot, path),
         source: await readFile(path, 'utf8'),
       });
   }
@@ -159,13 +193,18 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
+  const scanRoot = parseRootArg(process.argv.slice(2));
+  const appsDir = resolve(scanRoot, 'apps');
+  const packagesDir = resolve(scanRoot, 'packages');
   const files = [
-    ...(await sourceFiles(resolve(root, 'apps'))),
-    ...(await sourceFiles(resolve(root, 'packages'))),
+    ...(existsSync(appsDir) ? await sourceFiles(appsDir, scanRoot) : []),
+    ...(existsSync(packagesDir)
+      ? await sourceFiles(packagesDir, scanRoot)
+      : []),
   ];
   const violations = inspectBoundary(files);
   const manifest = JSON.parse(
-    await readFile(resolve(root, 'packages/domain/package.json'), 'utf8'),
+    await readFile(resolve(scanRoot, 'packages/domain/package.json'), 'utf8'),
   );
   for (const field of [
     'dependencies',

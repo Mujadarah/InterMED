@@ -12,8 +12,9 @@
  *   4. Secret hygiene (`tests/secret-hygiene.test.ts`) on every non-empty commit
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const defaultRepoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -94,6 +95,35 @@ export function resolvePackageBin(
 }
 
 /**
+ * Normalize a snapshot directory path for `git checkout-index --prefix=...`
+ * using forward slashes and a single trailing slash for Windows compatibility.
+ *
+ * @param {string} directory
+ * @returns {string}
+ */
+export function formatCheckoutIndexPrefix(directory) {
+  const normalized = directory.replaceAll('\\', '/');
+  return normalized.endsWith('/') ? normalized : `${normalized}/`;
+}
+
+/**
+ * Materialize the staged Git index into an empty temporary snapshot directory
+ * without touching the working tree, index, or stash stack.
+ *
+ * @param {string} repoRoot
+ * @param {string} snapshotDir
+ * @returns {void}
+ */
+export function materializeStagedIndex(repoRoot, snapshotDir) {
+  const prefix = formatCheckoutIndexPrefix(snapshotDir);
+  execFileSync('git', ['checkout-index', '--all', `--prefix=${prefix}`], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+}
+
+/**
  * Split a list into bounded batches to avoid OS command-line length limits.
  *
  * @template T
@@ -116,10 +146,14 @@ function chunk(items, batchSize) {
  * @param {string} command
  * @param {string[]} args
  * @param {string} cwd
+ * @param {Record<string, string>} [env]
  * @returns {number}
  */
-function defaultRunCommand(_label, command, args, cwd) {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' });
+function defaultRunCommand(_label, command, args, cwd, env) {
+  const spawnOptions = env
+    ? { cwd, env: { ...process.env, ...env }, stdio: 'inherit' }
+    : { cwd, stdio: 'inherit' };
+  const result = spawnSync(command, args, spawnOptions);
   if (result.error) {
     console.error(
       `pre-commit: failed to execute ${command}: ${result.error.message}`,
@@ -130,50 +164,42 @@ function defaultRunCommand(_label, command, args, cwd) {
 }
 
 /**
- * Execute all pre-commit checks in fail-fast order.
+ * Execute all four pre-commit gates against a materialized snapshot directory.
  *
  * @param {{
- *   repoRoot?: string;
- *   stagedFiles?: readonly string[];
- *   nodeExecutable?: string;
- *   runCommand?: (label: string, command: string, args: string[], cwd: string) => number;
- *   onError?: (message: string) => void;
- *   onLog?: (message: string) => void;
- * }} [options]
+ *   repoRoot: string;
+ *   toolRoot: string;
+ *   snapshotDir: string;
+ *   stagedFiles: readonly string[];
+ *   nodeExecutable: string;
+ *   bins: { prettierBin: string; eslintBin: string; vitestBin: string };
+ *   runCommand: (
+ *     label: string,
+ *     command: string,
+ *     args: string[],
+ *     cwd: string,
+ *     env?: Record<string, string>,
+ *   ) => number;
+ *   onError: (message: string) => void;
+ * }} context
  * @returns {{ exitCode: number; failedCheck?: string }}
  */
-export function runPreCommit(options = {}) {
-  const repoRoot = options.repoRoot ?? defaultRepoRoot;
-  const stagedFiles = options.stagedFiles ?? collectStagedFiles(repoRoot);
-  const nodeExecutable = options.nodeExecutable ?? process.execPath;
-  const runCommand = options.runCommand ?? defaultRunCommand;
-  const onError = options.onError ?? ((message) => console.error(message));
-  const onLog = options.onLog ?? ((message) => console.log(message));
-
-  if (stagedFiles.length === 0) {
-    onLog('pre-commit: no staged files to check.');
-    return { exitCode: 0 };
-  }
-
-  let prettierBin;
-  let eslintBin;
-  let vitestBin;
-  try {
-    prettierBin = resolvePackageBin(repoRoot, 'prettier');
-    eslintBin = resolvePackageBin(repoRoot, 'eslint');
-    vitestBin = resolvePackageBin(repoRoot, 'vitest');
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    onError(`pre-commit: ${message}`);
-    return { exitCode: 1, failedCheck: 'dependencies' };
-  }
-
+function executeSnapshotChecks({
+  repoRoot,
+  toolRoot,
+  snapshotDir,
+  stagedFiles,
+  nodeExecutable,
+  bins,
+  runCommand,
+  onError,
+}) {
   for (const batch of chunk(stagedFiles, CLI_BATCH_SIZE)) {
     const status = runCommand(
       'Prettier',
       nodeExecutable,
-      [prettierBin, '--check', '--ignore-unknown', '--', ...batch],
-      repoRoot,
+      [bins.prettierBin, '--check', '--ignore-unknown', '--', ...batch],
+      snapshotDir,
     );
     if (status !== 0) {
       onError(
@@ -183,13 +209,23 @@ export function runPreCommit(options = {}) {
     }
   }
 
+  const eslintConfigPath = resolve(toolRoot, 'eslint.config.mjs');
   const eslintFiles = filterEslintFiles(stagedFiles);
   for (const batch of chunk(eslintFiles, CLI_BATCH_SIZE)) {
     const status = runCommand(
       'ESLint',
       nodeExecutable,
-      [eslintBin, '--max-warnings', '0', '--no-warn-ignored', '--', ...batch],
-      repoRoot,
+      [
+        bins.eslintBin,
+        '--max-warnings',
+        '0',
+        '--no-warn-ignored',
+        '--config',
+        eslintConfigPath,
+        '--',
+        ...batch,
+      ],
+      snapshotDir,
     );
     if (status !== 0) {
       onError(
@@ -203,8 +239,12 @@ export function runPreCommit(options = {}) {
     const status = runCommand(
       'Architecture boundaries',
       nodeExecutable,
-      [resolve(repoRoot, 'scripts/check-boundaries.mjs')],
-      repoRoot,
+      [
+        resolve(toolRoot, 'scripts/check-boundaries.mjs'),
+        '--root',
+        snapshotDir,
+      ],
+      toolRoot,
     );
     if (status !== 0) {
       onError(
@@ -214,11 +254,19 @@ export function runPreCommit(options = {}) {
     }
   }
 
+  const secretEnv =
+    toolRoot === repoRoot
+      ? { INTERMED_SECRET_SCAN_ROOT: snapshotDir }
+      : {
+          INTERMED_SECRET_SCAN_ROOT: snapshotDir,
+          INTERMED_SECRET_REPO_ROOT: repoRoot,
+        };
   const secretStatus = runCommand(
     'Secret hygiene',
     nodeExecutable,
-    [vitestBin, 'run', 'tests/secret-hygiene.test.ts'],
-    repoRoot,
+    [bins.vitestBin, 'run', 'tests/secret-hygiene.test.ts'],
+    toolRoot,
+    secretEnv,
   );
   if (secretStatus !== 0) {
     onError(
@@ -228,6 +276,79 @@ export function runPreCommit(options = {}) {
   }
 
   return { exitCode: 0 };
+}
+
+/**
+ * Execute all pre-commit checks in fail-fast order against a temporary
+ * snapshot of the staged Git index.
+ *
+ * @param {{
+ *   repoRoot?: string;
+ *   toolRoot?: string;
+ *   stagedFiles?: readonly string[];
+ *   nodeExecutable?: string;
+ *   runCommand?: (
+ *     label: string,
+ *     command: string,
+ *     args: string[],
+ *     cwd: string,
+ *     env?: Record<string, string>,
+ *   ) => number;
+ *   onError?: (message: string) => void;
+ *   onLog?: (message: string) => void;
+ * }} [options]
+ * @returns {{ exitCode: number; failedCheck?: string }}
+ */
+export function runPreCommit(options = {}) {
+  const repoRoot = options.repoRoot ?? defaultRepoRoot;
+  const toolRoot = options.toolRoot ?? repoRoot;
+  const stagedFiles = options.stagedFiles ?? collectStagedFiles(repoRoot);
+  const nodeExecutable = options.nodeExecutable ?? process.execPath;
+  const runCommand = options.runCommand ?? defaultRunCommand;
+  const onError = options.onError ?? ((message) => console.error(message));
+  const onLog = options.onLog ?? ((message) => console.log(message));
+
+  if (stagedFiles.length === 0) {
+    onLog('pre-commit: no staged files to check.');
+    return { exitCode: 0 };
+  }
+
+  let bins;
+  try {
+    bins = {
+      prettierBin: resolvePackageBin(toolRoot, 'prettier'),
+      eslintBin: resolvePackageBin(toolRoot, 'eslint'),
+      vitestBin: resolvePackageBin(toolRoot, 'vitest'),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    onError(`pre-commit: ${message}`);
+    return { exitCode: 1, failedCheck: 'dependencies' };
+  }
+
+  const snapshotDir = mkdtempSync(join(tmpdir(), 'intermed-pre-commit-'));
+  try {
+    try {
+      materializeStagedIndex(repoRoot, snapshotDir);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      onError(`pre-commit: failed to materialize staged index: ${message}`);
+      return { exitCode: 1, failedCheck: 'snapshot' };
+    }
+
+    return executeSnapshotChecks({
+      repoRoot,
+      toolRoot,
+      snapshotDir,
+      stagedFiles,
+      nodeExecutable,
+      bins,
+      runCommand,
+      onError,
+    });
+  } finally {
+    rmSync(snapshotDir, { recursive: true, force: true });
+  }
 }
 
 if (
