@@ -22,7 +22,15 @@ it('renders the Romanian Atlas search without changing download availability', (
       />
     </MemoryRouter>,
   );
-  expect(screen.getByRole('heading', { name: 'Medicamente' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Medicamente' })).toHaveAttribute(
+    'lang',
+    'ro',
+  );
+  const label = screen.getByText('Caută în index: denumire, DCI sau CIM', {
+    selector: 'label',
+  });
+  expect(label).toHaveAttribute('lang', 'ro');
+  expect(document.documentElement).not.toHaveAttribute('lang', 'ro');
   expect(
     screen.getByRole('searchbox', { name: /Caută în index/ }),
   ).toBeDisabled();
