@@ -211,6 +211,50 @@ it.each(['available', 'blocked'] as const)(
   },
 );
 
+it.each(['none', 'failed'] as const)(
+  'offers an explicit update check in unavailable state when update is %s',
+  async (update) => {
+    const shell = controller({
+      availability: 'unavailable',
+      update,
+      canInstall: false,
+    });
+    render(<ShellStatus shell={shell} />);
+    const button = screen.getByRole('button', {
+      name: 'Check for shell update',
+    });
+    expect(button).toBeVisible();
+    expect(
+      screen.getByRole('button', { name: 'Retry shell caching' }),
+    ).toBeVisible();
+    await userEvent.setup().click(button);
+    expect(shell.check).toHaveBeenCalledOnce();
+    expect(shell.activate).not.toHaveBeenCalled();
+    expect(shell.reload).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['available', 'blocked'] as const)(
+  'hides Check for shell update in unavailable state when an update is %s',
+  (update) => {
+    render(
+      <ShellStatus
+        shell={controller({
+          availability: 'unavailable',
+          update,
+          canInstall: false,
+        })}
+      />,
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Check for shell update' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Update shell and reload' }),
+    ).toBeVisible();
+  },
+);
+
 it('reacts to controller notifications and unsubscribes on unmount', () => {
   let state: ShellState = {
     availability: 'installing',

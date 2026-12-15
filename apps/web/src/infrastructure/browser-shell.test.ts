@@ -141,6 +141,25 @@ describe('registration and readiness', () => {
     expect(env.serviceWorker.register).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['online', 'manual check'] as const)(
+    'retries a failed initial registration via %s when no registration exists',
+    async (trigger) => {
+      env.serviceWorker.controller = null;
+      env.serviceWorker.register.mockRejectedValueOnce(
+        new Error('transient offline'),
+      );
+      const shell = createBrowserShell(true);
+      await settle();
+      expect(shell.getSnapshot().availability).toBe('unavailable');
+      if (trigger === 'online') env.window.dispatchEvent(new Event('online'));
+      else await shell.check();
+      await settle();
+      expect(env.serviceWorker.register).toHaveBeenCalledTimes(2);
+      expect(shell.getSnapshot().availability).toBe('ready');
+      expect(env.window.location.reload).not.toHaveBeenCalled();
+    },
+  );
+
   it('does not claim readiness when there is no active or controlling worker', async () => {
     env.serviceWorker.controller = null;
     env.registration.active = null;
@@ -418,6 +437,46 @@ describe('repair and installation capability', () => {
       expect(env.window.location.reload).not.toHaveBeenCalled();
     },
   );
+
+  it('checks for a worker update after repair failure and advertises a newly installed candidate without auto-reloading', async () => {
+    const candidate = worker();
+    candidate.state = 'installing';
+    env.registration.update.mockImplementationOnce(async () => {
+      env.registration.installing = candidate;
+      env.registration.dispatchEvent(new Event('updatefound'));
+      env.registration.waiting = candidate;
+      candidate.state = 'installed';
+      candidate.dispatchEvent(new Event('statechange'));
+    });
+    const shell = createBrowserShell(true);
+    await settle();
+    message('SHELL_REPAIR_FAILED');
+    await settle();
+    expect(env.registration.update).toHaveBeenCalledOnce();
+    expect(shell.getSnapshot()).toMatchObject({
+      repairFailed: true,
+      update: 'available',
+    });
+    expect(candidate.postMessage).not.toHaveBeenCalled();
+    expect(env.window.location.reload).not.toHaveBeenCalled();
+  });
+
+  it('preserves an already waiting worker when the post-repair update check rejects', async () => {
+    const waiting = worker();
+    env.registration.waiting = waiting;
+    env.registration.update.mockRejectedValueOnce(new Error('offline'));
+    const shell = createBrowserShell(true);
+    await settle();
+    message('SHELL_REPAIR_FAILED');
+    await settle();
+    expect(env.registration.update).toHaveBeenCalledOnce();
+    expect(shell.getSnapshot()).toMatchObject({
+      repairFailed: true,
+      update: 'available',
+    });
+    expect(waiting.postMessage).not.toHaveBeenCalled();
+    expect(env.window.location.reload).not.toHaveBeenCalled();
+  });
 
   it.each([false, true])(
     'consumes the install prompt once, including browser rejection=%s',
