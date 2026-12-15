@@ -1,3 +1,4 @@
+import { atlasPilot } from './atlas-pilot';
 import { medicationIdFromPathSegment } from './medication-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -19,7 +20,9 @@ import {
 import { useRouteHeadingFocus } from './route-focus';
 import { formatDocumentTitle, useDocumentTitle } from './route-title';
 
-const NOT_PROVIDED = 'Not provided by source';
+const NOT_PROVIDED = atlasPilot
+  ? 'Nespecificat în sursă'
+  : 'Not provided by source';
 
 interface FavoriteViewState {
   readonly productId: string;
@@ -108,17 +111,36 @@ function DetailBackLink({ query }: { query: string | null }) {
     ? `Back to results for ${query}`
     : 'Back to medication search';
   return (
-    <Link className="detail-back-link" to={target} tabIndex={0}>
-      {label}
+    <Link
+      className="detail-back-link"
+      to={target}
+      tabIndex={0}
+      lang={atlasPilot ? 'ro' : undefined}
+    >
+      {atlasPilot
+        ? query
+          ? `Înapoi la rezultate: ${query}`
+          : 'Înapoi la căutare'
+        : label}
     </Link>
   );
 }
 
-function Definition({ label, children }: { label: string; children: string }) {
+function Definition({
+  label,
+  children,
+  lang,
+}: {
+  label: string;
+  children: string;
+  lang?: 'ro' | undefined;
+}) {
   return (
     <div>
-      <dt>{label}</dt>
-      <dd>{children}</dd>
+      <dt lang={lang}>{label}</dt>
+      <dd lang={atlasPilot && children === NOT_PROVIDED ? 'ro' : undefined}>
+        {children}
+      </dd>
     </div>
   );
 }
@@ -244,18 +266,39 @@ function IdentificationSection({
 }) {
   return (
     <section aria-labelledby="medication-identification-title">
-      <h2 id="medication-identification-title">Identification</h2>
+      <h2
+        id="medication-identification-title"
+        lang={atlasPilot ? 'ro' : undefined}
+      >
+        {atlasPilot ? 'Date de identificare' : 'Identification'}
+      </h2>
       <dl className="detail-list">
-        <Definition label="Commercial name">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={atlasPilot ? 'Denumire comercială' : 'Commercial name'}
+        >
           {sourceText(product.commercialName)}
         </Definition>
-        <Definition label="Active ingredient(s) as stated by source">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={
+            atlasPilot
+              ? 'DCI conform sursei'
+              : 'Active ingredient(s) as stated by source'
+          }
+        >
           {fieldText(product.originalDciText)}
         </Definition>
-        <Definition label="Strength">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={atlasPilot ? 'Concentrație' : 'Strength'}
+        >
           {fieldText(product.strengthText)}
         </Definition>
-        <Definition label="Dosage form">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={atlasPilot ? 'Formă farmaceutică' : 'Dosage form'}
+        >
           {dosageForm
             ? sourceText(dosageForm.originalSourceText)
             : NOT_PROVIDED}
@@ -412,9 +455,14 @@ function ProvenanceSection({ detail }: { detail: MedicationProductDetail }) {
   const { product } = detail;
   return (
     <section aria-labelledby="medication-provenance-title">
-      <h2 id="medication-provenance-title">Source and dataset provenance</h2>
+      <h2 id="medication-provenance-title" lang={atlasPilot ? 'ro' : undefined}>
+        {atlasPilot ? 'Sursă și actualizare' : 'Source and dataset provenance'}
+      </h2>
       <dl className="detail-list">
-        <Definition label="Data source">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={atlasPilot ? 'Sursă' : 'Data source'}
+        >
           {detail.dataSource
             ? sourceText(detail.dataSource.name)
             : NOT_PROVIDED}
@@ -441,7 +489,10 @@ function ProvenanceSection({ detail }: { detail: MedicationProductDetail }) {
         <Definition label="Imported date">
           {sourceText(detail.generation.importedAt)}
         </Definition>
-        <Definition label="Downloaded date">
+        <Definition
+          lang={atlasPilot ? 'ro' : undefined}
+          label={atlasPilot ? 'Data descărcării' : 'Downloaded date'}
+        >
           {sourceText(detail.generation.downloadedAt)}
         </Definition>
         <Definition label="Local download age">
@@ -484,17 +535,33 @@ function ProductDetail({
       <h1 id="medication-detail-title" tabIndex={-1}>
         {sourceText(product.commercialName)}
       </h1>
+      {atlasPilot && (
+        <p className="atlas-identity" lang="ro">
+          {fieldText(product.strengthText)}
+          {detail.dosageForm &&
+            ` · ${sourceText(detail.dosageForm.originalSourceText)}`}
+          <br />
+          DCI: {fieldText(product.originalDciText)}
+        </p>
+      )}
       {isFavorite !== null && (
         <button
           className="favorite-toggle"
           type="button"
           aria-pressed={isFavorite}
+          lang={atlasPilot ? 'ro' : undefined}
           disabled={favoriteBusy}
           onClick={onToggleFavorite}
         >
-          Favorite
+          {atlasPilot ? 'Medicament favorit' : 'Favorite'}
           <span aria-hidden="true">
-            {isFavorite ? ' · Saved' : ' · Not saved'}
+            {atlasPilot
+              ? isFavorite
+                ? ' · Salvat'
+                : ' · Nesalvat'
+              : isFavorite
+                ? ' · Saved'
+                : ' · Not saved'}
           </span>
         </button>
       )}
@@ -709,7 +776,11 @@ export function MedicationDetailPage({
   return (
     <section
       ref={page}
-      className="medication-detail-page"
+      className={
+        atlasPilot
+          ? 'medication-detail-page atlas-pilot'
+          : 'medication-detail-page'
+      }
       aria-labelledby="medication-detail-title"
       aria-busy={pageState.status === 'loading'}
       data-testid="medication-detail-page"
