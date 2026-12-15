@@ -548,7 +548,7 @@ it('disambiguates colliding commercial names with product ID metadata and unique
   );
 });
 
-it('offers a search-alternatives link for removed favorites without remapping product IDs', async () => {
+it('offers a neutral catalogue search for removed favorites without remapping product IDs', async () => {
   renderPage([
     favorite(
       'SP-REMOVED',
@@ -560,7 +560,7 @@ it('offers a search-alternatives link for removed favorites without remapping pr
 
   expect(await screen.findByText('Removed on 2026-10-03.')).toBeVisible();
   const searchLink = screen.getByRole('link', {
-    name: 'Search alternatives',
+    name: 'Search catalogue',
   });
   expect(searchLink).toHaveAttribute('href', '/search?q=Placebex%20500%20mg');
   expect(searchLink).toHaveAttribute('tabindex', '0');
@@ -569,4 +569,23 @@ it('offers a search-alternatives link for removed favorites without remapping pr
       'Listed in this dataset. Authorization is not verified here.',
     ),
   ).not.toBeInTheDocument();
+});
+
+it('distinguishes same-name favorites even when their short route suffixes match', async () => {
+  const first = favorite('SP-FIRST-SAME-SUFFIX', 'Fictivol', 'available');
+  const second = favorite('SP-OTHER-SAME-SUFFIX', 'Fictivol', 'available');
+  expect(medicationPath(first.productId).slice(-8)).toBe(
+    medicationPath(second.productId).slice(-8),
+  );
+  renderPage([first, second]);
+
+  const links = await screen.findAllByRole('link', { name: /^Fictivol \(ID / });
+  expect(links).toHaveLength(2);
+  expect(links[0]?.getAttribute('aria-label')).not.toBe(
+    links[1]?.getAttribute('aria-label'),
+  );
+  expect(links.map((link) => link.getAttribute('href'))).toEqual([
+    medicationPath(first.productId),
+    medicationPath(second.productId),
+  ]);
 });

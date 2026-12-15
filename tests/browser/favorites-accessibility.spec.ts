@@ -348,7 +348,7 @@ async function seedCollidingAndRemovedFavorites(
   });
 }
 
-test('disambiguates colliding favorites, links removed alternatives, and prioritizes detail clinical summary', async ({
+test('disambiguates colliding favorites, links removed entries to catalogue search, and prioritizes detail clinical summary', async ({
   page,
 }) => {
   const server = await productionServer();
@@ -372,12 +372,12 @@ test('disambiguates colliding favorites, links removed alternatives, and priorit
       }),
     ).toHaveCount(2);
 
-    const alternativesLink = page.getByRole('link', {
-      name: 'Search alternatives',
+    const catalogueSearchLink = page.getByRole('link', {
+      name: 'Search catalogue',
       exact: true,
     });
-    await expect(alternativesLink).toBeVisible();
-    await expect(alternativesLink).toHaveAttribute(
+    await expect(catalogueSearchLink).toBeVisible();
+    await expect(catalogueSearchLink).toHaveAttribute(
       'href',
       '/search?q=Fictivol%20alpha',
     );
