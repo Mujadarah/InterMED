@@ -112,6 +112,12 @@ export default defineConfig(({ mode }) => {
       ? SHELL_TEST_API_ORIGIN
       : undefined;
   return {
+    define: {
+      __INTERMED_ATLAS__: JSON.stringify(
+        mode === 'shell-test-anmdmr' &&
+          process.env['INTERMED_SHELL_TEST_ATLAS'] === '1',
+      ),
+    },
     plugins: [
       react(),
       shellBuild(mode),

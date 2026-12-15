@@ -1,3 +1,4 @@
+import { atlasPilot } from './atlas-pilot';
 import { medicationPath } from './medication-path';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -66,15 +67,15 @@ function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
   return (
     <dl className="search-result-details">
       <div>
-        <dt>Active ingredient(s)</dt>
+        <dt>{atlasPilot ? 'DCI' : 'Active ingredient(s)'}</dt>
         <dd>{row.ingredients}</dd>
       </div>
       <div>
-        <dt>Strength</dt>
+        <dt>{atlasPilot ? 'Concentrație' : 'Strength'}</dt>
         <dd>{row.strength}</dd>
       </div>
       <div>
-        <dt>Dosage form</dt>
+        <dt>{atlasPilot ? 'Formă farmaceutică' : 'Dosage form'}</dt>
         <dd>{row.dosageForm}</dd>
       </div>
       <div>
@@ -82,11 +83,11 @@ function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
         <dd>{row.cim}</dd>
       </div>
       <div>
-        <dt>Pack/presentation</dt>
+        <dt>{atlasPilot ? 'Ambalaj' : 'Pack/presentation'}</dt>
         <dd>{row.pack}</dd>
       </div>
       <div>
-        <dt>Route</dt>
+        <dt>{atlasPilot ? 'Cale de administrare' : 'Route'}</dt>
         <dd>{row.route}</dd>
       </div>
       <div>
@@ -469,7 +470,11 @@ export function MedicationSearchPage({
 
   return (
     <section
-      className="medication-search-page"
+      className={
+        atlasPilot
+          ? 'medication-search-page atlas-pilot'
+          : 'medication-search-page'
+      }
       aria-labelledby="medication-search-title"
       data-testid="medication-search-page"
       data-search-revision={
@@ -482,11 +487,12 @@ export function MedicationSearchPage({
       data-search-duration-ms={result?.searchDurationMilliseconds ?? 0}
     >
       <h1 id="medication-search-title" ref={headingRef} tabIndex={-1}>
-        Local medication search
+        {atlasPilot ? 'Medicamente' : 'Local medication search'}
       </h1>
       <p className="lead">
-        Search candidates from the dataset stored in this browser. This is a
-        development feature and does not support care decisions.
+        {atlasPilot
+          ? 'Căutare în catalogul local. Funcție de test, nu pentru decizii clinice.'
+          : 'Search candidates from the dataset stored in this browser. This is a development feature and does not support care decisions.'}
       </p>
 
       {generation && (
@@ -525,8 +531,9 @@ export function MedicationSearchPage({
       )}
       <div className="search-control">
         <label htmlFor="local-medication-search">
-          Search local medications by name, active ingredient, ATC code, CIM
-          code, or manufacturer
+          {atlasPilot
+            ? 'Caută în index: denumire, DCI, ATC, CIM sau producător'
+            : 'Search local medications by name, active ingredient, ATC code, CIM code, or manufacturer'}
         </label>
         <input
           id="local-medication-search"
