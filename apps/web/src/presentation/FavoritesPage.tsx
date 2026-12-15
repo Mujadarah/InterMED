@@ -7,56 +7,52 @@ import type {
   PreferencesService,
 } from '../application/preferences';
 import { ConfirmationDialog } from './ConfirmationDialog';
-
-function removedDate(removedAt: string | null): string {
-  if (!removedAt) return 'Removal date unavailable.';
-  const date = removedAt.slice(0, 10);
-  return `Removed on ${date}.`;
-}
+import { useRouteHeadingFocus } from './route-focus';
 
 function FavoriteRow({
   favorite,
   onRemove,
 }: {
   readonly favorite: FavoriteListItem;
-  readonly onRemove: (favorite: FavoriteListItem) => void;
+  readonly onRemove: (
+    favorite: FavoriteListItem,
+    button: HTMLButtonElement,
+  ) => void;
 }) {
-  const available = favorite.status === 'available';
-  const href = medicationPath(favorite.productId);
+  const { status, lastKnownDisplayName: name } = favorite;
   return (
     <li className="favorite-entry">
       <div className="favorite-entry-copy">
-        {available ? (
-          <Link to={href} tabIndex={0}>
-            {favorite.lastKnownDisplayName}
+        {status === 'available' ? (
+          <Link to={medicationPath(favorite.productId)} tabIndex={0}>
+            {name}
           </Link>
         ) : (
-          <span className="favorite-name">{favorite.lastKnownDisplayName}</span>
+          <span className="favorite-name">{name}</span>
         )}
-        {available && (
+        {status === 'available' && (
           <p>Listed in this dataset. Authorization is not verified here.</p>
         )}
-        {favorite.status === 'removed' && (
+        {status === 'removed' && (
           <>
             <p>No longer in the active dataset.</p>
-            <p>{removedDate(favorite.removedAt)}</p>
+            <p>
+              {favorite.removedAt
+                ? `Removed on ${favorite.removedAt.slice(0, 10)}.`
+                : 'Removal date unavailable.'}
+            </p>
           </>
         )}
-        {favorite.status === 'unresolved' && (
+        {status === 'not-checkable' && <p>Status: Not checkable.</p>}
+        {(status === 'unresolved' || status === 'not-checkable') && (
           <p>Could not be checked against the active dataset.</p>
-        )}
-        {favorite.status === 'not-checkable' && (
-          <>
-            <p>Status: Not checkable.</p>
-            <p>Could not be checked against the active dataset.</p>
-          </>
         )}
       </div>
       <button
         className="favorite-remove"
         type="button"
-        aria-label={`Remove ${favorite.lastKnownDisplayName} from favorites`}
-        onClick={() => onRemove(favorite)}
+        aria-label={`Remove ${name} from favorites`}
+        onClick={(event) => onRemove(favorite, event.currentTarget)}
       >
         Remove
       </button>
@@ -84,11 +80,14 @@ export function FavoritesPage({
   readonly preferences: PreferencesService;
 }) {
   const state = useSyncExternalStore(dataset.subscribe, dataset.getState);
+  useRouteHeadingFocus();
   const generation = 'generation' in state ? state.generation : null;
   const generationId = generation?.generationId ?? null;
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const fallbackFocusRef = useRef<HTMLElement | null>(null);
   const [load, setLoad] = useState<FavoritesLoad | null>(null);
   const [removing, setRemoving] = useState<FavoriteListItem | null>(null);
+  const [status, setStatus] = useState('');
   const [actionError, setActionError] = useState('');
   const currentLoad = load?.generationId === generationId ? load : null;
   const favorites =
@@ -109,22 +108,32 @@ export function FavoritesPage({
     };
   }, [generationId, preferences]);
 
+  function startRemove(favorite: FavoriteListItem, button: HTMLButtonElement) {
+    const row = button.parentElement;
+    fallbackFocusRef.current =
+      (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector(
+        'button',
+      ) ?? headingRef.current;
+    setRemoving(favorite);
+  }
+
   async function confirmRemove(favorite: FavoriteListItem) {
     setActionError('');
+    setStatus('');
     try {
       await preferences.removeFavorite(favorite.productId);
+      const next =
+        favorites?.filter((item) => item.productId !== favorite.productId) ??
+        [];
       setLoad((current) =>
-        current?.status === 'ready'
-          ? {
-              ...current,
-              entries: current.entries.filter(
-                (item) => item.productId !== favorite.productId,
-              ),
-            }
-          : current,
+        current?.status === 'ready' ? { ...current, entries: next } : current,
+      );
+      setStatus(
+        `Removed ${favorite.lastKnownDisplayName} from favorites.${next.length === 0 ? ' No favorites remaining.' : ''}`,
       );
       setRemoving(null);
     } catch {
+      setStatus('');
       setRemoving(null);
       setActionError(
         'Favorite could not be removed. Your previous state is unchanged.',
@@ -143,6 +152,9 @@ export function FavoritesPage({
           No active dataset is available. Favorites are not checkable.
         </p>
       )}
+      <p className="preferences-status" role="status" aria-live="polite">
+        {status}
+      </p>
       {actionError && <p role="alert">{actionError}</p>}
       {currentLoad === null && <p role="status">Reading local favorites.</p>}
       {currentLoad?.status === 'error' && (
@@ -162,7 +174,7 @@ export function FavoritesPage({
             <FavoriteRow
               key={favorite.productId}
               favorite={favorite}
-              onRemove={setRemoving}
+              onRemove={startRemove}
             />
           ))}
         </ul>
@@ -172,7 +184,7 @@ export function FavoritesPage({
           title="Remove favorite?"
           message={`Remove ${removing.lastKnownDisplayName} from this browser's favorites?`}
           confirmLabel="Remove favorite"
-          fallbackFocusRef={headingRef}
+          fallbackFocusRef={fallbackFocusRef}
           onCancel={() => setRemoving(null)}
           onConfirm={() => confirmRemove(removing)}
         />

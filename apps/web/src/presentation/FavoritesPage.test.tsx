@@ -223,3 +223,154 @@ it('shows an honest empty state', async () => {
     screen.getByRole('link', { name: 'Search local medications' }),
   ).toHaveAttribute('href', '/search');
 });
+
+async function confirmRemovalInDialog(
+  user: ReturnType<typeof userEvent.setup>,
+  displayName: string,
+) {
+  const removeButton = screen.getByRole('button', {
+    name: `Remove ${displayName} from favorites`,
+  });
+  await user.click(removeButton);
+  const dialog = screen.getByRole('alertdialog', { name: 'Remove favorite?' });
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Remove favorite' }),
+  );
+}
+
+it('moves focus deterministically across first, middle, last, and last-remaining removals with polite status announcements', async () => {
+  const user = userEvent.setup();
+  let items = [
+    favorite('SP-FICTIVOL', 'Fictivol alpha', 'available'),
+    favorite('SP-PLACEBEX', 'Placebex alpha', 'available'),
+    favorite('SP-SYNTHETICA', 'Synthetica alpha', 'available'),
+    favorite('SP-IMAGIVOL', 'Imagivol alpha', 'available'),
+  ];
+  const removeFavorite = vi.fn(async (id: FavoriteEntry['productId']) => {
+    items = items.filter((item) => item.productId !== id);
+  });
+  const { container } = render(
+    <MemoryRouter>
+      <FavoritesPage
+        dataset={dataset(ready)}
+        preferences={preferences({
+          listFavorites: async () => items,
+          removeFavorite,
+        })}
+      />
+    </MemoryRouter>,
+  );
+
+  // Live region must be persistently mounted before any removal occurs.
+  const statusRegion = container.querySelector<HTMLElement>(
+    'p.preferences-status[role="status"][aria-live="polite"]',
+  );
+  expect(statusRegion).not.toBeNull();
+  expect(statusRegion).toHaveTextContent('');
+  expect(
+    await screen.findByRole('button', {
+      name: 'Remove Fictivol alpha from favorites',
+    }),
+  ).toBeVisible();
+
+  // Remove first item -> focus moves to next remaining item (Placebex alpha).
+  await confirmRemovalInDialog(user, 'Fictivol alpha');
+  expect(
+    screen.getByRole('button', {
+      name: 'Remove Placebex alpha from favorites',
+    }),
+  ).toHaveFocus();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Fictivol alpha from favorites.',
+  );
+
+  // Remove middle item (Synthetica alpha) -> focus moves to next remaining item (Imagivol alpha).
+  await confirmRemovalInDialog(user, 'Synthetica alpha');
+  expect(
+    screen.getByRole('button', {
+      name: 'Remove Imagivol alpha from favorites',
+    }),
+  ).toHaveFocus();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Synthetica alpha from favorites.',
+  );
+
+  // Remove last item (Imagivol alpha) -> focus moves to previous remaining item (Placebex alpha).
+  await confirmRemovalInDialog(user, 'Imagivol alpha');
+  expect(
+    screen.getByRole('button', {
+      name: 'Remove Placebex alpha from favorites',
+    }),
+  ).toHaveFocus();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Imagivol alpha from favorites.',
+  );
+
+  // Remove last remaining item -> focus moves to Favorites heading and announces empty state.
+  await confirmRemovalInDialog(user, 'Placebex alpha');
+  expect(await screen.findByText('No favorites yet.')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Favorites' })).toHaveFocus();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Placebex alpha from favorites. No favorites remaining.',
+  );
+});
+
+it('preserves focus and avoids stale status announcements on cancel and removal failure', async () => {
+  const user = userEvent.setup();
+  let items = [
+    favorite('SP-FICTIVOL', 'Fictivol alpha', 'available'),
+    favorite('SP-PLACEBEX', 'Placebex alpha', 'available'),
+  ];
+  let shouldFail = false;
+  const removeFavorite = vi.fn(async (id: FavoriteEntry['productId']) => {
+    if (shouldFail) throw new Error('Synthetic removal failure');
+    items = items.filter((item) => item.productId !== id);
+  });
+  const { container } = render(
+    <MemoryRouter>
+      <FavoritesPage
+        dataset={dataset(ready)}
+        preferences={preferences({
+          listFavorites: async () => items,
+          removeFavorite,
+        })}
+      />
+    </MemoryRouter>,
+  );
+
+  const statusRegion = container.querySelector<HTMLElement>(
+    'p.preferences-status[role="status"][aria-live="polite"]',
+  );
+  expect(statusRegion).not.toBeNull();
+
+  const firstRemove = await screen.findByRole('button', {
+    name: 'Remove Fictivol alpha from favorites',
+  });
+  await user.click(firstRemove);
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Cancel',
+    }),
+  );
+  expect(firstRemove).toHaveFocus();
+  expect(statusRegion).toHaveTextContent('');
+
+  // First removal succeeds, populating the live region and moving focus to Placebex alpha.
+  await confirmRemovalInDialog(user, 'Fictivol alpha');
+  const secondRemove = screen.getByRole('button', {
+    name: 'Remove Placebex alpha from favorites',
+  });
+  expect(secondRemove).toHaveFocus();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Fictivol alpha from favorites.',
+  );
+
+  // Second removal fails: focus stays on Placebex alpha's Remove button, alert is shown, and stale status is cleared.
+  shouldFail = true;
+  await confirmRemovalInDialog(user, 'Placebex alpha');
+  expect(secondRemove).toHaveFocus();
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Favorite could not be removed. Your previous state is unchanged.',
+  );
+  expect(statusRegion).toHaveTextContent('');
+});
