@@ -247,3 +247,26 @@ it('reacts to controller notifications and unsubscribes on unmount', () => {
   view.unmount();
   expect(listeners.size).toBe(0);
 });
+
+it('describes hosted Shell Test as local search with online catalogue updates', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    render(
+      <ShellStatus
+        shell={controller({
+          availability: 'ready',
+          update: 'none',
+          canInstall: false,
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(/catalogue updates can be checked online/),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/No cloud medication service is enabled/),
+    ).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

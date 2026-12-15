@@ -42,6 +42,7 @@ import { createServices } from './application/services';
 import { App } from './presentation/App';
 import {
   formatDocumentTitle,
+  shellEnvironmentLabel,
   useDocumentTitle,
 } from './presentation/route-title';
 import { parseConfig } from './config';
@@ -254,7 +255,9 @@ function ConfigurationError() {
   useDocumentTitle(formatDocumentTitle('Configuration unavailable'));
   return (
     <div className="shell">
-      <p className="development-notice">Development · Not for clinical use</p>
+      <p className="development-notice">
+        {shellEnvironmentLabel()} · Not for clinical use
+      </p>
       <main>
         <div role="alert">
           <h1>Configuration unavailable</h1>

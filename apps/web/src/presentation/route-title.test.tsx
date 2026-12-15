@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import {
   formatDocumentTitle,
   resolveRouteTitle,
@@ -52,4 +52,19 @@ it('writes document.title when the hook title changes', () => {
 
   rerender(<Harness title="Calculators · InterMED · Development" />);
   expect(document.title).toBe('Calculators · InterMED · Development');
+});
+
+it('labels only the hosted ANMDMR build Shell Test', () => {
+  try {
+    vi.stubEnv('MODE', 'shell-test-anmdmr');
+    expect(resolveRouteTitle('/search')).toBe(
+      'Medication search · InterMED · Shell Test',
+    );
+    vi.stubEnv('MODE', 'shell-test-catalogue');
+    expect(resolveRouteTitle('/search')).toBe(
+      'Medication search · InterMED · Development',
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

@@ -20,6 +20,8 @@ import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
 import {
   formatDocumentTitle,
+  isHostedCatalogueShellTest,
+  shellEnvironmentLabel,
   resolveRouteTitle,
   useDocumentTitle,
 } from './route-title';
@@ -232,7 +234,9 @@ export function App({
         >
           InterMED
         </Link>
-        <p className="development-notice">Development · Not for clinical use</p>
+        <p className="development-notice">
+          {shellEnvironmentLabel()} · Not for clinical use
+        </p>
         <nav aria-label="Main navigation">
           <NavLink to="/" end tabIndex={0}>
             Overview
@@ -482,8 +486,9 @@ export function App({
       </main>
       <footer>
         <p>
-          InterMED is pre-release software. No patient data, clinical datasets
-          or cloud services are used in this build.
+          {isHostedCatalogueShellTest()
+            ? 'InterMED is pre-release software. Online catalogue updates use Appwrite. No patient data is used in this build.'
+            : 'InterMED is pre-release software. No patient data, clinical datasets or cloud services are used in this build.'}
         </p>
       </footer>
     </div>

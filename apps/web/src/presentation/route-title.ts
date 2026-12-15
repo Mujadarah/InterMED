@@ -1,7 +1,13 @@
 import { useEffect } from 'react';
 import { matchPath } from 'react-router';
 
-const SITE_TITLE_SUFFIX = 'InterMED · Development';
+export function isHostedCatalogueShellTest(): boolean {
+  return import.meta.env.MODE === 'shell-test-anmdmr';
+}
+
+export function shellEnvironmentLabel(): string {
+  return isHostedCatalogueShellTest() ? 'Shell Test' : 'Development';
+}
 
 const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
   ...(import.meta.env.MODE === 'clinical-preview'
@@ -23,7 +29,8 @@ const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
  */
 export function formatDocumentTitle(pageTitle: string): string {
   const trimmed = pageTitle.trim();
-  return trimmed ? `${trimmed} · ${SITE_TITLE_SUFFIX}` : SITE_TITLE_SUFFIX;
+  const suffix = `InterMED · ${shellEnvironmentLabel()}`;
+  return trimmed ? `${trimmed} · ${suffix}` : suffix;
 }
 
 /**
