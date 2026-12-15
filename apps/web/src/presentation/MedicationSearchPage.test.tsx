@@ -1394,3 +1394,63 @@ it.each([
     expect(screen.getByRole('link', { name: 'Dataset status' })).toBeVisible();
   },
 );
+
+it('distinguishes InterMED publication date from device download time and notes offline usability on /search in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    renderPage(
+      {
+        status: 'ready',
+        generation: {
+          ...generation,
+          publishedAt: '2026-10-01T00:00:00.000Z',
+        },
+      },
+      { search: vi.fn(async () => response([])) },
+    );
+    expect(
+      screen.getByText('Dataset version').nextElementSibling,
+    ).toHaveTextContent(generation.version);
+    expect(
+      screen.getByText('InterMED published date').nextElementSibling,
+    ).toHaveTextContent('2026-10-01T00:00:00.000Z');
+    expect(
+      screen.getByText('Downloaded on this device').nextElementSibling,
+    ).toHaveTextContent(/2026-10-02T07:30:00\.000Z/);
+    expect(
+      screen.getByText('Offline availability').nextElementSibling,
+    ).toHaveTextContent('Saved on this device — usable offline');
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('shows InterMED published date as unavailable on /search when publishedAt is null in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    renderPage(
+      {
+        status: 'update-failed',
+        reason: 'bundle-unavailable',
+        generation: { ...generation, publishedAt: null },
+      },
+      { search: vi.fn(async () => response([])) },
+    );
+    const publishedDateValue = screen.getByText(
+      'InterMED published date',
+    ).nextElementSibling;
+    expect(publishedDateValue).toHaveTextContent('Not available');
+    expect(publishedDateValue).not.toHaveTextContent(generation.downloadedAt);
+    expect(publishedDateValue).not.toHaveTextContent(generation.importedAt);
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /The catalogue update failed\. The saved catalogue remains usable offline\./,
+      ),
+    ).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('alert')).toHaveTextContent(/usable offline/i);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

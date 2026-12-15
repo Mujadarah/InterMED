@@ -16,7 +16,7 @@ import type {
   MedicationSearchResponse,
   MedicationSearchService,
 } from '../application/medication-search';
-import { datasetAgeText } from './dataset-age';
+import { datasetAgeText, intermedPublishedAt } from './dataset-age';
 import {
   datasetFailureAlertText,
   datasetTransferBusy,
@@ -190,6 +190,71 @@ function SearchResult({
       </h2>
       <SearchResultDetails row={row} />
     </li>
+  );
+}
+
+function SearchDatasetMeta({
+  generation,
+}: {
+  generation: LocalDatasetGeneration;
+}) {
+  if (atlasPilot || import.meta.env.MODE === 'shell-test-anmdmr') {
+    const publishedDate = intermedPublishedAt(generation.publishedAt);
+    return (
+      <dl className="search-dataset-meta">
+        <div>
+          <dt lang={atlasPilot ? 'ro' : undefined}>
+            {atlasPilot ? 'Versiunea catalogului' : 'Dataset version'}
+          </dt>
+          <dd>{generation.version}</dd>
+        </div>
+        <div>
+          <dt lang={atlasPilot ? 'ro' : undefined}>
+            {atlasPilot
+              ? 'Data publicării InterMED'
+              : 'InterMED published date'}
+          </dt>
+          <dd lang={atlasPilot && !publishedDate ? 'ro' : undefined}>
+            {publishedDate ?? (atlasPilot ? 'Indisponibilă' : 'Not available')}
+          </dd>
+        </div>
+        <div>
+          <dt lang={atlasPilot ? 'ro' : undefined}>
+            {atlasPilot
+              ? 'Descărcat pe acest dispozitiv'
+              : 'Downloaded on this device'}
+          </dt>
+          <dd>
+            {generation.downloadedAt} ({datasetAgeText(generation.downloadedAt)}
+            )
+          </dd>
+        </div>
+        <div>
+          <dt lang={atlasPilot ? 'ro' : undefined}>
+            {atlasPilot ? 'Disponibilitate offline' : 'Offline availability'}
+          </dt>
+          <dd lang={atlasPilot ? 'ro' : undefined}>
+            {atlasPilot
+              ? 'Salvat pe acest dispozitiv — utilizabil offline'
+              : 'Saved on this device — usable offline'}
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+  return (
+    <dl className="search-dataset-meta">
+      <div>
+        <dt>Active dataset version</dt>
+        <dd>{generation.version}</dd>
+      </div>
+      <div>
+        <dt>Downloaded</dt>
+        <dd>
+          {generation.downloadedAt} ({datasetAgeText(generation.downloadedAt)})
+        </dd>
+      </div>
+    </dl>
   );
 }
 
@@ -512,19 +577,7 @@ export function MedicationSearchPage({
 
       {generation && (
         <>
-          <dl className="search-dataset-meta">
-            <div>
-              <dt>Active dataset version</dt>
-              <dd>{generation.version}</dd>
-            </div>
-            <div>
-              <dt>Downloaded</dt>
-              <dd>
-                {generation.downloadedAt} (
-                {datasetAgeText(generation.downloadedAt)})
-              </dd>
-            </div>
-          </dl>
+          <SearchDatasetMeta generation={generation} />
           {generation.synthetic && (
             <p className="synthetic-label">
               Synthetic development data — not for clinical use.

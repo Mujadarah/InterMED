@@ -595,3 +595,151 @@ it('persists the same polite status region node across ready -> update-failed ->
   );
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
+
+it('distinguishes InterMED publication date from device download time and notes offline usability in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    render(<DatasetStatus dataset={source({ status: 'ready', generation })} />);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /saved medication catalogue is active on this device and usable offline/i,
+    );
+    const terms = Array.from(document.querySelectorAll('dt')).map((dt) => [
+      dt.textContent,
+      dt.nextElementSibling?.textContent,
+    ]);
+    expect(terms).toEqual(
+      expect.arrayContaining([
+        ['Dataset version', 'synthetic-beta'],
+        ['InterMED published date', '2026-10-01T00:00:00.000Z'],
+        ['Downloaded', '2026-10-02T07:30:00.000Z'],
+        ['Offline availability', 'Saved on this device — usable offline'],
+      ]),
+    );
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Downloaded on this device').nextElementSibling
+        ?.textContent,
+    ).toMatch(/ago|today/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each([
+  ['null', null],
+  ['blank', '   '],
+  ['unparseable', 'not-a-valid-date'],
+] as const)(
+  'does not infer InterMED publication date from download or import timestamps when publishedAt is %s',
+  (_label, publishedAt) => {
+    vi.stubEnv('MODE', 'shell-test-anmdmr');
+    try {
+      render(
+        <DatasetStatus
+          dataset={source({
+            status: 'ready',
+            generation: { ...generation, publishedAt },
+          })}
+        />,
+      );
+      const publishedDateTerm = screen.getByText('InterMED published date');
+      expect(publishedDateTerm.nextElementSibling).toHaveTextContent(
+        'Not available',
+      );
+      expect(publishedDateTerm.nextElementSibling).not.toHaveTextContent(
+        generation.downloadedAt,
+      );
+      expect(publishedDateTerm.nextElementSibling).not.toHaveTextContent(
+        generation.importedAt,
+      );
+      expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it.each([
+  [
+    'checking with saved catalogue',
+    { status: 'checking', generation } as DatasetUpdateState,
+    'status',
+  ],
+  [
+    'update-available with saved catalogue',
+    {
+      status: 'update-available',
+      generation,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: '2026-10-05T00:00:00.000Z',
+      },
+    } as DatasetUpdateState,
+    'status',
+  ],
+  [
+    'downloading with saved catalogue',
+    {
+      status: 'downloading',
+      generation,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+    'status',
+  ],
+  [
+    'staging with saved catalogue',
+    {
+      status: 'staging',
+      generation,
+      candidate: {
+        generationId: 'dv\u001fsource.synthetic\u001fsynthetic-gamma',
+        version: 'synthetic-gamma',
+        publishedAt: null,
+      },
+    } as DatasetUpdateState,
+    'status',
+  ],
+  [
+    'update-failed with saved catalogue',
+    {
+      status: 'update-failed',
+      reason: 'bundle-unavailable',
+      generation,
+    } as DatasetUpdateState,
+    'alert',
+  ],
+  [
+    'storage-quota with saved catalogue',
+    { status: 'storage-quota', generation } as DatasetUpdateState,
+    'alert',
+  ],
+] as const)(
+  'makes clear the saved catalogue stays usable offline during %s in hosted Shell Test',
+  (_label, state, regionRole) => {
+    vi.stubEnv('MODE', 'shell-test-anmdmr');
+    try {
+      render(<DatasetStatus dataset={source(state)} />);
+      expect(screen.getByRole(regionRole)).toHaveTextContent(/usable offline/i);
+      expect(
+        screen.getByText('Offline availability').nextElementSibling,
+      ).toHaveTextContent('Saved on this device — usable offline');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
+
+it('does not claim offline usability when no catalogue is saved in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    render(<DatasetStatus dataset={source({ status: 'never-downloaded' })} />);
+    expect(screen.queryByText(/usable offline/i)).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
