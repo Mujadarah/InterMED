@@ -83,6 +83,14 @@ function helpText(input: FormulaInputDefinition): string {
   return `Enter the ${name ?? input.label} as a number, without patient identifiers.${name ? ` ${DECIMAL_ENTRY_HINT}` : ''}`;
 }
 
+function defaultUnit(
+  input: Exclude<FormulaInputDefinition, { kind: 'category' }>,
+) {
+  return input.id === 'height' && input.allowedUnits.includes('cm')
+    ? 'cm'
+    : input.canonicalUnit;
+}
+
 function runCalculation(
   definition: FormulaDefinition,
   rawValues: Readonly<Record<string, string>>,
@@ -112,7 +120,7 @@ function runCalculation(
     if (parsed.kind === 'valid') {
       inputs[input.id] = {
         value: parsed.value,
-        unit: units[input.id] ?? input.canonicalUnit,
+        unit: units[input.id] ?? defaultUnit(input),
       };
     } else {
       if (parsed.kind !== 'invalid-number') {
@@ -120,7 +128,7 @@ function runCalculation(
       }
       inputs[input.id] = {
         value: Number.NaN,
-        unit: units[input.id] ?? input.canonicalUnit,
+        unit: units[input.id] ?? defaultUnit(input),
       };
     }
   }
@@ -130,10 +138,33 @@ function runCalculation(
     inputs,
     ...(confirmedChecks.length > 0 ? { confirmedChecks } : {}),
   });
-  if (result.status === 'invalid-input' && parseErrorMessages.size > 0) {
+  if (result.status === 'invalid-input') {
+    const height = inputs.height;
+    const heightDefinition = definition.inputs.find(
+      (input) => input.id === 'height',
+    );
+    const cm =
+      heightDefinition?.kind !== 'category'
+        ? heightDefinition?.plausibleRangeByUnit.cm
+        : undefined;
     return {
       ...result,
       errors: result.errors.map((error) => {
+        if (
+          error.inputId === 'height' &&
+          error.code === 'out-of-range' &&
+          height &&
+          'unit' in height &&
+          height.unit === 'm' &&
+          cm &&
+          height.value >= cm.min &&
+          height.value <= cm.max
+        ) {
+          return {
+            ...error,
+            message: `${error.message} If you entered centimetres, switch Height unit to cm.`,
+          };
+        }
         if (error.code !== 'invalid-value') return error;
         const formatMessage = parseErrorMessages.get(error.inputId);
         return formatMessage ? { ...error, message: formatMessage } : error;
@@ -240,7 +271,7 @@ export function CalculatorsPage() {
     if (next === calculatorId) return;
     // Never reinterpret an entered value under a different unit. The rule
     // applies per input id across calculators: an empty field takes the next
-    // calculator's canonical unit; an entered value keeps its unit when the
+    // calculator's default unit; an entered value keeps its unit when the
     // next calculator declares the same input id and accepts the unit, and is
     // cleared otherwise. Values for inputs the next calculator does not have
     // are cleared so they cannot leak into another calculator. The previous
@@ -262,10 +293,10 @@ export function CalculatorsPage() {
       const unit =
         units[input.id] ??
         (current && current.kind !== 'category'
-          ? current.canonicalUnit
-          : input.canonicalUnit);
+          ? defaultUnit(current)
+          : defaultUnit(input));
       if (raw.trim() === '' || !input.allowedUnits.includes(unit)) {
-        nextUnits[input.id] = input.canonicalUnit;
+        nextUnits[input.id] = defaultUnit(input);
         continue;
       }
       nextRaw[input.id] = raw;
@@ -403,7 +434,7 @@ export function CalculatorsPage() {
             }
             const unitId = `${fieldId}-unit`;
             const raw = rawValues[input.id] ?? '';
-            const unit = units[input.id] ?? input.canonicalUnit;
+            const unit = units[input.id] ?? defaultUnit(input);
             const isUnitError =
               result?.status === 'unit-error' && Boolean(inputErrors);
             const hasUnits = input.allowedUnits.length > 1;

@@ -42,12 +42,6 @@ async function calculate(
   await user.click(screen.getByRole('button', { name: 'Calculate' }));
 }
 
-async function useCentimetres(user: ReturnType<typeof userEvent.setup>) {
-  // BMI normalizes height to metres; entering centimetre values like 175
-  // needs the cm unit selected first.
-  await user.selectOptions(screen.getByLabelText('Height unit'), 'cm');
-}
-
 it('calculates a normal BMI and always shows the review badge and limitations', async () => {
   const user = userEvent.setup();
   renderPage();
@@ -63,7 +57,6 @@ it('calculates a normal BMI and always shows the review badge and limitations', 
     }),
   ).toBeVisible();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '70', height: '175', age: '30' });
 
   expect(screen.getByText('Result: 22.9 kg/m²')).toBeVisible();
@@ -73,7 +66,6 @@ it('calculates a normal BMI and always shows the review badge and limitations', 
 it('uses an unambiguous decimal comma without changing the displayed input', async () => {
   const user = userEvent.setup();
   renderPage();
-  await useCentimetres(user);
   await calculate(user, { weight: '70,5', height: '175', age: '30' });
   expect(screen.getByLabelText('Weight')).toHaveValue('70,5');
   expect(screen.getByText('Result: 23.0 kg/m²')).toBeVisible();
@@ -82,7 +74,6 @@ it('uses an unambiguous decimal comma without changing the displayed input', asy
 it('does not silently interpret an ambiguous comma as a decimal or thousands separator', async () => {
   const user = userEvent.setup();
   renderPage();
-  await useCentimetres(user);
   await calculate(user, { weight: '70,125', height: '175', age: '30' });
   expect(screen.getByLabelText('Weight')).toHaveAttribute(
     'aria-invalid',
@@ -96,7 +87,6 @@ it('shows the boundary note when the display crosses a WHO cutoff', async () => 
   const user = userEvent.setup();
   renderPage();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '99.84', height: '200', age: '30' });
 
   expect(screen.getByText('Result: 25.0 kg/m²')).toBeVisible();
@@ -129,6 +119,7 @@ it('keeps an entered height in its unit when switching calculators', async () =>
   renderPage();
 
   await user.type(screen.getByLabelText('Weight'), '70');
+  await user.selectOptions(screen.getByLabelText('Height unit'), 'm');
   await user.type(screen.getByLabelText('Height'), '1.75');
   await user.type(screen.getByLabelText('Age in years'), '30');
   expect(screen.getByLabelText('Height unit')).toHaveValue('m');
@@ -154,6 +145,7 @@ it('renders BSA to two decimal places for a whole-number result', async () => {
       name: 'Body surface area, Mosteller (adult estimate)',
     }),
   );
+  expect(screen.getByLabelText('Height unit')).toHaveValue('cm');
   await calculate(user, { weight: '80', height: '180', age: '30' });
 
   expect(screen.getByText('Result: 2.00 m²')).toBeVisible();
@@ -165,7 +157,6 @@ it('takes the review badge from the returned result once calculated', async () =
 
   expect(screen.getByText('Review status: CLINICALLY REVIEWED')).toBeVisible();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '70', height: '175', age: '17' });
 
   expect(
@@ -196,7 +187,6 @@ it('requires explicit confirmation before calculating unusual values', async () 
   const user = userEvent.setup();
   renderPage();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '20', height: '175', age: '30' });
 
   expect(
@@ -222,7 +212,6 @@ it('shows out-of-population for age 17 without a number', async () => {
   const user = userEvent.setup();
   renderPage();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '70', height: '175', age: '17' });
 
   expect(
@@ -734,6 +723,7 @@ it('marks unit select aria-invalid with aria-describedby and labels unit-error s
   const user = userEvent.setup();
   renderPage();
 
+  await user.selectOptions(screen.getByLabelText('Height unit'), 'm');
   await fillInputs(user, { weight: '70', height: '1.75', age: '30' });
   const weightUnitSelect = screen.getByLabelText('Weight unit');
   // Simulate an invalid/empty unit selection to exercise the unit-error branch.
@@ -844,7 +834,6 @@ it('shows explicit ambiguous-comma guidance for Weight and Serum creatinine inst
   const user = userEvent.setup();
   renderPage();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '70,125', height: '175', age: '45' });
 
   const weightInput = screen.getByLabelText('Weight');
@@ -890,7 +879,6 @@ it('shows explicit mixed-separator guidance and blocks calculation for 1.000,5',
   const user = userEvent.setup();
   renderPage();
 
-  await useCentimetres(user);
   await calculate(user, { weight: '1.000,5', height: '175', age: '45' });
 
   const weightInput = screen.getByLabelText('Weight');
@@ -915,6 +903,7 @@ it('merges format parse errors with domain out-of-range errors showing accepted 
   const user = userEvent.setup();
   renderPage();
 
+  await user.selectOptions(screen.getByLabelText('Height unit'), 'm');
   await calculate(user, { weight: '70,125', height: '175', age: '45' });
 
   const weightInput = screen.getByLabelText('Weight');
@@ -926,7 +915,7 @@ it('merges format parse errors with domain out-of-range errors showing accepted 
   const ambiguousMessage =
     'Ambiguous comma format. Use a dot before three fractional digits and omit thousands separators.';
   const heightRangeMessage =
-    'Input value is outside the plausible range for m (0.5 to 2.72 m).';
+    'Input value is outside the plausible range for m (0.5 to 2.72 m). If you entered centimetres, switch Height unit to cm.';
 
   expect(document.getElementById('calculator-weight-error')).toHaveTextContent(
     ambiguousMessage,
@@ -953,7 +942,7 @@ it('moves focus to the confirmation container on soft-check submit so Tab reache
   const user = userEvent.setup();
   renderPage();
 
-  await calculate(user, { weight: '260', height: '1.75', age: '45' });
+  await calculate(user, { weight: '260', height: '175', age: '45' });
 
   const confirmation = document.querySelector<HTMLElement>(
     '.calculator-confirmation',
