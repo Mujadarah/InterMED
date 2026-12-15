@@ -20,9 +20,10 @@ const FAILURE_TEXT: Record<DatasetUpdateFailureReason, string> = {
 };
 
 function keptText(generation: LocalDatasetGeneration | null): string {
-  return generation
-    ? 'The previously downloaded dataset is kept.'
-    : 'No medication dataset is downloaded yet.';
+  if (!generation) return 'No medication dataset is downloaded yet.';
+  return import.meta.env.MODE === 'shell-test-anmdmr'
+    ? 'The previously downloaded dataset is kept. It stays usable offline.'
+    : 'The previously downloaded dataset is kept.';
 }
 
 /** Return the accessible failure alert text for update-failed or storage-quota states. */

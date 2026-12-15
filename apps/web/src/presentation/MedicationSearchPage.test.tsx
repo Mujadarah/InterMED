@@ -1394,3 +1394,61 @@ it.each([
     expect(screen.getByRole('link', { name: 'Dataset status' })).toBeVisible();
   },
 );
+
+it('distinguishes official source date from device download time and notes offline usability on /search in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    renderPage(
+      {
+        status: 'ready',
+        generation: {
+          ...generation,
+          publishedAt: '2026-10-01T00:00:00.000Z',
+        },
+      },
+      { search: vi.fn(async () => response([])) },
+    );
+    expect(
+      screen.getByText('Official source version').nextElementSibling,
+    ).toHaveTextContent(generation.version);
+    expect(
+      screen.getByText('Official source date').nextElementSibling,
+    ).toHaveTextContent('2026-10-01T00:00:00.000Z');
+    expect(
+      screen.getByText('Downloaded on this device').nextElementSibling,
+    ).toHaveTextContent(/2026-10-02T07:30:00\.000Z/);
+    expect(
+      screen.getByText('Offline availability').nextElementSibling,
+    ).toHaveTextContent('Saved on this device — usable offline');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('shows official source date as unavailable on /search when publishedAt is null in hosted Shell Test', () => {
+  vi.stubEnv('MODE', 'shell-test-anmdmr');
+  try {
+    renderPage(
+      {
+        status: 'update-failed',
+        reason: 'bundle-unavailable',
+        generation: { ...generation, publishedAt: null },
+      },
+      { search: vi.fn(async () => response([])) },
+    );
+    const sourceDateValue = screen.getByText(
+      'Official source date',
+    ).nextElementSibling;
+    expect(sourceDateValue).toHaveTextContent('Not available from source');
+    expect(sourceDateValue).not.toHaveTextContent(generation.downloadedAt);
+    expect(sourceDateValue).not.toHaveTextContent(generation.importedAt);
+    expect(
+      screen.getByText(
+        /The catalogue update failed\. The saved catalogue remains usable offline\./,
+      ),
+    ).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('alert')).toHaveTextContent(/usable offline/i);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
