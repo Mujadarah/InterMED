@@ -78,6 +78,14 @@ function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
         <dd>{row.dosageForm}</dd>
       </div>
       <div>
+        <dt>CIM</dt>
+        <dd>{row.cim}</dd>
+      </div>
+      <div>
+        <dt>Pack/presentation</dt>
+        <dd>{row.pack}</dd>
+      </div>
+      <div>
         <dt>Route</dt>
         <dd>{row.route}</dd>
       </div>
@@ -88,14 +96,6 @@ function SearchResultDetails({ row }: { row: DisambiguatedSearchResult }) {
       <div>
         <dt>Manufacturer</dt>
         <dd>{row.manufacturer}</dd>
-      </div>
-      <div>
-        <dt>Pack/presentation</dt>
-        <dd>{row.pack}</dd>
-      </div>
-      <div>
-        <dt>CIM</dt>
-        <dd>{row.cim}</dd>
       </div>
       <div>
         <dt>Catalogue record status</dt>
@@ -145,11 +145,11 @@ function SearchResult({
         `Active ingredient(s): ${row.ingredients}`,
         `Strength: ${row.strength}`,
         `Dosage form: ${row.dosageForm}`,
+        `CIM: ${row.cim}`,
+        `Pack/presentation: ${row.pack}`,
         `Route: ${row.route}`,
         `Authorization status: ${row.authorization}`,
         `Manufacturer: ${row.manufacturer}`,
-        `Pack/presentation: ${row.pack}`,
-        `CIM: ${row.cim}`,
         `Catalogue record status: ${row.catalogueStatus}`,
         row.sourceProductIdSuffix &&
           `Source product ID: ${row.sourceProductIdSuffix}`,

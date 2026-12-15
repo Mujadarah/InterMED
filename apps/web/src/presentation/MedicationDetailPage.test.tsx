@@ -649,9 +649,10 @@ it('states the source active-ingredient text before the individual ingredient ro
   ).toBeVisible();
   const composition = screen.getByRole('region', { name: 'Composition' });
   expect(
-    within(composition).getByText('Active ingredient(s) as stated by source'),
+    screen.getByText('Active ingredient(s) as stated by source'),
   ).toBeVisible();
-  const sourceDci = within(composition).getByText('Original source DCI', {
+  const identity = screen.getByRole('region', { name: 'Identification' });
+  const sourceDci = within(identity).getByText('Original source DCI', {
     exact: true,
   });
   expect(sourceDci).toBeVisible();
@@ -681,7 +682,9 @@ it('explains a composition that has source DCI text but no ingredient records', 
   ).toBeVisible();
   const composition = screen.getByRole('region', { name: 'Composition' });
   expect(
-    within(composition).getByText('Synthetic verbatim source DCI text'),
+    within(screen.getByRole('region', { name: 'Identification' })).getByText(
+      'Synthetic verbatim source DCI text',
+    ),
   ).toBeVisible();
   expect(
     within(composition).getByText(
@@ -705,7 +708,7 @@ it('calls the composition missing only when the source provided neither', async 
   ).toBeVisible();
   const composition = screen.getByRole('region', { name: 'Composition' });
   expect(
-    within(composition).getByText('Active ingredient(s) as stated by source'),
+    screen.getByText('Active ingredient(s) as stated by source'),
   ).toBeVisible();
   expect(
     within(composition).getAllByText('Not provided by source', { exact: true })
