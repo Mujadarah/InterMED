@@ -8,7 +8,7 @@ import {
   unavailableDatasetUpdateService,
   type DatasetUpdateService,
 } from '../application/dataset-update';
-import { datasetAgeText, officialSourceDate } from './dataset-age';
+import { datasetAgeText, intermedPublishedAt } from './dataset-age';
 import { datasetFailureAlertText } from './dataset-failure';
 
 /**
@@ -136,14 +136,13 @@ function HostedDatasetMetadata({
   return (
     <dl className="status-list">
       <div>
-        <dt>Official source version</dt>
+        <dt>Dataset version</dt>
         <dd>{generation.version}</dd>
       </div>
       <div>
-        <dt>Official source date</dt>
+        <dt>InterMED published date</dt>
         <dd>
-          {officialSourceDate(generation.publishedAt) ??
-            'Not available from source'}
+          {intermedPublishedAt(generation.publishedAt) ?? 'Not available'}
         </dd>
       </div>
       <div>

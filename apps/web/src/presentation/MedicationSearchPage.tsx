@@ -16,7 +16,7 @@ import type {
   MedicationSearchResponse,
   MedicationSearchService,
 } from '../application/medication-search';
-import { datasetAgeText, officialSourceDate } from './dataset-age';
+import { datasetAgeText, intermedPublishedAt } from './dataset-age';
 import {
   datasetFailureAlertText,
   datasetTransferBusy,
@@ -199,24 +199,23 @@ function SearchDatasetMeta({
   generation: LocalDatasetGeneration;
 }) {
   if (atlasPilot || import.meta.env.MODE === 'shell-test-anmdmr') {
-    const sourceDate = officialSourceDate(generation.publishedAt);
+    const publishedDate = intermedPublishedAt(generation.publishedAt);
     return (
       <dl className="search-dataset-meta">
         <div>
           <dt lang={atlasPilot ? 'ro' : undefined}>
-            {atlasPilot ? 'Versiune sursă oficială' : 'Official source version'}
+            {atlasPilot ? 'Versiunea catalogului' : 'Dataset version'}
           </dt>
           <dd>{generation.version}</dd>
         </div>
         <div>
           <dt lang={atlasPilot ? 'ro' : undefined}>
-            {atlasPilot ? 'Data sursei oficiale' : 'Official source date'}
+            {atlasPilot
+              ? 'Data publicării InterMED'
+              : 'InterMED published date'}
           </dt>
-          <dd lang={atlasPilot && !sourceDate ? 'ro' : undefined}>
-            {sourceDate ??
-              (atlasPilot
-                ? 'Nespecificată în sursă'
-                : 'Not available from source')}
+          <dd lang={atlasPilot && !publishedDate ? 'ro' : undefined}>
+            {publishedDate ?? (atlasPilot ? 'Indisponibilă' : 'Not available')}
           </dd>
         </div>
         <div>

@@ -8,8 +8,8 @@ export function datasetAgeText(downloadedAt: string): string {
   return `${days} days ago`;
 }
 
-/** Return the trimmed official source date when parseable, or null when unavailable. */
-export function officialSourceDate(publishedAt: string | null): string | null {
+/** Return the trimmed InterMED publication timestamp when parseable, or null when unavailable. */
+export function intermedPublishedAt(publishedAt: string | null): string | null {
   if (!publishedAt) return null;
   const trimmed = publishedAt.trim();
   if (!trimmed || Number.isNaN(Date.parse(trimmed))) return null;

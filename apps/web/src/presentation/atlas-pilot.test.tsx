@@ -60,7 +60,7 @@ it('renders the Romanian Atlas search without changing download availability', (
   );
 });
 
-it('distinguishes official source version and date from device download time and notes offline usability in Atlas UI', () => {
+it('distinguishes InterMED catalogue version and publication date from device download time and notes offline usability in Atlas UI', () => {
   vi.stubEnv('MODE', 'shell-test-anmdmr');
   const state = { status: 'ready', generation: atlasGeneration } as const;
   render(
@@ -76,10 +76,10 @@ it('distinguishes official source version and date from device download time and
     </MemoryRouter>,
   );
   expect(
-    screen.getByText('Versiune sursă oficială').nextElementSibling,
+    screen.getByText('Versiunea catalogului').nextElementSibling,
   ).toHaveTextContent('synthetic-atlas-v1');
   expect(
-    screen.getByText('Data sursei oficiale').nextElementSibling,
+    screen.getByText('Data publicării InterMED').nextElementSibling,
   ).toHaveTextContent('2026-10-01T00:00:00.000Z');
   expect(
     screen.getByText('Descărcat pe acest dispozitiv').nextElementSibling,
@@ -87,9 +87,12 @@ it('distinguishes official source version and date from device download time and
   expect(
     screen.getByText('Disponibilitate offline').nextElementSibling,
   ).toHaveTextContent('Salvat pe acest dispozitiv — utilizabil offline');
+  expect(
+    screen.queryByText(/official source|surs[ăa] oficial/i),
+  ).not.toBeInTheDocument();
 });
 
-it('shows an honest missing official source date in Atlas UI without inferring from download time', () => {
+it('shows an honest missing InterMED publication date in Atlas UI without inferring from download time', () => {
   vi.stubEnv('MODE', 'shell-test-anmdmr');
   const state = {
     status: 'ready',
@@ -107,11 +110,16 @@ it('shows an honest missing official source date in Atlas UI without inferring f
       />
     </MemoryRouter>,
   );
-  const sourceDateValue = screen.getByText(
-    'Data sursei oficiale',
+  const publishedDateValue = screen.getByText(
+    'Data publicării InterMED',
   ).nextElementSibling;
-  expect(sourceDateValue).toHaveTextContent('Nespecificată în sursă');
-  expect(sourceDateValue).toHaveAttribute('lang', 'ro');
-  expect(sourceDateValue).not.toHaveTextContent(atlasGeneration.downloadedAt);
-  expect(sourceDateValue).not.toHaveTextContent(atlasGeneration.importedAt);
+  expect(publishedDateValue).toHaveTextContent('Indisponibilă');
+  expect(publishedDateValue).toHaveAttribute('lang', 'ro');
+  expect(publishedDateValue).not.toHaveTextContent(
+    atlasGeneration.downloadedAt,
+  );
+  expect(publishedDateValue).not.toHaveTextContent(atlasGeneration.importedAt);
+  expect(
+    screen.queryByText(/official source|surs[ăa] oficial/i),
+  ).not.toBeInTheDocument();
 });

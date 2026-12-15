@@ -1395,7 +1395,7 @@ it.each([
   },
 );
 
-it('distinguishes official source date from device download time and notes offline usability on /search in hosted Shell Test', () => {
+it('distinguishes InterMED publication date from device download time and notes offline usability on /search in hosted Shell Test', () => {
   vi.stubEnv('MODE', 'shell-test-anmdmr');
   try {
     renderPage(
@@ -1409,10 +1409,10 @@ it('distinguishes official source date from device download time and notes offli
       { search: vi.fn(async () => response([])) },
     );
     expect(
-      screen.getByText('Official source version').nextElementSibling,
+      screen.getByText('Dataset version').nextElementSibling,
     ).toHaveTextContent(generation.version);
     expect(
-      screen.getByText('Official source date').nextElementSibling,
+      screen.getByText('InterMED published date').nextElementSibling,
     ).toHaveTextContent('2026-10-01T00:00:00.000Z');
     expect(
       screen.getByText('Downloaded on this device').nextElementSibling,
@@ -1420,12 +1420,13 @@ it('distinguishes official source date from device download time and notes offli
     expect(
       screen.getByText('Offline availability').nextElementSibling,
     ).toHaveTextContent('Saved on this device — usable offline');
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
   } finally {
     vi.unstubAllEnvs();
   }
 });
 
-it('shows official source date as unavailable on /search when publishedAt is null in hosted Shell Test', () => {
+it('shows InterMED published date as unavailable on /search when publishedAt is null in hosted Shell Test', () => {
   vi.stubEnv('MODE', 'shell-test-anmdmr');
   try {
     renderPage(
@@ -1436,12 +1437,13 @@ it('shows official source date as unavailable on /search when publishedAt is nul
       },
       { search: vi.fn(async () => response([])) },
     );
-    const sourceDateValue = screen.getByText(
-      'Official source date',
+    const publishedDateValue = screen.getByText(
+      'InterMED published date',
     ).nextElementSibling;
-    expect(sourceDateValue).toHaveTextContent('Not available from source');
-    expect(sourceDateValue).not.toHaveTextContent(generation.downloadedAt);
-    expect(sourceDateValue).not.toHaveTextContent(generation.importedAt);
+    expect(publishedDateValue).toHaveTextContent('Not available');
+    expect(publishedDateValue).not.toHaveTextContent(generation.downloadedAt);
+    expect(publishedDateValue).not.toHaveTextContent(generation.importedAt);
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
     expect(
       screen.getByText(
         /The catalogue update failed\. The saved catalogue remains usable offline\./,

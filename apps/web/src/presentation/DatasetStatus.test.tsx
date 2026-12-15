@@ -596,7 +596,7 @@ it('persists the same polite status region node across ready -> update-failed ->
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
-it('distinguishes official source version and date from device download time and notes offline usability in hosted Shell Test', () => {
+it('distinguishes InterMED publication date from device download time and notes offline usability in hosted Shell Test', () => {
   vi.stubEnv('MODE', 'shell-test-anmdmr');
   try {
     render(<DatasetStatus dataset={source({ status: 'ready', generation })} />);
@@ -609,12 +609,13 @@ it('distinguishes official source version and date from device download time and
     ]);
     expect(terms).toEqual(
       expect.arrayContaining([
-        ['Official source version', 'synthetic-beta'],
-        ['Official source date', '2026-10-01T00:00:00.000Z'],
+        ['Dataset version', 'synthetic-beta'],
+        ['InterMED published date', '2026-10-01T00:00:00.000Z'],
         ['Downloaded', '2026-10-02T07:30:00.000Z'],
         ['Offline availability', 'Saved on this device — usable offline'],
       ]),
     );
+    expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
     expect(
       screen.getByText('Downloaded on this device').nextElementSibling
         ?.textContent,
@@ -629,7 +630,7 @@ it.each([
   ['blank', '   '],
   ['unparseable', 'not-a-valid-date'],
 ] as const)(
-  'does not infer official source date from download or import timestamps when publishedAt is %s',
+  'does not infer InterMED publication date from download or import timestamps when publishedAt is %s',
   (_label, publishedAt) => {
     vi.stubEnv('MODE', 'shell-test-anmdmr');
     try {
@@ -641,16 +642,17 @@ it.each([
           })}
         />,
       );
-      const sourceDateTerm = screen.getByText('Official source date');
-      expect(sourceDateTerm.nextElementSibling).toHaveTextContent(
-        'Not available from source',
+      const publishedDateTerm = screen.getByText('InterMED published date');
+      expect(publishedDateTerm.nextElementSibling).toHaveTextContent(
+        'Not available',
       );
-      expect(sourceDateTerm.nextElementSibling).not.toHaveTextContent(
+      expect(publishedDateTerm.nextElementSibling).not.toHaveTextContent(
         generation.downloadedAt,
       );
-      expect(sourceDateTerm.nextElementSibling).not.toHaveTextContent(
+      expect(publishedDateTerm.nextElementSibling).not.toHaveTextContent(
         generation.importedAt,
       );
+      expect(screen.queryByText(/official source/i)).not.toBeInTheDocument();
     } finally {
       vi.unstubAllEnvs();
     }
