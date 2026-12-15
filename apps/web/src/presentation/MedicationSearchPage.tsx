@@ -675,20 +675,19 @@ export function MedicationSearchPage({
           )}
         </>
       )}
+      <p className="preferences-status" role="status" aria-live="polite">
+        {recentLoading ? 'Reading recent searches.' : recentNotice}
+      </p>
       {generation && !hasQuery && (
         <section
           className="recent-search-panel"
           aria-labelledby="recent-search-title"
         >
           <h2 id="recent-search-title">Recent searches</h2>
-          <p className="preferences-status" role="status" aria-live="polite">
-            {recentNotice}
-          </p>
-          {recentError && <p role="alert">{recentError}</p>}
-          {recentLoading && <p aria-live="polite">Reading recent searches.</p>}
-          {currentRecentLoad?.status === 'error' && !recentError && (
-            <p role="alert">
-              Recent searches could not be read from this browser.
+          {(recentError || currentRecentLoad?.status === 'error') && (
+            <p className="search-error" role="alert">
+              {recentError ||
+                'Recent searches could not be read from this browser.'}
             </p>
           )}
           {currentRecentLoad?.status === 'ready' &&
@@ -709,6 +708,7 @@ export function MedicationSearchPage({
                           setRecentError('');
                           setQueryRevision((revision) => revision + 1);
                           setQuery(entry.query);
+                          searchInputRef.current?.focus();
                         }}
                       >
                         {entry.query}
@@ -747,6 +747,7 @@ export function MedicationSearchPage({
             onClick={() => {
               setSearchState(null);
               setRetryRevision((current) => current + 1);
+              searchInputRef.current?.focus();
             }}
           >
             Retry search
