@@ -224,10 +224,13 @@ export function CalculatorsPage() {
   const pageRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const selector =
-      result?.status === 'invalid-input' || result?.status === 'unit-error'
+      result?.status === 'invalid-input' ||
+      result?.status === 'unit-error' ||
+      result?.status === 'out-of-population'
         ? 'input[aria-invalid="true"], select[aria-invalid="true"], fieldset[aria-invalid="true"] input'
-        : result?.status === 'confirmation-required'
-          ? '.calculator-confirmation'
+        : result?.status === 'confirmation-required' ||
+            (result?.status === 'ok' && result.confirmedChecks.length > 0)
+          ? '.calculator-result h2'
           : null;
     if (selector) {
       pageRef.current?.querySelector<HTMLElement>(selector)?.focus();
@@ -249,7 +252,9 @@ export function CalculatorsPage() {
         ? result.errors
         : result?.status === 'unit-error'
           ? result.unitErrors
-          : [];
+          : result?.status === 'out-of-population'
+            ? result.limitsHit
+            : [];
     for (const error of list) {
       (messages[error.inputId] ??= []).push(error.message);
     }
@@ -365,7 +370,7 @@ export function CalculatorsPage() {
           submit([]);
         }}
       >
-        <fieldset className="calculator-choice">
+        <fieldset className="calculator-choice" role="radiogroup">
           <legend>Choose a calculator</legend>
           <div className="calculator-choice-list">
             {CALCULATORS.map((choice) => (
@@ -408,7 +413,6 @@ export function CalculatorsPage() {
                           name={fieldId}
                           value={option.id}
                           checked={(selections[input.id] ?? '') === option.id}
-                          aria-describedby={describedBy}
                           onChange={() => {
                             setSelections((previous) => ({
                               ...previous,
@@ -528,11 +532,11 @@ export function CalculatorsPage() {
               {okResultLabel && (
                 <p className="calculator-result-label">{okResultLabel}</p>
               )}
-              <p className="calculator-value">
+              <h2 className="calculator-value" tabIndex={-1}>
                 Result: {result.displayValue.toFixed(result.precision)}{' '}
                 {result.unit}
                 {conventionLabel ? ` — weight entered: ${conventionLabel}` : ''}
-              </p>
+              </h2>
               {showWeightConventionNote && (
                 <p className="calculator-weight-convention-note">
                   {WEIGHT_CONVENTION_NOTE}
@@ -567,8 +571,10 @@ export function CalculatorsPage() {
           )}
 
           {result?.status === 'confirmation-required' && (
-            <div className="calculator-confirmation" tabIndex={-1}>
-              <p>These values need explicit confirmation before calculation:</p>
+            <div className="calculator-confirmation">
+              <h2 tabIndex={-1}>
+                These values need explicit confirmation before calculation:
+              </h2>
               <ul>
                 {result.checks.map((check) => (
                   <li key={check.id}>{check.message}</li>

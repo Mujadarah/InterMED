@@ -208,18 +208,34 @@ it('requires explicit confirmation before calculating unusual values', async () 
   ).not.toBeInTheDocument();
 });
 
-it('shows out-of-population for age 17 without a number', async () => {
+it('shows out-of-population for age 17 without a number and focuses the age input', async () => {
   const user = userEvent.setup();
   renderPage();
 
   await calculate(user, { weight: '70', height: '175', age: '17' });
 
+  const ageInput = screen.getByLabelText('Age in years');
+  expect(ageInput).toHaveAttribute('aria-invalid', 'true');
+  expect(ageInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-age-help calculator-age-error',
+  );
+  expect(ageInput).toHaveFocus();
+  expect(document.getElementById('calculator-age-error')).toHaveTextContent(
+    /adults aged 18 years or older/,
+  );
   expect(
-    screen.getByText(/adults aged 18 years or older/, { exact: false }),
+    within(screen.getByRole('alert')).getByText(
+      /adults aged 18 years or older/,
+      { exact: false },
+    ),
   ).toBeVisible();
   expect(
     screen.queryByText(/Result:/, { exact: false }),
   ).not.toBeInTheDocument();
+
+  await user.type(ageInput, '8');
+  expect(ageInput).not.toHaveAttribute('aria-invalid');
 });
 
 it('shows engine messages for invalid inputs without a number', async () => {
@@ -441,7 +457,7 @@ it('shows the missing-required message when sex is not selected', async () => {
   ).not.toBeInTheDocument();
 });
 
-it('shows out-of-population for a renal calculator at age 17', async () => {
+it('shows out-of-population for a renal calculator at age 17 with inline error and focus', async () => {
   const user = userEvent.setup();
   renderPage();
 
@@ -450,8 +466,17 @@ it('shows out-of-population for a renal calculator at age 17', async () => {
   await user.click(screen.getByRole('radio', { name: 'Male' }));
   await user.click(screen.getByRole('button', { name: 'Calculate' }));
 
+  const ageInput = screen.getByLabelText('Age in years');
+  expect(ageInput).toHaveAttribute('aria-invalid', 'true');
+  expect(ageInput).toHaveFocus();
+  expect(document.getElementById('calculator-age-error')).toHaveTextContent(
+    /adults aged 18 years or older/,
+  );
   expect(
-    screen.getByText(/adults aged 18 years or older/, { exact: false }),
+    within(screen.getByRole('alert')).getByText(
+      /adults aged 18 years or older/,
+      { exact: false },
+    ),
   ).toBeVisible();
   expect(
     screen.queryByText(/Result:/, { exact: false }),
@@ -525,7 +550,7 @@ it('keeps selector labels and formula headings consistent with CLINICALLY REVIEW
   const user = userEvent.setup();
   renderPage();
 
-  const choiceGroup = screen.getByRole('group', {
+  const choiceGroup = screen.getByRole('radiogroup', {
     name: 'Choose a calculator',
   });
   const radios = within(choiceGroup).getAllByRole('radio');
@@ -657,10 +682,8 @@ it('identifies invalid category groups and describes their radio inputs and clea
 
   expect(sexFieldset).toHaveAttribute('aria-invalid', 'true');
   expect(femaleRadio).toHaveFocus();
-  expect(maleRadio).toHaveAttribute(
-    'aria-describedby',
-    'calculator-sex-help calculator-sex-error',
-  );
+  expect(femaleRadio).not.toHaveAttribute('aria-describedby');
+  expect(maleRadio).not.toHaveAttribute('aria-describedby');
   expect(sexFieldset).toHaveAttribute(
     'aria-describedby',
     'calculator-sex-help calculator-sex-error',
@@ -938,17 +961,18 @@ it('merges format parse errors with domain out-of-range errors showing accepted 
   );
 });
 
-it('moves focus to the confirmation container on soft-check submit so Tab reaches the confirm button', async () => {
+it('moves focus to the confirmation heading and then the result heading after confirming values', async () => {
   const user = userEvent.setup();
   renderPage();
 
   await calculate(user, { weight: '260', height: '175', age: '45' });
 
-  const confirmation = document.querySelector<HTMLElement>(
-    '.calculator-confirmation',
-  );
-  expect(confirmation).not.toBeNull();
-  expect(confirmation).toHaveFocus();
+  const confirmationHeading = screen.getByRole('heading', {
+    level: 2,
+    name: 'These values need explicit confirmation before calculation:',
+  });
+  expect(confirmationHeading).toHaveAttribute('tabindex', '-1');
+  expect(confirmationHeading).toHaveFocus();
 
   await user.tab();
   const confirmButton = screen.getByRole('button', {
@@ -957,5 +981,25 @@ it('moves focus to the confirmation container on soft-check submit so Tab reache
   expect(confirmButton).toHaveFocus();
 
   await user.keyboard('{Enter}');
-  expect(screen.getByText(/Result:.*kg\/m²/, { exact: false })).toBeVisible();
+  const resultHeading = screen.getByRole('heading', {
+    level: 2,
+    name: /Result:.*kg\/m²/,
+  });
+  expect(resultHeading).toBeVisible();
+  expect(resultHeading).toHaveAttribute('tabindex', '-1');
+  expect(resultHeading).toHaveFocus();
+});
+
+it('keeps focus on the Calculate button for normal calculations without soft-check confirmation', async () => {
+  const user = userEvent.setup();
+  renderPage();
+
+  await calculate(user, { weight: '70', height: '175', age: '30' });
+
+  const resultHeading = screen.getByRole('heading', {
+    level: 2,
+    name: 'Result: 22.9 kg/m²',
+  });
+  expect(resultHeading).toBeVisible();
+  expect(resultHeading).not.toHaveFocus();
 });
