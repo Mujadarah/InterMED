@@ -139,7 +139,7 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium webkit
       - name: Run browser tests
-        run: npm run test:browser
+        run: npm run test:browser -- "--reporter=list,./scripts/playwright-progress-reporter.ts"
       - name: Diagnose Windows browser cancellation
         if: cancelled() && runner.os == 'Windows'
         shell: pwsh
