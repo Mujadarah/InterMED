@@ -1,0 +1,390 @@
+name: Benchmark Windows browser sharding (disposable)
+
+on:
+  push:
+    branches:
+      - stitch/benchmark-windows-browser-sharding-jm0-82f8386f-37a5-4402-81ce-cde260f7ecee
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    name: Benchmark baseline (windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then
+            local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+            cache_path="${local_app_data}\\ms-playwright"
+          else
+            cache_path="~/.cache/ms-playwright"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-windows-2025-${{ steps.playwright-cache-meta.outputs.version }}
+      - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run browser tests (baseline)
+        shell: bash
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-benchmark-report.json
+        run: npm run test:browser -- --reporter=list,json
+      - name: Print benchmark test inventory
+        if: always()
+        shell: bash
+        env:
+          BENCHMARK_JOB: baseline
+          BENCHMARK_REPORT_PATH: playwright-benchmark-report.json
+        run: |
+          node --input-type=commonjs - <<'EOF'
+          const fs = require('node:fs');
+          const job = process.env.BENCHMARK_JOB || 'unknown';
+          const shard = process.env.BENCHMARK_SHARD || '1/1';
+          const reportPath = process.env.BENCHMARK_REPORT_PATH || 'playwright-benchmark-report.json';
+
+          console.log('BENCHMARK_INVENTORY_START');
+          console.log(`job=${job} shard=${shard}`);
+
+          if (!fs.existsSync(reportPath)) {
+            console.log(`status=missing_report path=${reportPath}`);
+            console.log('BENCHMARK_INVENTORY_END');
+            process.exit(0);
+          }
+
+          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          const entries = [];
+
+          function walkSuite(suite, ancestors, depth) {
+            const nextAncestors =
+              depth === 0 && suite.title && suite.title === suite.file
+                ? ancestors
+                : suite.title
+                  ? [...ancestors, suite.title]
+                  : ancestors;
+
+            for (const spec of suite.specs || []) {
+              const file = String(spec.file || suite.file || '').replace(/\\/g, '/');
+              const title = [...nextAncestors, spec.title].filter(Boolean).join(' > ');
+              for (const test of spec.tests || []) {
+                const project = test.projectName || 'default';
+                const results = Array.isArray(test.results) ? test.results : [];
+                const lastResult = results.length > 0 ? results[results.length - 1] : null;
+                const status = (lastResult && lastResult.status) || test.status || 'unknown';
+                entries.push({ project, file, title, status });
+              }
+            }
+
+            for (const child of suite.suites || []) {
+              walkSuite(child, nextAncestors, depth + 1);
+            }
+          }
+
+          for (const suite of report.suites || []) {
+            walkSuite(suite, [], 0);
+          }
+
+          entries.sort((a, b) =>
+            `${a.project} | ${a.file} | ${a.title}`.localeCompare(
+              `${b.project} | ${b.file} | ${b.title}`,
+            ),
+          );
+
+          const counts = {
+            passed: 0,
+            failed: 0,
+            timedOut: 0,
+            skipped: 0,
+            interrupted: 0,
+            other: 0,
+          };
+          for (const entry of entries) {
+            if (Object.prototype.hasOwnProperty.call(counts, entry.status)) {
+              counts[entry.status] += 1;
+            } else {
+              counts.other += 1;
+            }
+          }
+
+          const stats = report.stats || {};
+          console.log(
+            `totals total=${entries.length} passed=${counts.passed} failed=${counts.failed} timedOut=${counts.timedOut} skipped=${counts.skipped} interrupted=${counts.interrupted} other=${counts.other} expected=${stats.expected ?? 0} unexpected=${stats.unexpected ?? 0} flaky=${stats.flaky ?? 0} durationMs=${Math.round(stats.duration ?? 0)}`,
+          );
+          for (const entry of entries) {
+            console.log(`${entry.project} | ${entry.file} | ${entry.title} | ${entry.status}`);
+          }
+          console.log('BENCHMARK_INVENTORY_END');
+          EOF
+      - name: Diagnose Windows browser cancellation
+        if: cancelled() && runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host '=== Surviving test/browser processes at cancellation ==='
+          $procs = Get-CimInstance Win32_Process |
+            Where-Object { $_.Name -match '^(node|esbuild|chrome|chromium|webkit|playwright|cmd|pwsh)' } |
+            Sort-Object CreationDate |
+            # Keep raw command-line arguments out of public CI logs.
+            Select-Object ProcessId, ParentProcessId, CreationDate, Name
+          if ($procs) {
+            $procs | Format-Table -AutoSize -Wrap | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No matching processes found.'
+          }
+          Write-Host '=== Listeners on Playwright webServer ports (4173, 5174) ==='
+          $listeners = Get-NetTCPConnection -LocalPort 4173, 5174 -ErrorAction SilentlyContinue |
+            Select-Object LocalAddress, LocalPort, State, OwningProcess
+          if ($listeners) {
+            $listeners | Format-Table -AutoSize | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No listeners on ports 4173 or 5174.'
+          }
+      - name: Upload Playwright failure traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-playwright-traces-windows-2025-baseline
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  sharded:
+    name: Benchmark sharded (${{ matrix.shard }}/2, windows-2025)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then
+            local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+            cache_path="${local_app_data}\\ms-playwright"
+          else
+            cache_path="~/.cache/ms-playwright"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-windows-2025-${{ steps.playwright-cache-meta.outputs.version }}
+      - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run browser tests (shard ${{ matrix.shard }}/2)
+        shell: bash
+        env:
+          BENCHMARK_SHARD: ${{ matrix.shard }}/2
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-benchmark-report.json
+        run: npm run test:browser -- --shard="$BENCHMARK_SHARD" --reporter=list,json
+      - name: Print benchmark test inventory
+        if: always()
+        shell: bash
+        env:
+          BENCHMARK_JOB: sharded
+          BENCHMARK_SHARD: ${{ matrix.shard }}/2
+          BENCHMARK_REPORT_PATH: playwright-benchmark-report.json
+        run: |
+          node --input-type=commonjs - <<'EOF'
+          const fs = require('node:fs');
+          const job = process.env.BENCHMARK_JOB || 'unknown';
+          const shard = process.env.BENCHMARK_SHARD || '1/1';
+          const reportPath = process.env.BENCHMARK_REPORT_PATH || 'playwright-benchmark-report.json';
+
+          console.log('BENCHMARK_INVENTORY_START');
+          console.log(`job=${job} shard=${shard}`);
+
+          if (!fs.existsSync(reportPath)) {
+            console.log(`status=missing_report path=${reportPath}`);
+            console.log('BENCHMARK_INVENTORY_END');
+            process.exit(0);
+          }
+
+          const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+          const entries = [];
+
+          function walkSuite(suite, ancestors, depth) {
+            const nextAncestors =
+              depth === 0 && suite.title && suite.title === suite.file
+                ? ancestors
+                : suite.title
+                  ? [...ancestors, suite.title]
+                  : ancestors;
+
+            for (const spec of suite.specs || []) {
+              const file = String(spec.file || suite.file || '').replace(/\\/g, '/');
+              const title = [...nextAncestors, spec.title].filter(Boolean).join(' > ');
+              for (const test of spec.tests || []) {
+                const project = test.projectName || 'default';
+                const results = Array.isArray(test.results) ? test.results : [];
+                const lastResult = results.length > 0 ? results[results.length - 1] : null;
+                const status = (lastResult && lastResult.status) || test.status || 'unknown';
+                entries.push({ project, file, title, status });
+              }
+            }
+
+            for (const child of suite.suites || []) {
+              walkSuite(child, nextAncestors, depth + 1);
+            }
+          }
+
+          for (const suite of report.suites || []) {
+            walkSuite(suite, [], 0);
+          }
+
+          entries.sort((a, b) =>
+            `${a.project} | ${a.file} | ${a.title}`.localeCompare(
+              `${b.project} | ${b.file} | ${b.title}`,
+            ),
+          );
+
+          const counts = {
+            passed: 0,
+            failed: 0,
+            timedOut: 0,
+            skipped: 0,
+            interrupted: 0,
+            other: 0,
+          };
+          for (const entry of entries) {
+            if (Object.prototype.hasOwnProperty.call(counts, entry.status)) {
+              counts[entry.status] += 1;
+            } else {
+              counts.other += 1;
+            }
+          }
+
+          const stats = report.stats || {};
+          console.log(
+            `totals total=${entries.length} passed=${counts.passed} failed=${counts.failed} timedOut=${counts.timedOut} skipped=${counts.skipped} interrupted=${counts.interrupted} other=${counts.other} expected=${stats.expected ?? 0} unexpected=${stats.unexpected ?? 0} flaky=${stats.flaky ?? 0} durationMs=${Math.round(stats.duration ?? 0)}`,
+          );
+          for (const entry of entries) {
+            console.log(`${entry.project} | ${entry.file} | ${entry.title} | ${entry.status}`);
+          }
+          console.log('BENCHMARK_INVENTORY_END');
+          EOF
+      - name: Diagnose Windows browser cancellation
+        if: cancelled() && runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host '=== Surviving test/browser processes at cancellation ==='
+          $procs = Get-CimInstance Win32_Process |
+            Where-Object { $_.Name -match '^(node|esbuild|chrome|chromium|webkit|playwright|cmd|pwsh)' } |
+            Sort-Object CreationDate |
+            # Keep raw command-line arguments out of public CI logs.
+            Select-Object ProcessId, ParentProcessId, CreationDate, Name
+          if ($procs) {
+            $procs | Format-Table -AutoSize -Wrap | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No matching processes found.'
+          }
+          Write-Host '=== Listeners on Playwright webServer ports (4173, 5174) ==='
+          $listeners = Get-NetTCPConnection -LocalPort 4173, 5174 -ErrorAction SilentlyContinue |
+            Select-Object LocalAddress, LocalPort, State, OwningProcess
+          if ($listeners) {
+            $listeners | Format-Table -AutoSize | Out-String -Width 4096 | Write-Host
+          } else {
+            Write-Host 'No listeners on ports 4173 or 5174.'
+          }
+      - name: Upload Playwright failure traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-playwright-traces-windows-2025-shard-${{ matrix.shard }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
