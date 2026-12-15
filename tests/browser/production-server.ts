@@ -4,6 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { runInNewContext } from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
+import type { ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { renderWorker } from '../../apps/web/pwa/worker';
 import type { ShellRelease } from '../../apps/web/pwa/shell-build';
@@ -43,6 +44,20 @@ function resolveHeadersFile(
   );
 }
 
+export type CatalogueStorageStreamMode =
+  | {
+      readonly kind: 'drop-mid-stream';
+      readonly fileId?: string | undefined;
+      readonly fraction?: number | undefined;
+      readonly onPartialSent?: (() => void) | undefined;
+    }
+  | {
+      readonly kind: 'hold-mid-stream';
+      readonly fileId?: string | undefined;
+      readonly fraction?: number | undefined;
+      readonly onPartialSent?: (() => void) | undefined;
+    };
+
 export type CatalogueOverride =
   | { readonly kind: 'default' }
   | { readonly kind: 'http-503' }
@@ -51,7 +66,50 @@ export type CatalogueOverride =
   | {
       readonly kind: 'custom';
       readonly state: AppwriteContractState;
+      readonly storageStream?: CatalogueStorageStreamMode | undefined;
     };
+
+function matchesStorageStreamTarget(
+  pathname: string,
+  stream: CatalogueStorageStreamMode,
+): boolean {
+  if (!stream.fileId) return pathname.includes('/storage/');
+  return pathname.endsWith(`/files/${encodeURIComponent(stream.fileId)}/view`);
+}
+
+function sendInterruptedStorageStream(
+  response: ServerResponse,
+  socket: Socket,
+  contentType: string,
+  payload: Uint8Array,
+  stream: CatalogueStorageStreamMode,
+  recordTransfer: (bytes: number) => void,
+): void {
+  const ratio = stream.fraction ?? 0.5;
+  const partialLength = Math.max(
+    1,
+    Math.min(payload.byteLength - 1, Math.floor(payload.byteLength * ratio)),
+  );
+  const partial = payload.subarray(0, partialLength);
+  response.on('error', () => {});
+  socket.on('error', () => {});
+  response.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': String(payload.byteLength),
+  });
+  recordTransfer(partial.byteLength);
+  response.write(partial, () => {
+    stream.onPartialSent?.();
+    if (stream.kind === 'drop-mid-stream') {
+      const timer = setTimeout(() => {
+        if (!socket.destroyed) socket.destroy();
+      }, 20);
+      socket.once('close', () => {
+        clearTimeout(timer);
+      });
+    }
+  });
+}
 
 /** Node-only test controls: no admin endpoints are served to the application. */
 export async function productionServer(
@@ -158,18 +216,42 @@ export async function productionServer(
         wireState,
       );
       if (matched) {
-        response.statusCode = matched.status;
+        const isStorage = matched.status === 200 && path.includes('/storage/');
+        const payload =
+          isStorage && options?.gzipCatalogue
+            ? gzipSync(matched.body)
+            : Buffer.from(matched.body);
+        const contentType =
+          isStorage && options?.gzipCatalogue
+            ? 'application/gzip'
+            : matched.contentType;
+        const streamMode =
+          catalogueOverride.kind === 'custom'
+            ? catalogueOverride.storageStream
+            : undefined;
         if (
-          options?.gzipCatalogue &&
-          matched.status === 200 &&
-          path.includes('/storage/')
+          isStorage &&
+          streamMode &&
+          matchesStorageStreamTarget(path, streamMode)
         ) {
-          response.setHeader('Content-Type', 'application/gzip');
-          sendBody(gzipSync(matched.body));
-        } else {
-          response.setHeader('Content-Type', matched.contentType);
-          sendBody(matched.body);
+          sendInterruptedStorageStream(
+            response,
+            request.socket,
+            contentType,
+            payload,
+            streamMode,
+            (responseBodyBytes) => {
+              transfers.push({
+                requestUrl: request.url ?? '/',
+                responseBodyBytes,
+              });
+            },
+          );
+          return;
         }
+        response.statusCode = matched.status;
+        response.setHeader('Content-Type', contentType);
+        sendBody(payload);
         return;
       }
     }
