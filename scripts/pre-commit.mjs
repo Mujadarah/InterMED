@@ -12,9 +12,16 @@
  *   4. Secret hygiene (`tests/secret-hygiene.test.ts`) on every non-empty commit
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const defaultRepoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -107,30 +114,38 @@ export function resolvePackageBin(
 }
 
 /**
- * Normalize a snapshot directory path for `git checkout-index --prefix=...`
- * using forward slashes and a single trailing slash for Windows compatibility.
- *
- * @param {string} directory
- * @returns {string}
- */
-export function formatCheckoutIndexPrefix(directory) {
-  const normalized = directory.replaceAll('\\', '/');
-  return normalized.endsWith('/') ? normalized : `${normalized}/`;
-}
-
-/**
- * List repository-relative tracked file paths from the Git index.
+ * Read repository-relative index entries (`mode`, `oid`, `path`) from the Git
+ * index using `git ls-files --stage -z`, skipping gitlinks and preferring
+ * stage 0 entries.
  *
  * @param {string} repoRoot
- * @returns {string[]}
+ * @returns {Map<string, { path: string; mode: string; oid: string }>}
  */
-function collectTrackedFiles(repoRoot) {
-  const output = execFileSync('git', ['ls-files', '-z'], {
+function collectStagedIndexEntries(repoRoot) {
+  const output = execFileSync('git', ['ls-files', '--stage', '-z'], {
     cwd: repoRoot,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
-  return output.split('\0').filter(Boolean);
+  const entries = new Map();
+  for (const record of output.split('\0')) {
+    if (!record) continue;
+    const tabIndex = record.indexOf('\t');
+    if (tabIndex === -1) {
+      throw new Error(`Unexpected git ls-files --stage record: ${record}`);
+    }
+    const meta = record.slice(0, tabIndex).split(' ');
+    const filePath = record.slice(tabIndex + 1);
+    if (meta.length !== 3 || !filePath) {
+      throw new Error(`Invalid git ls-files --stage entry: ${record}`);
+    }
+    const [mode, oid, stage] = meta;
+    if (mode === '160000') continue;
+    if (stage === '0' || !entries.has(filePath)) {
+      entries.set(filePath, { path: filePath, mode, oid });
+    }
+  }
+  return entries;
 }
 
 /**
@@ -173,7 +188,54 @@ export function selectSnapshotPaths(trackedFiles, stagedFiles) {
 }
 
 /**
- * Materialize the needed staged Git index paths into an empty temporary
+ * Stream raw staged blob objects from Git's object database into `snapshotDir`
+ * via `git cat-file --batch`, bypassing working-tree checkout filters such as
+ * `core.autocrlf` and `.gitattributes` `eol` / smudge rules.
+ *
+ * @param {string} repoRoot
+ * @param {string} snapshotDir
+ * @param {readonly { path: string; mode: string; oid: string }[]} batch
+ * @returns {void}
+ */
+function writeBlobsToSnapshot(repoRoot, snapshotDir, batch) {
+  const input = `${batch.map((entry) => entry.oid).join('\n')}\n`;
+  const output = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: repoRoot,
+    input,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let offset = 0;
+  for (const entry of batch) {
+    const headerEnd = output.indexOf(0x0a, offset);
+    if (headerEnd === -1) {
+      throw new Error(
+        `Unexpected end of git cat-file output for ${entry.path}`,
+      );
+    }
+    const header = output.subarray(offset, headerEnd).toString('utf8');
+    const parts = header.split(' ');
+    if (parts.length !== 3 || parts[1] !== 'blob') {
+      throw new Error(`Expected blob object for ${entry.path}, got: ${header}`);
+    }
+    const size = Number.parseInt(parts[2], 10);
+    if (!Number.isInteger(size) || size < 0) {
+      throw new Error(`Invalid blob size for ${entry.path}: ${parts[2]}`);
+    }
+    const contentStart = headerEnd + 1;
+    const contentEnd = contentStart + size;
+    if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
+      throw new Error(`Truncated blob content for ${entry.path}`);
+    }
+    const destination = resolve(snapshotDir, entry.path);
+    mkdirSync(dirname(destination), { recursive: true });
+    writeFileSync(destination, output.subarray(contentStart, contentEnd));
+    offset = contentEnd + 1;
+  }
+}
+
+/**
+ * Materialize the exact raw staged Git index blobs into an empty temporary
  * snapshot directory without touching the working tree, index, or stash stack.
  *
  * @param {string} repoRoot
@@ -182,52 +244,27 @@ export function selectSnapshotPaths(trackedFiles, stagedFiles) {
  * @returns {void}
  */
 export function materializeStagedIndex(repoRoot, snapshotDir, stagedFiles) {
-  const prefix = formatCheckoutIndexPrefix(snapshotDir);
-  if (stagedFiles !== undefined) {
-    const paths = selectSnapshotPaths(
-      collectTrackedFiles(repoRoot),
-      stagedFiles,
-    );
-    if (paths.length === 0) {
-      return;
-    }
-    execFileSync(
-      'git',
-      [
-        '-c',
-        'core.autocrlf=false',
-        'checkout-index',
-        '--force',
-        `--prefix=${prefix}`,
-        '--stdin',
-        '-z',
-      ],
-      {
-        cwd: repoRoot,
-        encoding: 'utf8',
-        input: `${paths.join('\0')}\0`,
-        stdio: ['pipe', 'pipe', 'pipe'],
-      },
-    );
+  const indexEntries = collectStagedIndexEntries(repoRoot);
+  const trackedPaths = [...indexEntries.keys()];
+  const selectedPaths =
+    stagedFiles === undefined
+      ? trackedPaths
+      : selectSnapshotPaths(trackedPaths, stagedFiles);
+  if (selectedPaths.length === 0) {
     return;
   }
 
-  execFileSync(
-    'git',
-    [
-      '-c',
-      'core.autocrlf=false',
-      'checkout-index',
-      '--all',
-      '--force',
-      `--prefix=${prefix}`,
-    ],
-    {
-      cwd: repoRoot,
-      encoding: 'utf8',
-      stdio: 'pipe',
-    },
-  );
+  const selectedEntries = [];
+  for (const filePath of selectedPaths) {
+    const entry = indexEntries.get(filePath);
+    if (entry) {
+      selectedEntries.push(entry);
+    }
+  }
+
+  for (const batch of chunk(selectedEntries, CLI_BATCH_SIZE)) {
+    writeBlobsToSnapshot(repoRoot, snapshotDir, batch);
+  }
 }
 
 /**
@@ -417,9 +454,7 @@ export function runPreCommit(options = {}) {
   const stagedFiles = options.stagedFiles ?? collectStagedFiles(repoRoot);
   const nodeExecutable = options.nodeExecutable ?? process.execPath;
   const runCommand = options.runCommand ?? defaultRunCommand;
-  const materializeIndex =
-    options.materializeIndex ??
-    (options.runCommand ? () => {} : materializeStagedIndex);
+  const materializeIndex = options.materializeIndex ?? materializeStagedIndex;
   const onError = options.onError ?? ((message) => console.error(message));
   const onLog = options.onLog ?? ((message) => console.log(message));
 
