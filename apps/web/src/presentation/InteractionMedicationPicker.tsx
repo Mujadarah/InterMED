@@ -1,5 +1,7 @@
 import {
+  useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -179,6 +181,13 @@ function useSyntheticPickerState({
   const [loading, setLoading] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [listClosed, setListClosed] = useState(false);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const loadingGenerationRef = useRef<string | null>(null);
 
   const records =
@@ -203,12 +212,14 @@ function useSyntheticPickerState({
     const requestedGeneration = generationId;
     void loadSyntheticPickerRecords(openReader, requestedGeneration).then(
       (loaded) => {
+        if (!mounted.current) return;
         loadingGenerationRef.current = null;
         setLoading(false);
         setCache({ generationId: requestedGeneration, records: loaded });
         onRecordsLoaded(loaded);
       },
       () => {
+        if (!mounted.current) return;
         loadingGenerationRef.current = null;
         setLoading(false);
         setLoadFailed(true);
@@ -225,16 +236,12 @@ function useSyntheticPickerState({
       return;
     }
     ensureRecordsLoaded();
-    if (index) {
-      const next = searchSyntheticPicker(
-        index,
-        nextValue,
-        selectedIds,
-        replacingId,
-      );
-      onStatusChange(formatSearchCount(next.candidates.length));
-    }
   }
+
+  useEffect(() => {
+    if (index && !listClosed && query.trim())
+      onStatusChange(formatSearchCount(outcome.candidates.length));
+  }, [index, listClosed, query, outcome.candidates.length, onStatusChange]);
 
   function clearAfterSelect() {
     setQuery('');

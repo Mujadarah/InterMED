@@ -629,6 +629,17 @@ it('visibly and accessibly distinguishes same-name tablets by pack and CIM', asy
   expect(detailsLists[0]?.textContent).toContain('10 tablets');
   expect(detailsLists[0]?.textContent).toContain('CIM');
   expect(detailsLists[0]?.textContent).toContain('CIM-10');
+  expect(
+    [...detailsLists[0]!.querySelectorAll('dt')]
+      .slice(0, 5)
+      .map((tag) => tag.textContent),
+  ).toEqual([
+    'Active ingredient(s)',
+    'Strength',
+    'Dosage form',
+    'CIM',
+    'Pack/presentation',
+  ]);
   expect(detailsLists[1]?.textContent).toContain('Pack/presentation');
   expect(detailsLists[1]?.textContent).toContain('100 tablets');
   expect(detailsLists[1]?.textContent).toContain('CIM');

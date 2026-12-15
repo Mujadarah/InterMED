@@ -180,14 +180,27 @@ function InteractionResultCard({ card }: { card: InteractionPairCardModel }) {
 
 function SelectedProductRow({
   item,
+  position,
   onReplace,
   onRemove,
 }: {
   item: SelectedProductSummary;
+  position?: number | undefined;
   onReplace: (id: MedicationProductId) => void;
   onRemove: (id: MedicationProductId) => void;
 }) {
   const metaParts = formatCandidateMeta(item);
+  const label =
+    position === undefined
+      ? undefined
+      : [
+          item.commercialName,
+          ...metaParts,
+          item.disambiguator,
+          `Selected product ${position}`,
+        ]
+          .filter(Boolean)
+          .join(', ');
   return (
     <li className="interaction-selected-item">
       <div className="interaction-selected-copy">
@@ -203,11 +216,16 @@ function SelectedProductRow({
         <button
           type="button"
           className="interaction-secondary-button"
+          aria-label={label ? `Replace ${label}` : undefined}
           onClick={() => onReplace(item.productId)}
         >
           Replace {item.commercialName}
         </button>
-        <button type="button" onClick={() => onRemove(item.productId)}>
+        <button
+          type="button"
+          aria-label={label ? `Remove ${label}` : undefined}
+          onClick={() => onRemove(item.productId)}
+        >
           Remove {item.commercialName}
         </button>
       </div>
@@ -259,6 +277,7 @@ function SelectedProductsSection({
   return (
     <>
       <InteractionMedicationPicker
+        key={generationId}
         generationId={generationId}
         openReader={openReader}
         selectedIds={activeIds}
@@ -300,10 +319,19 @@ function SelectedProductsSection({
       {summaries.length > 0 &&
         (hasPendingChanges || Boolean(current?.data)) && (
           <ul className="interaction-selected-list">
-            {summaries.map((item) => (
+            {summaries.map((item, index) => (
               <SelectedProductRow
                 key={item.productId}
                 item={item}
+                position={
+                  summaries.some(
+                    (other) =>
+                      other !== item &&
+                      other.commercialName === item.commercialName,
+                  )
+                    ? index + 1
+                    : undefined
+                }
                 onReplace={onStartReplace}
                 onRemove={onRemove}
               />
@@ -362,6 +390,7 @@ function useInteractionEvaluation(
 }
 
 function useStagedSelection(
+  generationId: string | null,
   selection: readonly MedicationProductId[],
   setSelection: (ids: readonly MedicationProductId[]) => void,
   evaluatedData: Result | null,
@@ -378,6 +407,15 @@ function useStagedSelection(
     null,
   );
   const [pickerStatus, setPickerStatus] = useState('');
+  const [stagedGeneration, setStagedGeneration] = useState(generationId);
+  if (stagedGeneration !== generationId) {
+    setStagedGeneration(generationId);
+    setDraft(null);
+    setRecordsById(new Map());
+    setKnownSummaries(new Map());
+    setReplacingId(null);
+    setPickerStatus('');
+  }
   const selectionKey = selection.join('|');
   const hasPendingChanges =
     draft !== null && draft.forSelectionKey === selectionKey;
@@ -485,6 +523,7 @@ export default function InteractionsPage({
     selection,
   );
   const staged = useStagedSelection(
+    generationId,
     selection,
     setSelection,
     current?.data ?? null,

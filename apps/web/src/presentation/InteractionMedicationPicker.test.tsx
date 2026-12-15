@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -139,7 +139,7 @@ const detailsById = new Map<MedicationProductId, MedicationProductDetail>([
 function makeHarness(
   records: readonly MedicationSearchRecord[] = searchRecordsFixture,
 ) {
-  const readyState: DatasetUpdateState = {
+  let readyState: DatasetUpdateState = {
     status: 'ready',
     generation: syntheticGeneration,
   };
@@ -192,6 +192,13 @@ function makeHarness(
   rerenderPage = () => view.rerender(ui());
   return {
     view,
+    setSynthetic: (synthetic: boolean) => {
+      readyState = {
+        status: 'ready',
+        generation: { ...syntheticGeneration, synthetic },
+      };
+      rerenderPage();
+    },
     preview,
     setSelection,
     productDetail,
@@ -400,4 +407,77 @@ it('closes results on Escape, supports Clear search, and preserves the two mount
   await user.click(screen.getByRole('button', { name: 'Clear search' }));
   expect(input).toHaveValue('');
   expect(screen.getAllByRole('status')).toEqual(statusNodes);
+});
+
+it.each([
+  ['Fictivol', '1 matching fictional product.'],
+  ['Absent', 'No matching fictional products.'],
+])(
+  'announces the first async search for %s without selecting',
+  async (query, announcement) => {
+    const { searchRecords, setSelection } = makeHarness();
+    const user = userEvent.setup();
+    const liveRegion = screen.getAllByRole('status')[0]!;
+    let complete!: (value: readonly MedicationSearchRecord[]) => void;
+    searchRecords.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    await user.type(screen.getByRole('combobox'), query);
+    expect(liveRegion).toBeEmptyDOMElement();
+    await act(async () => complete(searchRecordsFixture));
+    expect(liveRegion).toHaveTextContent(announcement);
+    expect(setSelection).not.toHaveBeenCalled();
+  },
+);
+
+it('discards staged edits and stale search completion when switching off and back to synthetic', async () => {
+  const user = userEvent.setup();
+  const { searchRecords, setSynthetic, setSelection } = makeHarness();
+  let complete!: (value: readonly MedicationSearchRecord[]) => void;
+  searchRecords.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  await user.type(screen.getByRole('combobox'), 'Placebex');
+  act(() => setSynthetic(false));
+  act(() => setSynthetic(true));
+  await user.type(screen.getByRole('combobox'), 'Fictivol');
+  await user.click(await screen.findByRole('option'));
+  await act(async () => complete(searchRecordsFixture));
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
+    'Selected Fictivol.',
+  );
+  act(() => setSynthetic(false));
+  act(() => setSynthetic(true));
+  expect(screen.getByText('No products selected.')).toBeVisible();
+  expect(
+    screen.queryByRole('button', { name: 'Check selected examples' }),
+  ).not.toBeInTheDocument();
+  expect(setSelection).not.toHaveBeenCalled();
+});
+
+it('gives distinct replace and remove actions to selected products with the same name', async () => {
+  const user = userEvent.setup();
+  makeHarness();
+  await user.type(screen.getByRole('combobox'), 'Placebex');
+  await user.click((await screen.findAllByRole('option'))[0]!);
+  await user.type(screen.getByRole('combobox'), 'Placebex');
+  await user.click((await screen.findAllByRole('option'))[1]!);
+  for (const verb of ['Replace', 'Remove']) {
+    expect(
+      screen.getByRole('button', {
+        name: new RegExp(verb + ' Placebex.*25 mg.*Selected product 1'),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole('button', {
+        name: new RegExp(verb + ' Placebex.*50 mg.*Selected product 2'),
+      }),
+    ).toBeVisible();
+  }
 });
