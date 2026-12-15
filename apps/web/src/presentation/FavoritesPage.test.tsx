@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -373,4 +373,103 @@ it('preserves focus and avoids stale status announcements on cancel and removal 
     'Favorite could not be removed. Your previous state is unchanged.',
   );
   expect(statusRegion).toHaveTextContent('');
+});
+
+function mutableDataset(initial: DatasetUpdateState) {
+  let current = initial;
+  const listeners = new Set<() => void>();
+  return {
+    getState: () => current,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setState(next: DatasetUpdateState) {
+      current = next;
+      for (const listener of listeners) listener();
+    },
+  };
+}
+
+it('preserves fresher generation entries and avoids false empty-state announcement when removal resolves after a generation switch', async () => {
+  const user = userEvent.setup();
+  const nextGeneration: LocalDatasetGeneration = {
+    ...generation,
+    generationId: 'generation-favorites-next',
+    version: 'synthetic-favorites-next',
+  };
+  const datasetSource = mutableDataset(ready);
+  const firstGenItems = [
+    favorite('SP-FICTIVOL', 'Fictivol alpha', 'available'),
+  ];
+  const secondGenItems = [
+    favorite('SP-FICTIVOL', 'Fictivol alpha', 'available'),
+    favorite(
+      'SP-PLACEBEX',
+      'Placebex beta',
+      'removed',
+      '2026-10-05T08:00:00.000Z',
+    ),
+  ];
+  let resolveRemove: (() => void) | undefined;
+  const removeFavorite = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveRemove = resolve;
+      }),
+  );
+  const listFavorites = vi.fn(async () =>
+    datasetSource.getState().status === 'ready' &&
+    'generation' in datasetSource.getState() &&
+    (datasetSource.getState() as { generation: LocalDatasetGeneration })
+      .generation.generationId === nextGeneration.generationId
+      ? secondGenItems
+      : firstGenItems,
+  );
+
+  const { container } = render(
+    <MemoryRouter>
+      <FavoritesPage
+        dataset={datasetSource}
+        preferences={preferences({ listFavorites, removeFavorite })}
+      />
+    </MemoryRouter>,
+  );
+
+  const statusRegion = container.querySelector<HTMLElement>(
+    'p.preferences-status[role="status"][aria-live="polite"]',
+  );
+  expect(
+    await screen.findByRole('button', {
+      name: 'Remove Fictivol alpha from favorites',
+    }),
+  ).toBeVisible();
+
+  await confirmRemovalInDialog(user, 'Fictivol alpha');
+  expect(removeFavorite).toHaveBeenCalledWith(productId('SP-FICTIVOL'));
+
+  act(() => {
+    datasetSource.setState({ status: 'ready', generation: nextGeneration });
+  });
+  expect(await screen.findByText('Removed on 2026-10-05.')).toBeVisible();
+
+  await act(async () => {
+    resolveRemove?.();
+  });
+
+  expect(
+    screen.queryByRole('button', {
+      name: 'Remove Fictivol alpha from favorites',
+    }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByText('Placebex beta')).toBeVisible();
+  expect(screen.getByText('No longer in the active dataset.')).toBeVisible();
+  expect(screen.getByText('Removed on 2026-10-05.')).toBeVisible();
+  expect(screen.queryByText('No favorites yet.')).not.toBeInTheDocument();
+  expect(statusRegion).toHaveTextContent(
+    'Removed Fictivol alpha from favorites.',
+  );
+  expect(statusRegion).not.toHaveTextContent('No favorites remaining.');
 });

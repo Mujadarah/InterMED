@@ -85,11 +85,14 @@ export function FavoritesPage({
   const generationId = generation?.generationId ?? null;
   const headingRef = useRef<HTMLHeadingElement>(null);
   const fallbackFocusRef = useRef<HTMLElement | null>(null);
-  const [load, setLoad] = useState<FavoritesLoad | null>(null);
+  const [view, setView] = useState<{
+    readonly load: FavoritesLoad | null;
+    readonly status: string;
+  }>({ load: null, status: '' });
   const [removing, setRemoving] = useState<FavoriteListItem | null>(null);
-  const [status, setStatus] = useState('');
   const [actionError, setActionError] = useState('');
-  const currentLoad = load?.generationId === generationId ? load : null;
+  const currentLoad =
+    view.load?.generationId === generationId ? view.load : null;
   const favorites =
     currentLoad?.status === 'ready' ? currentLoad.entries : null;
 
@@ -97,10 +100,20 @@ export function FavoritesPage({
     let current = true;
     void preferences.listFavorites().then(
       (entries) => {
-        if (current) setLoad({ generationId, status: 'ready', entries });
+        if (current) {
+          setView((previous) => ({
+            ...previous,
+            load: { generationId, status: 'ready', entries },
+          }));
+        }
       },
       () => {
-        if (current) setLoad({ generationId, status: 'error' });
+        if (current) {
+          setView((previous) => ({
+            ...previous,
+            load: { generationId, status: 'error' },
+          }));
+        }
       },
     );
     return () => {
@@ -119,21 +132,36 @@ export function FavoritesPage({
 
   async function confirmRemove(favorite: FavoriteListItem) {
     setActionError('');
-    setStatus('');
+    setView((previous) => ({ ...previous, status: '' }));
     try {
       await preferences.removeFavorite(favorite.productId);
-      const next =
-        favorites?.filter((item) => item.productId !== favorite.productId) ??
-        [];
-      setLoad((current) =>
-        current?.status === 'ready' ? { ...current, entries: next } : current,
-      );
-      setStatus(
-        `Removed ${favorite.lastKnownDisplayName} from favorites.${next.length === 0 ? ' No favorites remaining.' : ''}`,
-      );
+      const latest = dataset.getState();
+      const activeGenerationId =
+        'generation' in latest
+          ? (latest.generation?.generationId ?? null)
+          : null;
+      setView((previous) => {
+        const previousLoad = previous.load;
+        if (previousLoad?.status !== 'ready') {
+          return {
+            ...previous,
+            status: `Removed ${favorite.lastKnownDisplayName} from favorites.`,
+          };
+        }
+        const nextEntries = previousLoad.entries.filter(
+          (item) => item.productId !== favorite.productId,
+        );
+        const isEmpty =
+          nextEntries.length === 0 &&
+          previousLoad.generationId === activeGenerationId;
+        return {
+          load: { ...previousLoad, entries: nextEntries },
+          status: `Removed ${favorite.lastKnownDisplayName} from favorites.${isEmpty ? ' No favorites remaining.' : ''}`,
+        };
+      });
       setRemoving(null);
     } catch {
-      setStatus('');
+      setView((previous) => ({ ...previous, status: '' }));
       setRemoving(null);
       setActionError(
         'Favorite could not be removed. Your previous state is unchanged.',
@@ -153,7 +181,7 @@ export function FavoritesPage({
         </p>
       )}
       <p className="preferences-status" role="status" aria-live="polite">
-        {status}
+        {view.status}
       </p>
       {actionError && <p role="alert">{actionError}</p>}
       {currentLoad === null && <p role="status">Reading local favorites.</p>}
