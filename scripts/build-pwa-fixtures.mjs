@@ -16,7 +16,10 @@ export default function buildPwaFixtures() {
     'dataset-preview',
     'shell-test-catalogue',
     'shell-test-anmdmr',
+    'shell-test-atlas',
   ]) {
+    const atlas = revision === 'shell-test-atlas';
+    const mode = atlas ? 'shell-test-anmdmr' : revision;
     const result = spawnSync(
       process.execPath,
       [
@@ -24,13 +27,13 @@ export default function buildPwaFixtures() {
         'build',
         '--outDir',
         resolve(`artifacts/pwa-${revision}`),
-        ...(revision === 'catalogue-pilot' ||
-        revision === 'harness' ||
-        revision === 'clinical-preview' ||
-        revision === 'dataset-preview' ||
-        revision === 'shell-test-catalogue' ||
-        revision === 'shell-test-anmdmr'
-          ? ['--mode', revision]
+        ...(mode === 'catalogue-pilot' ||
+        mode === 'harness' ||
+        mode === 'clinical-preview' ||
+        mode === 'dataset-preview' ||
+        mode === 'shell-test-catalogue' ||
+        mode === 'shell-test-anmdmr'
+          ? ['--mode', mode]
           : []),
       ],
       {
@@ -38,8 +41,9 @@ export default function buildPwaFixtures() {
         env: {
           ...process.env,
           INTERMED_SHELL_REVISION: revision,
-          ...(revision === 'shell-test-anmdmr'
+          ...(mode === 'shell-test-anmdmr'
             ? {
+                INTERMED_SHELL_TEST_ATLAS: atlas ? '1' : '0',
                 INTERMED_SHELL_TEST_ENDPOINT: '/appwrite/v1',
                 INTERMED_SHELL_TEST_PROJECT_ID: 'intermed-shell-test',
                 INTERMED_SHELL_TEST_DATABASE_ID: 'intermed-datasets',
