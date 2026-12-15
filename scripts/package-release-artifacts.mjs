@@ -29,6 +29,7 @@ import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildImporterFunctionArtifact } from './build-importer-function.mjs';
+import { scanDirectory } from './scan-dist-secrets.mjs';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
 const TAR_BLOCK_SIZE = 512;
@@ -364,10 +365,16 @@ export function packageReleaseArtifacts(options = {}) {
 
   const stagingParent = mkdtempSync(join(tmpdir(), 'intermed-release-stage-'));
   try {
-    createDeterministicTarGz(webDistDir, webArchivePath);
     const importerStagingDir = buildImporterArtifact({
       outputParent: stagingParent,
     });
+    const importerScan = scanDirectory(importerStagingDir);
+    if (importerScan.findings.length > 0) {
+      throw new Error(
+        `Refusing to archive import-anmdmr: detected ${importerScan.findings.length} credential-shaped file(s) (values not shown): ${importerScan.findings.join(', ')}`,
+      );
+    }
+    createDeterministicTarGz(webDistDir, webArchivePath);
     createDeterministicTarGz(importerStagingDir, importerArchivePath);
   } finally {
     rmSync(stagingParent, { recursive: true, force: true });

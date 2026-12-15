@@ -12,19 +12,16 @@
  * Usage: `node scripts/scan-dist-secrets.mjs [directory]`. The optional
  * directory exists for the offline tests and defaults to `apps/web/dist`.
  */
-import { readdir, readFile, stat } from 'node:fs/promises';
-import { join, relative, resolve } from 'node:path';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findCredentialShape } from '../tests/support/secret-scan.ts';
 
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url));
-const target = resolve(
-  process.argv[2] ?? join(repositoryRoot, 'apps/web/dist'),
-);
 
 /** Recursively list every file under a directory, as absolute paths. */
-async function listFiles(directory) {
-  const entries = await readdir(directory, {
+function listFiles(directory) {
+  const entries = readdirSync(directory, {
     recursive: true,
     withFileTypes: true,
   });
@@ -37,42 +34,65 @@ async function listFiles(directory) {
 /**
  * Scan every file of a directory and return one `path: pattern label` finding
  * per credential-shaped file. Values are never included.
+ *
+ * `npmLockfile: true` is enabled only for `package-lock.json` entries so npm
+ * registry SHA-512 integrity fields are accepted without weakening scanning of
+ * any other file.
+ *
+ * @param {string} directory
+ * @returns {{ count: number, findings: string[] }}
  */
-async function scanDirectory(directory) {
-  const files = await listFiles(directory);
+export function scanDirectory(directory) {
+  const resolvedDir = resolve(directory);
+  const files = listFiles(resolvedDir);
   const findings = [];
   for (const file of files) {
-    const label = findCredentialShape(await readFile(file, 'utf8'));
-    if (label)
+    const label = findCredentialShape(readFileSync(file, 'utf8'), {
+      npmLockfile: basename(file) === 'package-lock.json',
+    });
+    if (label) {
       findings.push(
-        `${relative(directory, file).replaceAll('\\', '/')}: ${label}`,
+        `${relative(resolvedDir, file).replaceAll('\\', '/')}: ${label}`,
       );
+    }
   }
   return { count: files.length, findings };
 }
 
-let isDirectory = false;
-try {
-  isDirectory = (await stat(target)).isDirectory();
-} catch {
-  isDirectory = false;
-}
-if (!isDirectory) {
-  console.error(
-    `scan-dist-secrets: required build output is missing: ${target}\n` +
-      'This scan runs after `npm run build` and fails instead of skipping.',
+function runCli() {
+  const target = resolve(
+    process.argv[2] ?? join(repositoryRoot, 'apps/web/dist'),
   );
-  process.exit(1);
+  let isDirectory = false;
+  try {
+    isDirectory = statSync(target).isDirectory();
+  } catch {
+    isDirectory = false;
+  }
+  if (!isDirectory) {
+    console.error(
+      `scan-dist-secrets: required build output is missing: ${target}\n` +
+        'This scan runs after `npm run build` and fails instead of skipping.',
+    );
+    process.exit(1);
+  }
+
+  const { count, findings } = scanDirectory(target);
+  if (findings.length) {
+    console.error(
+      `scan-dist-secrets: ${findings.length} credential-shaped file(s) in ${target} (values not shown):`,
+    );
+    for (const finding of findings) console.error(`  ${finding}`);
+    process.exit(1);
+  }
+  console.log(
+    `scan-dist-secrets: ${count} file(s) scanned in ${target}, no credential-shaped strings.`,
+  );
 }
 
-const { count, findings } = await scanDirectory(target);
-if (findings.length) {
-  console.error(
-    `scan-dist-secrets: ${findings.length} credential-shaped file(s) in ${target} (values not shown):`,
-  );
-  for (const finding of findings) console.error(`  ${finding}`);
-  process.exit(1);
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))
+) {
+  runCli();
 }
-console.log(
-  `scan-dist-secrets: ${count} file(s) scanned in ${target}, no credential-shaped strings.`,
-);
