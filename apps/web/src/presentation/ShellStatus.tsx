@@ -27,8 +27,9 @@ export function ShellStatus({ shell }: { shell: ShellController }) {
         </p>
       )}
       <p>
-        No cloud medication service is enabled. Search uses only a dataset
-        already stored in this browser; clinical features are unavailable.
+        {import.meta.env.MODE === 'shell-test-anmdmr'
+          ? 'Search uses the catalogue stored in this browser. Appwrite catalogue updates can be checked online; clinical features are unavailable.'
+          : 'No cloud medication service is enabled. Search uses only a dataset already stored in this browser; clinical features are unavailable.'}
       </p>
       {state.availability === 'unavailable' && (
         <p>

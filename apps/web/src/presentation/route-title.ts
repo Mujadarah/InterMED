@@ -1,8 +1,6 @@
 import { useEffect } from 'react';
 import { matchPath } from 'react-router';
 
-const SITE_TITLE_SUFFIX = 'InterMED · Development';
-
 const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
   ...(import.meta.env.MODE === 'clinical-preview'
     ? [['/interactions', 'Interaction preview'] as const]
@@ -23,7 +21,11 @@ const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
  */
 export function formatDocumentTitle(pageTitle: string): string {
   const trimmed = pageTitle.trim();
-  return trimmed ? `${trimmed} · ${SITE_TITLE_SUFFIX}` : SITE_TITLE_SUFFIX;
+  const suffix =
+    import.meta.env.MODE === 'shell-test-anmdmr'
+      ? 'InterMED · Shell Test'
+      : 'InterMED · Development';
+  return trimmed ? `${trimmed} · ${suffix}` : suffix;
 }
 
 /**

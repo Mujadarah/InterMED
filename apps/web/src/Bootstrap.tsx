@@ -254,7 +254,12 @@ function ConfigurationError() {
   useDocumentTitle(formatDocumentTitle('Configuration unavailable'));
   return (
     <div className="shell">
-      <p className="development-notice">Development · Not for clinical use</p>
+      <p className="development-notice">
+        {import.meta.env.MODE === 'shell-test-anmdmr'
+          ? 'Shell Test'
+          : 'Development'}{' '}
+        · Not for clinical use
+      </p>
       <main>
         <div role="alert">
           <h1>Configuration unavailable</h1>

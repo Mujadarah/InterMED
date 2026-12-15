@@ -232,7 +232,12 @@ export function App({
         >
           InterMED
         </Link>
-        <p className="development-notice">Development · Not for clinical use</p>
+        <p className="development-notice">
+          {import.meta.env.MODE === 'shell-test-anmdmr'
+            ? 'Shell Test'
+            : 'Development'}{' '}
+          · Not for clinical use
+        </p>
         <nav aria-label="Main navigation">
           <NavLink to="/" end tabIndex={0}>
             Overview
@@ -482,8 +487,9 @@ export function App({
       </main>
       <footer>
         <p>
-          InterMED is pre-release software. No patient data, clinical datasets
-          or cloud services are used in this build.
+          {import.meta.env.MODE === 'shell-test-anmdmr'
+            ? 'InterMED is pre-release software. Online catalogue updates use Appwrite. No patient data is used in this build.'
+            : 'InterMED is pre-release software. No patient data, clinical datasets or cloud services are used in this build.'}
         </p>
       </footer>
     </div>
