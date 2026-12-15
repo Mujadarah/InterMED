@@ -16,6 +16,7 @@ import type {
   FavoriteListItem,
 } from '../application/preferences';
 import { FavoritesPage } from './FavoritesPage';
+import { medicationPath } from './medication-path';
 
 afterEach(cleanup);
 
@@ -472,4 +473,100 @@ it('preserves fresher generation entries and avoids false empty-state announceme
     'Removed Fictivol alpha from favorites.',
   );
   expect(statusRegion).not.toHaveTextContent('No favorites remaining.');
+});
+
+it('disambiguates colliding commercial names with product ID metadata and unique accessible labels', async () => {
+  const user = userEvent.setup();
+  const first = favorite('SP-COLLIDE-A', 'Fictivol', 'available');
+  const second = favorite('SP-COLLIDE-B', 'Fictivol', 'available');
+  const firstPath = medicationPath(first.productId);
+  const secondPath = medicationPath(second.productId);
+  const firstSuffix = firstPath.slice(-8);
+  const secondSuffix = secondPath.slice(-8);
+  const removeFavorite = vi.fn(async () => undefined);
+
+  const { container } = render(
+    <MemoryRouter>
+      <FavoritesPage
+        dataset={dataset(ready)}
+        preferences={preferences({
+          listFavorites: async () => [first, second],
+          removeFavorite,
+        })}
+      />
+    </MemoryRouter>,
+  );
+
+  const firstLink = await screen.findByRole('link', {
+    name: `Fictivol (ID ${firstSuffix})`,
+  });
+  const secondLink = screen.getByRole('link', {
+    name: `Fictivol (ID ${secondSuffix})`,
+  });
+  expect(firstLink).toHaveAttribute('href', firstPath);
+  expect(secondLink).toHaveAttribute('href', secondPath);
+  expect(firstLink).toHaveAttribute('tabindex', '0');
+  expect(secondLink).toHaveAttribute('tabindex', '0');
+
+  expect(
+    screen.getByText(`Product ID: …${firstSuffix} · Saved 2026-10-01`),
+  ).toBeVisible();
+  expect(
+    screen.getByText(`Product ID: …${secondSuffix} · Saved 2026-10-01`),
+  ).toBeVisible();
+
+  // Authorization disclaimer appears once at page level, not repeated per row.
+  expect(
+    screen.getAllByText(
+      'Listed in this dataset. Authorization is not verified here.',
+    ),
+  ).toHaveLength(1);
+
+  const firstRemove = screen.getByRole('button', {
+    name: `Remove Fictivol (ID ${firstSuffix}) from favorites`,
+  });
+  expect(
+    screen.getByRole('button', {
+      name: `Remove Fictivol (ID ${secondSuffix}) from favorites`,
+    }),
+  ).toBeVisible();
+
+  await user.click(firstRemove);
+  const dialog = screen.getByRole('alertdialog', { name: 'Remove favorite?' });
+  expect(dialog).toHaveTextContent(
+    `Remove Fictivol (ID ${firstSuffix}) from this browser's favorites?`,
+  );
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Remove favorite' }),
+  );
+  expect(removeFavorite).toHaveBeenCalledWith(first.productId);
+  const statusRegion = container.querySelector<HTMLElement>(
+    'p.preferences-status[role="status"][aria-live="polite"]',
+  );
+  expect(statusRegion).toHaveTextContent(
+    `Removed Fictivol (ID ${firstSuffix}) from favorites.`,
+  );
+});
+
+it('offers a search-alternatives link for removed favorites without remapping product IDs', async () => {
+  renderPage([
+    favorite(
+      'SP-REMOVED',
+      'Placebex 500 mg',
+      'removed',
+      '2026-10-03T12:45:00.000Z',
+    ),
+  ]);
+
+  expect(await screen.findByText('Removed on 2026-10-03.')).toBeVisible();
+  const searchLink = screen.getByRole('link', {
+    name: 'Search alternatives',
+  });
+  expect(searchLink).toHaveAttribute('href', '/search?q=Placebex%20500%20mg');
+  expect(searchLink).toHaveAttribute('tabindex', '0');
+  expect(
+    screen.queryByText(
+      'Listed in this dataset. Authorization is not verified here.',
+    ),
+  ).not.toBeInTheDocument();
 });

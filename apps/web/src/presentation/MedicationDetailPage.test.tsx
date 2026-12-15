@@ -651,8 +651,8 @@ it('states the source active-ingredient text before the individual ingredient ro
   expect(
     screen.getByText('Active ingredient(s) as stated by source'),
   ).toBeVisible();
-  const identity = screen.getByRole('region', { name: 'Identification' });
-  const sourceDci = within(identity).getByText('Original source DCI', {
+  const summary = screen.getByRole('region', { name: 'Clinical summary' });
+  const sourceDci = within(summary).getByText('Original source DCI', {
     exact: true,
   });
   expect(sourceDci).toBeVisible();
@@ -682,7 +682,7 @@ it('explains a composition that has source DCI text but no ingredient records', 
   ).toBeVisible();
   const composition = screen.getByRole('region', { name: 'Composition' });
   expect(
-    within(screen.getByRole('region', { name: 'Identification' })).getByText(
+    within(screen.getByRole('region', { name: 'Clinical summary' })).getByText(
       'Synthetic verbatim source DCI text',
     ),
   ).toBeVisible();
@@ -914,4 +914,89 @@ it('does not infer authorization from a current catalogue entry', async () => {
   const label = await screen.findByText('Authorization status');
   expect(label.nextElementSibling).toHaveTextContent('Not provided by source');
   expect(screen.getByText('Present in active dataset')).toBeVisible();
+});
+
+it('orders clinical summary, composition, and regulatory documents ahead of metadata sections', async () => {
+  renderPage(ready, { productDetail: vi.fn(async () => detail()) });
+
+  expect(
+    await screen.findByRole('heading', { name: 'Fictivol detail' }),
+  ).toBeVisible();
+  const sectionHeadings = screen
+    .getAllByRole('heading', { level: 2 })
+    .map((heading) => heading.textContent);
+  expect(sectionHeadings).toEqual([
+    'Clinical summary',
+    'Composition',
+    'Regulatory documents',
+    'Identification',
+    'ATC codes',
+    'Manufacturers and marketing authorization holder',
+    'Source and dataset provenance',
+  ]);
+
+  const summary = screen.getByRole('region', { name: 'Clinical summary' });
+  const jumpLink = within(summary).getByRole('link', {
+    name: 'Jump to regulatory documents (2)',
+  });
+  expect(jumpLink).toHaveAttribute('href', '#medication-documents-title');
+  expect(jumpLink).toHaveAttribute('tabindex', '0');
+});
+
+it('reserves the favorite toggle slot with a disabled placeholder until storage resolves', async () => {
+  let resolveFavorite: ((value: boolean) => void) | undefined;
+  const isFavorite = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        resolveFavorite = resolve;
+      }),
+  );
+  const service = emptyPreferences({ isFavorite });
+  renderPage(
+    ready,
+    { productDetail: vi.fn(async () => detail()) },
+    undefined,
+    service,
+  );
+
+  const placeholder = await screen.findByRole('button', {
+    name: 'Loading favorite',
+  });
+  expect(placeholder).toBeDisabled();
+  expect(placeholder).toHaveClass('favorite-toggle');
+  expect(placeholder).not.toHaveAttribute('aria-pressed');
+  await waitFor(() => expect(isFavorite).toHaveBeenCalledTimes(1));
+
+  await act(async () => {
+    resolveFavorite?.(true);
+  });
+
+  const activeToggle = await screen.findByRole('button', { name: 'Favorite' });
+  expect(activeToggle).toBeEnabled();
+  expect(activeToggle).toHaveClass('favorite-toggle');
+  expect(activeToggle).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('places document links above audit metadata and omits duplicate heading fields', async () => {
+  renderPage(ready, { productDetail: vi.fn(async () => detail()) });
+
+  expect(
+    await screen.findByRole('heading', { name: 'Fictivol detail' }),
+  ).toBeVisible();
+  const documents = screen.getByRole('region', {
+    name: 'Regulatory documents',
+  });
+  const rcpLink = within(documents).getByRole('link', {
+    name: 'Open source document in a new tab: RCP — Fictional RCP reference',
+  });
+  const languageLabel = within(documents).getAllByText('Language')[0]!;
+  expect(
+    rcpLink.compareDocumentPosition(languageLabel) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+
+  expect(screen.queryByText('Commercial name')).not.toBeInTheDocument();
+  expect(screen.queryByText('Source ingredient text')).not.toBeInTheDocument();
+  expect(within(documents).queryByText('Type')).not.toBeInTheDocument();
+  expect(within(documents).queryByText('Title')).not.toBeInTheDocument();
 });
