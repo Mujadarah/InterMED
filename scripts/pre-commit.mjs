@@ -3,13 +3,19 @@
  * Zero-dependency pre-commit guardrail runner invoked by `.githooks/pre-commit`
  * and `npm run hooks:pre-commit`.
  *
- * Runs strict, check-only local gates on staged files without requiring
- * `INTERMED_NODE22_RUNTIME` or Playwright browser binaries:
- *   1. Prettier (`--check --ignore-unknown`) on staged files
- *   2. ESLint (`--max-warnings 0 --no-warn-ignored`) on staged JS/TS/MJS/TSX files
- *   3. Architecture boundaries (`scripts/check-boundaries.mjs`) when app/package
- *      or boundary-script files are staged
- *   4. Secret hygiene (`tests/secret-hygiene.test.ts`) on every non-empty commit
+ * Runs strict, check-only local gates on exact staged Git index contents without
+ * requiring `INTERMED_NODE22_RUNTIME` or Playwright browser binaries:
+ *   1. Prettier (`--check --ignore-unknown`) on staged files using staged config
+ *   2. ESLint (`--max-warnings 0 --no-warn-ignored`) on staged JS/TS/MJS/TSX
+ *      files using staged `eslint.config.mjs` (when tracked)
+ *   3. Architecture boundaries (`scripts/check-boundaries.mjs`) on staged
+ *      `apps/`, `packages/`, and `packages/domain/package.json` when relevant
+ *   4. Secret hygiene (`tests/secret-hygiene.test.ts`) scanning 100% of tracked
+ *      non-allowlisted Git index blobs in memory on every non-empty commit
+ *
+ * Workspace-provided pieces: installed tool binaries/plugins under `node_modules`
+ * (linked into the snapshot directory and unlinked before cleanup) and the
+ * `scripts/check-boundaries.mjs` / `tests/secret-hygiene.test.ts` runner scripts.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
@@ -17,7 +23,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,7 +37,7 @@ const defaultRepoRoot = fileURLToPath(new URL('..', import.meta.url));
 const ESLINT_FILE_PATTERN = /\.(?:[cm]?js|[cm]?ts|[jt]sx)$/i;
 const BOUNDARY_SOURCE_PATTERN =
   /^(?:apps|packages)\/.*\.(?:[cm]?[jt]s|[jt]sx)$/i;
-const PRETTIER_CONFIG_FILES = [
+const SNAPSHOT_CONFIG_FILES = [
   '.prettierrc.json',
   '.prettierignore',
   '.prettierrc',
@@ -37,6 +46,9 @@ const PRETTIER_CONFIG_FILES = [
   '.prettierrc.mjs',
   'package.json',
   '.editorconfig',
+  'eslint.config.mjs',
+  'eslint.config.js',
+  'eslint.config.cjs',
 ];
 const CLI_BATCH_SIZE = 100;
 
@@ -170,7 +182,7 @@ export function selectSnapshotPaths(trackedFiles, stagedFiles) {
     }
   }
 
-  for (const configFile of PRETTIER_CONFIG_FILES) {
+  for (const configFile of SNAPSHOT_CONFIG_FILES) {
     if (trackedSet.has(configFile)) {
       selected.add(configFile);
     }
@@ -284,6 +296,51 @@ export function materializeStagedIndex(repoRoot, snapshotDir, stagedFiles) {
 }
 
 /**
+ * Link `toolRoot/node_modules` into `snapshotDir/node_modules` so staged
+ * `eslint.config.mjs` can resolve installed plugins/configs without copying
+ * `node_modules`. Uses a directory junction on Windows (no admin needed).
+ *
+ * @param {string} toolRoot
+ * @param {string} snapshotDir
+ * @returns {string | null}
+ */
+function linkSnapshotNodeModules(toolRoot, snapshotDir) {
+  const toolNodeModules = resolve(toolRoot, 'node_modules');
+  const snapshotNodeModules = resolve(snapshotDir, 'node_modules');
+  if (!existsSync(toolNodeModules) || existsSync(snapshotNodeModules)) {
+    return null;
+  }
+  symlinkSync(
+    toolNodeModules,
+    snapshotNodeModules,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  return snapshotNodeModules;
+}
+
+/**
+ * Explicitly unlink the `snapshotDir/node_modules` symlink or Windows junction
+ * before removing `snapshotDir` so `toolRoot/node_modules` is never touched.
+ *
+ * @param {string} linkPath
+ * @returns {void}
+ */
+function unlinkSnapshotNodeModules(linkPath) {
+  try {
+    unlinkSync(linkPath);
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error) {
+      if (error.code === 'ENOENT') return;
+      if (process.platform === 'win32' && error.code === 'EPERM') {
+        rmdirSync(linkPath);
+        return;
+      }
+    }
+    throw error;
+  }
+}
+
+/**
  * Split a list into bounded batches to avoid OS command-line length limits.
  *
  * @template T
@@ -369,7 +426,10 @@ function executeSnapshotChecks({
     }
   }
 
-  const eslintConfigPath = resolve(toolRoot, 'eslint.config.mjs');
+  const snapshotEslintConfig = resolve(snapshotDir, 'eslint.config.mjs');
+  const eslintConfigPath = existsSync(snapshotEslintConfig)
+    ? snapshotEslintConfig
+    : resolve(toolRoot, 'eslint.config.mjs');
   const eslintFiles = filterEslintFiles(stagedFiles);
   for (const batch of chunk(eslintFiles, CLI_BATCH_SIZE)) {
     const status = runCommand(
@@ -416,9 +476,9 @@ function executeSnapshotChecks({
 
   const secretEnv =
     toolRoot === repoRoot
-      ? { INTERMED_SECRET_SCAN_ROOT: snapshotDir }
+      ? { INTERMED_SECRET_SCAN_INDEX: '1' }
       : {
-          INTERMED_SECRET_SCAN_ROOT: snapshotDir,
+          INTERMED_SECRET_SCAN_INDEX: '1',
           INTERMED_SECRET_REPO_ROOT: repoRoot,
         };
   const secretStatus = runCommand(
@@ -493,9 +553,11 @@ export function runPreCommit(options = {}) {
   }
 
   const snapshotDir = mkdtempSync(join(tmpdir(), 'intermed-pre-commit-'));
+  let snapshotNodeModulesLink = null;
   try {
     try {
       materializeIndex(repoRoot, snapshotDir, stagedFiles);
+      snapshotNodeModulesLink = linkSnapshotNodeModules(toolRoot, snapshotDir);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onError(`pre-commit: failed to materialize staged index: ${message}`);
@@ -513,6 +575,9 @@ export function runPreCommit(options = {}) {
       onError,
     });
   } finally {
+    if (snapshotNodeModulesLink) {
+      unlinkSnapshotNodeModules(snapshotNodeModulesLink);
+    }
     rmSync(snapshotDir, { recursive: true, force: true });
   }
 }

@@ -205,6 +205,7 @@ describe('pre-commit helpers', () => {
       '.prettierrc.json',
       '.prettierignore',
       'package.json',
+      'eslint.config.mjs',
       'docs/note.md',
       'assets/large.png',
       'packages/domain/package.json',
@@ -216,12 +217,14 @@ describe('pre-commit helpers', () => {
       '.prettierrc.json',
       '.prettierignore',
       'package.json',
+      'eslint.config.mjs',
     ]);
     expect(selectSnapshotPaths(tracked, ['apps/web/src/App.tsx'])).toEqual([
       'apps/web/src/App.tsx',
       '.prettierrc.json',
       '.prettierignore',
       'package.json',
+      'eslint.config.mjs',
       'packages/domain/package.json',
       'packages/domain/src/rule.ts',
     ]);
@@ -256,6 +259,7 @@ describe('pre-commit helpers', () => {
             expect(
               existsSync(resolve(snapshotDir, 'packages/domain/package.json')),
             ).toBe(true);
+            expect(existsSync(resolve(snapshotDir, 'node_modules'))).toBe(true);
           }
           return 0;
         },
@@ -264,6 +268,9 @@ describe('pre-commit helpers', () => {
       expect(passResult.exitCode).toBe(0);
       expect(snapshotDir).not.toBe(repo.dir);
       expect(existsSync(snapshotDir)).toBe(false);
+      expect(
+        existsSync(resolve(repositoryRoot, 'node_modules/eslint/package.json')),
+      ).toBe(true);
       expect(observed[0]?.cwd).toBe(snapshotDir);
       expect(observed[1]?.cwd).toBe(snapshotDir);
       expect(observed[1]?.args).toContain('--config');
@@ -276,7 +283,7 @@ describe('pre-commit helpers', () => {
         snapshotDir,
       ]);
       expect(observed[3]?.env).toEqual({
-        INTERMED_SECRET_SCAN_ROOT: snapshotDir,
+        INTERMED_SECRET_SCAN_INDEX: '1',
         INTERMED_SECRET_REPO_ROOT: repo.dir,
       });
 
@@ -455,11 +462,9 @@ function createIntegrationRunner(
   ): number => {
     if (label === 'Secret hygiene') {
       secretCalls.push({ args, env });
-      const scanRoot = env?.INTERMED_SECRET_SCAN_ROOT;
-      if (!scanRoot) return 1;
+      if (env?.INTERMED_SECRET_SCAN_INDEX !== '1') return 1;
       const findings = scanTrackedFiles(
         env.INTERMED_SECRET_REPO_ROOT ?? repoDir,
-        scanRoot,
         true,
       );
       return findings.length === 0 ? 0 : 1;
@@ -693,9 +698,205 @@ describe('pre-commit staged-index snapshot integration', () => {
         'run',
         'tests/secret-hygiene.test.ts',
       ]);
-      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).toBeTruthy();
-      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).not.toBe(repo.dir);
+      expect(secretCalls[0]?.env).toEqual({
+        INTERMED_SECRET_SCAN_INDEX: '1',
+        INTERMED_SECRET_REPO_ROOT: repo.dir,
+      });
       expect(repo.read('docs/note.md')).toBe(clean);
+      expect(repo.status()).toBe(statusBefore);
+      expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('catches a secret in an unstaged previously committed tracked file from the Git index', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const cleanLegacy = '# Clean working tree copy\n';
+      repo.write('docs/legacy.md', `# Legacy\n\n${buildSyntheticSecret()}\n`);
+      repo.stage('docs/legacy.md');
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.email=test@example.com',
+          '-c',
+          'user.name=Test User',
+          'commit',
+          '-q',
+          '-m',
+          'chore: legacy file',
+        ],
+        { cwd: repo.dir, stdio: 'pipe' },
+      );
+
+      // Clean legacy.md on disk (unstaged) and stage an unrelated clean note.
+      repo.write('docs/legacy.md', cleanLegacy);
+      repo.write('docs/note.md', '# Updated clean note\n');
+      repo.stage('docs/note.md');
+
+      const statusBefore = repo.status();
+      const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      const secretCalls: Array<{
+        args: string[];
+        env: Record<string, string> | undefined;
+      }> = [];
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        runCommand: createIntegrationRunner(repo.dir, secretCalls),
+        onError: () => {},
+      });
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('Secret hygiene');
+      expect(secretCalls).toHaveLength(1);
+      expect(repo.read('docs/legacy.md')).toBe(cleanLegacy);
+      expect(repo.status()).toBe(statusBefore);
+      expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('enforces a stricter staged eslint.config.mjs even when the working tree allows the rule and cleans up its node_modules link', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const strictConfig = [
+        "import { defineConfig } from 'eslint/config';",
+        "import js from '@eslint/js';",
+        '',
+        'export default defineConfig(js.configs.recommended, {',
+        '  languageOptions: {',
+        "    globals: { console: 'readonly' },",
+        '  },',
+        '  rules: {',
+        "    'no-console': 'error',",
+        '  },',
+        '});',
+        '',
+      ].join('\n');
+      const permissiveConfig = strictConfig.replace(
+        "'no-console': 'error'",
+        "'no-console': 'off'",
+      );
+      const sampleScript =
+        'export function logValue(value) {\n  console.log(value);\n}\n';
+
+      repo.write('eslint.config.mjs', strictConfig);
+      repo.write('scripts/sample.mjs', sampleScript);
+      repo.stage('eslint.config.mjs', 'scripts/sample.mjs');
+      repo.write('eslint.config.mjs', permissiveConfig);
+
+      const statusBefore = repo.status();
+      const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      let observedSnapshotDir = '';
+      let observedEslintConfig = '';
+      const secretCalls: Array<{
+        args: string[];
+        env: Record<string, string> | undefined;
+      }> = [];
+      const baseRunner = createIntegrationRunner(repo.dir, secretCalls);
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        runCommand: (label, command, args, cwd, env) => {
+          if (label === 'ESLint') {
+            observedSnapshotDir = cwd;
+            const cfgIndex = args.indexOf('--config');
+            observedEslintConfig =
+              cfgIndex >= 0 ? (args[cfgIndex + 1] ?? '') : '';
+          }
+          return baseRunner(label, command, args, cwd, env);
+        },
+        onError: () => {},
+      });
+
+      expect(result.exitCode).not.toBe(0);
+      expect(result.failedCheck).toBe('ESLint');
+      expect(observedEslintConfig).toBe(
+        resolve(observedSnapshotDir, 'eslint.config.mjs'),
+      );
+      expect(existsSync(observedSnapshotDir)).toBe(false);
+      expect(
+        existsSync(resolve(repositoryRoot, 'node_modules/eslint/package.json')),
+      ).toBe(true);
+      expect(repo.read('eslint.config.mjs')).toBe(permissiveConfig);
+      expect(repo.status()).toBe(statusBefore);
+      expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
+    } finally {
+      await repo.cleanup();
+    }
+  });
+
+  it('uses a permissive staged eslint.config.mjs even when the working tree config is stricter and cleans up its node_modules link', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const permissiveConfig = [
+        "import { defineConfig } from 'eslint/config';",
+        "import js from '@eslint/js';",
+        '',
+        'export default defineConfig(js.configs.recommended, {',
+        '  languageOptions: {',
+        "    globals: { console: 'readonly' },",
+        '  },',
+        '  rules: {',
+        "    'no-console': 'off',",
+        '  },',
+        '});',
+        '',
+      ].join('\n');
+      const strictConfig = permissiveConfig.replace(
+        "'no-console': 'off'",
+        "'no-console': 'error'",
+      );
+      const sampleScript =
+        'export function logValue(value) {\n  console.log(value);\n}\n';
+
+      repo.write('eslint.config.mjs', permissiveConfig);
+      repo.write('scripts/sample.mjs', sampleScript);
+      repo.stage('eslint.config.mjs', 'scripts/sample.mjs');
+      repo.write('eslint.config.mjs', strictConfig);
+
+      const statusBefore = repo.status();
+      const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      let observedSnapshotDir = '';
+      let observedEslintConfig = '';
+      const secretCalls: Array<{
+        args: string[];
+        env: Record<string, string> | undefined;
+      }> = [];
+      const baseRunner = createIntegrationRunner(repo.dir, secretCalls);
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        runCommand: (label, command, args, cwd, env) => {
+          if (label === 'ESLint') {
+            observedSnapshotDir = cwd;
+            const cfgIndex = args.indexOf('--config');
+            observedEslintConfig =
+              cfgIndex >= 0 ? (args[cfgIndex + 1] ?? '') : '';
+          }
+          return baseRunner(label, command, args, cwd, env);
+        },
+        onError: () => {},
+      });
+
+      expect(result).toEqual({ exitCode: 0 });
+      expect(observedEslintConfig).toBe(
+        resolve(observedSnapshotDir, 'eslint.config.mjs'),
+      );
+      expect(existsSync(observedSnapshotDir)).toBe(false);
+      expect(
+        existsSync(resolve(repositoryRoot, 'node_modules/eslint/package.json')),
+      ).toBe(true);
+      expect(repo.read('eslint.config.mjs')).toBe(strictConfig);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
       expect(repo.cachedDiff()).toBe(cachedDiffBefore);
@@ -741,8 +942,10 @@ describe('pre-commit staged-index snapshot integration', () => {
         'run',
         'tests/secret-hygiene.test.ts',
       ]);
-      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).toBeTruthy();
-      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).not.toBe(repo.dir);
+      expect(secretCalls[0]?.env).toEqual({
+        INTERMED_SECRET_SCAN_INDEX: '1',
+        INTERMED_SECRET_REPO_ROOT: repo.dir,
+      });
       expect(repo.read('packages/domain/package.json')).toBe(dirtyManifest);
       expect(repo.read('packages/domain/src/rule.ts')).toBe(dirtyRule);
       expect(repo.read('docs/note.md')).toBe(dirtyNote);
