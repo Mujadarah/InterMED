@@ -357,7 +357,7 @@ describe('release-artifacts workflow contract', () => {
 
   it('pins every GitHub Action to a 40-character commit SHA and disables checkout credential persistence', () => {
     const usesMatches = [...workflowText.matchAll(/\buses:\s+([^\s#]+)/g)];
-    expect(usesMatches.length).toBeGreaterThanOrEqual(10);
+    expect(usesMatches.length).toBeGreaterThanOrEqual(9);
     for (const [, actionRef] of usesMatches) {
       expect(actionRef, `action ${actionRef} must be SHA-pinned`).toMatch(
         /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/,
@@ -371,7 +371,6 @@ describe('release-artifacts workflow contract', () => {
     ];
     expect(checkoutMatches.length).toBeGreaterThanOrEqual(2);
     expect(persistFalseMatches.length).toBe(checkoutMatches.length);
-    expect(workflowText).toMatch(/actions\/cache@[0-9a-f]{40}/);
     expect(workflowText).toMatch(
       /actions\/attest-build-provenance@[0-9a-f]{40}/,
     );
@@ -399,14 +398,30 @@ describe('release-artifacts workflow contract', () => {
     expect(browserJob).toContain('node-version-file: .node-version');
     expect(browserJob).toContain('11.19.0');
     expect(browserJob).toContain('npm ci --no-fund');
-    expect(browserJob).toMatch(/actions\/cache@[0-9a-f]{40}/);
-    expect(browserJob).toContain(
-      'npx playwright install --with-deps chromium webkit',
+    const webChecks = readFileSync(
+      join(repositoryRoot, '.github', 'workflows', 'web-checks.yml'),
+      'utf8',
     );
-    expect(browserJob).toContain('npx playwright install-deps chromium webkit');
+    const ubuntuJob = webChecks.slice(
+      webChecks.indexOf('\n  browser-tests-ubuntu:\n'),
+      webChecks.indexOf('\n  verify:\n'),
+    );
+    const imagePin =
+      /^\s+image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}$/m;
+    const image = imagePin.exec(browserJob);
+    expect(image).not.toBeNull();
+    expect(image?.[0].trim()).toBe(imagePin.exec(ubuntuJob)?.[0].trim());
+    expect(browserJob).toContain(`if [ "$version" != "${image?.[1]}" ]; then`);
+    expect(browserJob).not.toMatch(/npx playwright install|actions\/cache@/);
+    const versionCheckIdx = browserJob.indexOf(
+      'Verify Playwright image version',
+    );
+    expect(versionCheckIdx).toBeGreaterThan(
+      browserJob.indexOf('npm ci --no-fund'),
+    );
     const browserBuildIdx = browserJob.indexOf('npm run build');
     const browserTestIdx = browserJob.indexOf('npm run test:browser');
-    expect(browserBuildIdx).toBeGreaterThan(-1);
+    expect(browserBuildIdx).toBeGreaterThan(versionCheckIdx);
     expect(browserTestIdx).toBeGreaterThan(browserBuildIdx);
 
     expect(attestJob).toMatch(

@@ -127,6 +127,9 @@ jobs:
     name: Browser tests (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    container:
+      # v1.65.1-noble, matching the pinned @playwright/test package.
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,32 +157,17 @@ jobs:
           fi
       - name: Reproducible install
         run: npm ci --no-fund
-      - name: Build web workspace
-        run: npm run build
-      - name: Resolve Playwright cache metadata
-        id: playwright-cache-meta
+      - name: Verify Playwright image version
         shell: bash
         run: |
           set -euo pipefail
-          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
-          if [ -z "$version" ]; then
-            echo "::error::Could not resolve installed @playwright/test version"
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version")"
+          if [ "$version" != "1.65.1" ]; then
+            echo "::error::Update the Ubuntu browser container pin to match Playwright $version"
             exit 1
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "cache-path=~/.cache/ms-playwright" >> "$GITHUB_OUTPUT"
-      - name: Cache Playwright browsers
-        id: playwright-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
-          key: playwright-ubuntu-24.04-${{ steps.playwright-cache-meta.outputs.version }}
-      - name: Install browser binaries and OS dependencies
-        if: steps.playwright-cache.outputs.cache-hit != 'true'
-        run: npx playwright install --with-deps chromium webkit
-      - name: Install browser OS dependencies (cache hit)
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        run: npx playwright install-deps chromium webkit
+      - name: Build web workspace
+        run: npm run build
       - name: Run browser tests
         run: npm run test:browser
       - name: Upload Playwright failure traces
