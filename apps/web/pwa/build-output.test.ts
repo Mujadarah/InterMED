@@ -58,6 +58,7 @@ function effectiveHeaders(
 /** Gzip budgets are baseline measurements plus roughly 15%, rounded up to 100 bytes. */
 const gzipBudgets = {
   'CalculatorsPage-[hash].js': 3_800,
+  'FavoritesPage-[hash].js': 1_800,
   'MedicationDetailPage-[hash].js': 4_800,
   'MedicationSearchPage-[hash].js': 4_000,
   'medication-path-[hash].js': 600,

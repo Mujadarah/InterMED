@@ -202,7 +202,9 @@ it('registers favorites as a route in navigation', async () => {
     </MemoryRouter>,
   );
   await user.click(screen.getByRole('link', { name: 'Favorites' }));
-  expect(screen.getByRole('heading', { name: 'Favorites' })).toHaveFocus();
+  expect(
+    await screen.findByRole('heading', { name: 'Favorites' }),
+  ).toHaveFocus();
   expect(await screen.findByText('No favorites yet.')).toBeVisible();
 });
 

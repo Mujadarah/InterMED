@@ -15,7 +15,6 @@ import type { ShellController } from '../application/shell';
 import { developmentShell } from '../application/shell';
 import { DatasetStatus } from './DatasetStatus';
 import { DiagnosticsSection } from './DiagnosticsSection';
-import { FavoritesPage } from './FavoritesPage';
 import { LocalPreferencesSettings } from './LocalPreferencesSettings';
 import { RouteFocusContext, useRouteFocus } from './route-focus';
 import {
@@ -50,8 +49,12 @@ const CalculatorsPage =
           default: module.CalculatorsPage,
         })),
       );
-// The favorites page and the local preferences settings stay eager imports.
-// Both pages are small, so they ride along in the entry chunk instead.
+const FavoritesPage = lazy(() =>
+  import('./FavoritesPage').then((module) => ({
+    default: module.FavoritesPage,
+  })),
+);
+// Local preferences settings stay an eager import on the status page.
 
 /**
  * Calm placeholder while a lazily loaded route chunk arrives.
