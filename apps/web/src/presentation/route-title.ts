@@ -1,14 +1,6 @@
 import { useEffect } from 'react';
 import { matchPath } from 'react-router';
 
-export function isHostedCatalogueShellTest(): boolean {
-  return import.meta.env.MODE === 'shell-test-anmdmr';
-}
-
-export function shellEnvironmentLabel(): string {
-  return isHostedCatalogueShellTest() ? 'Shell Test' : 'Development';
-}
-
 const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
   ...(import.meta.env.MODE === 'clinical-preview'
     ? [['/interactions', 'Interaction preview'] as const]
@@ -29,7 +21,10 @@ const ROUTE_TITLES: ReadonlyArray<readonly [string, string]> = [
  */
 export function formatDocumentTitle(pageTitle: string): string {
   const trimmed = pageTitle.trim();
-  const suffix = `InterMED · ${shellEnvironmentLabel()}`;
+  const suffix =
+    import.meta.env.MODE === 'shell-test-anmdmr'
+      ? 'InterMED · Shell Test'
+      : 'InterMED · Development';
   return trimmed ? `${trimmed} · ${suffix}` : suffix;
 }
 

@@ -42,7 +42,6 @@ import { createServices } from './application/services';
 import { App } from './presentation/App';
 import {
   formatDocumentTitle,
-  shellEnvironmentLabel,
   useDocumentTitle,
 } from './presentation/route-title';
 import { parseConfig } from './config';
@@ -256,7 +255,10 @@ function ConfigurationError() {
   return (
     <div className="shell">
       <p className="development-notice">
-        {shellEnvironmentLabel()} · Not for clinical use
+        {import.meta.env.MODE === 'shell-test-anmdmr'
+          ? 'Shell Test'
+          : 'Development'}{' '}
+        · Not for clinical use
       </p>
       <main>
         <div role="alert">
