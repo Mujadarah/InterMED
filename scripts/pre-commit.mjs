@@ -116,11 +116,21 @@ export function formatCheckoutIndexPrefix(directory) {
  */
 export function materializeStagedIndex(repoRoot, snapshotDir) {
   const prefix = formatCheckoutIndexPrefix(snapshotDir);
-  execFileSync('git', ['checkout-index', '--all', `--prefix=${prefix}`], {
-    cwd: repoRoot,
-    encoding: 'utf8',
-    stdio: 'pipe',
-  });
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'core.autocrlf=false',
+      'checkout-index',
+      '--all',
+      `--prefix=${prefix}`,
+    ],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: 'pipe',
+    },
+  );
 }
 
 /**
@@ -294,6 +304,7 @@ function executeSnapshotChecks({
  *     cwd: string,
  *     env?: Record<string, string>,
  *   ) => number;
+ *   materializeIndex?: (repoRoot: string, snapshotDir: string) => void;
  *   onError?: (message: string) => void;
  *   onLog?: (message: string) => void;
  * }} [options]
@@ -305,6 +316,9 @@ export function runPreCommit(options = {}) {
   const stagedFiles = options.stagedFiles ?? collectStagedFiles(repoRoot);
   const nodeExecutable = options.nodeExecutable ?? process.execPath;
   const runCommand = options.runCommand ?? defaultRunCommand;
+  const materializeIndex =
+    options.materializeIndex ??
+    (options.runCommand ? () => {} : materializeStagedIndex);
   const onError = options.onError ?? ((message) => console.error(message));
   const onLog = options.onLog ?? ((message) => console.log(message));
 
@@ -329,7 +343,7 @@ export function runPreCommit(options = {}) {
   const snapshotDir = mkdtempSync(join(tmpdir(), 'intermed-pre-commit-'));
   try {
     try {
-      materializeStagedIndex(repoRoot, snapshotDir);
+      materializeIndex(repoRoot, snapshotDir);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       onError(`pre-commit: failed to materialize staged index: ${message}`);
