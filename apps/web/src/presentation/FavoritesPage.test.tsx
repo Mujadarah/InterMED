@@ -481,8 +481,8 @@ it('disambiguates colliding commercial names with product ID metadata and unique
   const second = favorite('SP-COLLIDE-B', 'Fictivol', 'available');
   const firstPath = medicationPath(first.productId);
   const secondPath = medicationPath(second.productId);
-  const firstSuffix = firstPath.slice(-8);
-  const secondSuffix = secondPath.slice(-8);
+  const firstSuffix = firstPath.split('/').at(-1);
+  const secondSuffix = secondPath.split('/').at(-1);
   const removeFavorite = vi.fn(async () => undefined);
 
   const { container } = render(
@@ -508,12 +508,8 @@ it('disambiguates colliding commercial names with product ID metadata and unique
   expect(firstLink).toHaveAttribute('tabindex', '0');
   expect(secondLink).toHaveAttribute('tabindex', '0');
 
-  expect(
-    screen.getByText(`Product ID: …${firstSuffix} · Saved 2026-10-01`),
-  ).toBeVisible();
-  expect(
-    screen.getByText(`Product ID: …${secondSuffix} · Saved 2026-10-01`),
-  ).toBeVisible();
+  expect(screen.getByText(`Product reference: ${firstSuffix}`)).toBeVisible();
+  expect(screen.getByText(`Product reference: ${secondSuffix}`)).toBeVisible();
 
   // Authorization disclaimer appears once at page level, not repeated per row.
   expect(

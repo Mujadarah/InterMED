@@ -39,9 +39,7 @@ function FavoriteRow({
           <span className="favorite-name">{name}</span>
         )}
         {idSuffix && (
-          <p>
-            Product ID: …{idSuffix} · Saved {favorite.createdAt.slice(0, 10)}
-          </p>
+          <p className="shell-version">Product reference: {idSuffix} </p>
         )}
         {status === 'removed' && (
           <>
@@ -95,38 +93,6 @@ type FavoritesLoad =
 const keyOf = (item: FavoriteListItem) =>
   item.lastKnownDisplayName.trim().toLowerCase();
 
-// Grow the suffix only for a duplicate-name group whose short IDs collide.
-function distinguishFavoriteIds(favorites: readonly FavoriteListItem[]) {
-  const groups = new Map<string, Set<string>>();
-  const result = new Map<string, string>();
-  for (const item of favorites) {
-    const key = keyOf(item);
-    const group = groups.get(key);
-    if (group) group.add(item.productId);
-    else groups.set(key, new Set([item.productId]));
-  }
-  for (const ids of groups.values()) {
-    const group = [...ids];
-    if (group.length < 2) continue;
-    const tokens = group.map((id) =>
-      medicationPath(id).slice('/medication/'.length),
-    );
-    let length = 8;
-    let suffixes = tokens.map((token) => token.slice(-length));
-    while (
-      tokens.some((token) => token.length > length) &&
-      new Set(suffixes).size < tokens.length
-    ) {
-      length += 1;
-      suffixes = tokens.map((token) => token.slice(-length));
-    }
-    group.forEach((id, index) => {
-      result.set(id, suffixes[index] ?? '');
-    });
-  }
-  return result;
-}
-
 const generationIdOf = (state: ReturnType<DatasetStateSource['getState']>) =>
   'generation' in state ? (state.generation?.generationId ?? null) : null;
 
@@ -153,9 +119,13 @@ export function FavoritesPage({
     view.load?.generationId === generationId ? view.load : null;
   const favorites =
     currentLoad?.status === 'ready' ? currentLoad.entries : null;
-  const suffixes = distinguishFavoriteIds(favorites ?? []);
   const suffixFor = (item: FavoriteListItem) =>
-    suffixes.get(item.productId) ?? '';
+    favorites?.some(
+      (other) =>
+        other.productId !== item.productId && keyOf(other) === keyOf(item),
+    )
+      ? (medicationPath(item.productId).split('/').pop() ?? '')
+      : '';
   const labelFor = (item: FavoriteListItem, suffix = suffixFor(item)) =>
     suffix
       ? `${item.lastKnownDisplayName} (ID ${suffix})`

@@ -363,12 +363,12 @@ test('disambiguates colliding favorites, links removed entries to catalogue sear
     ).toHaveCount(1);
 
     const placebexLink = page.getByRole('link', {
-      name: /^Placebex beta \(ID [A-Za-z0-9_-]{8}\)$/,
+      name: /^Placebex beta \(ID v1-[A-Za-z0-9_-]+\)$/,
     });
     await expect(placebexLink).toBeVisible();
     await expect(
       page.getByRole('button', {
-        name: /^Remove Placebex beta \(ID [A-Za-z0-9_-]{8}\) from favorites$/,
+        name: /^Remove Placebex beta \(ID v1-[A-Za-z0-9_-]+\) from favorites$/,
       }),
     ).toHaveCount(2);
 
