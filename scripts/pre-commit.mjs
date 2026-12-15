@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const defaultRepoRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -115,8 +115,8 @@ export function resolvePackageBin(
 
 /**
  * Read repository-relative index entries (`mode`, `oid`, `path`) from the Git
- * index using `git ls-files --stage -z`, skipping gitlinks and preferring
- * stage 0 entries.
+ * index using `git ls-files --stage -z`, skipping gitlinks and failing closed
+ * if unmerged conflict entries (`stage !== '0'`) are present.
  *
  * @param {string} repoRoot
  * @returns {Map<string, { path: string; mode: string; oid: string }>}
@@ -141,9 +141,12 @@ function collectStagedIndexEntries(repoRoot) {
     }
     const [mode, oid, stage] = meta;
     if (mode === '160000') continue;
-    if (stage === '0' || !entries.has(filePath)) {
-      entries.set(filePath, { path: filePath, mode, oid });
+    if (stage !== '0') {
+      throw new Error(
+        `Unmerged conflict entry in Git index: ${filePath} (stage ${stage})`,
+      );
     }
+    entries.set(filePath, { path: filePath, mode, oid });
   }
   return entries;
 }
@@ -198,11 +201,12 @@ export function selectSnapshotPaths(trackedFiles, stagedFiles) {
  * @returns {void}
  */
 function writeBlobsToSnapshot(repoRoot, snapshotDir, batch) {
+  const resolvedSnapshotDir = resolve(snapshotDir);
   const input = `${batch.map((entry) => entry.oid).join('\n')}\n`;
   const output = execFileSync('git', ['cat-file', '--batch'], {
     cwd: repoRoot,
     input,
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: 128 * 1024 * 1024,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let offset = 0;
@@ -227,7 +231,19 @@ function writeBlobsToSnapshot(repoRoot, snapshotDir, batch) {
     if (contentEnd >= output.length || output[contentEnd] !== 0x0a) {
       throw new Error(`Truncated blob content for ${entry.path}`);
     }
-    const destination = resolve(snapshotDir, entry.path);
+    const destination = resolve(resolvedSnapshotDir, entry.path);
+    const relativePath = relative(resolvedSnapshotDir, destination);
+    if (
+      !relativePath ||
+      relativePath === '..' ||
+      relativePath.startsWith('../') ||
+      relativePath.startsWith('..\\') ||
+      isAbsolute(relativePath)
+    ) {
+      throw new Error(
+        `Refusing to write outside snapshot directory: ${entry.path}`,
+      );
+    }
     mkdirSync(dirname(destination), { recursive: true });
     writeFileSync(destination, output.subarray(contentStart, contentEnd));
     offset = contentEnd + 1;

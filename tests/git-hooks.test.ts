@@ -15,6 +15,7 @@ import {
   selectSnapshotPaths,
   shouldRunBoundaryCheck,
 } from '../scripts/pre-commit.mjs';
+import { scanTrackedFiles } from './secret-hygiene.test.ts';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 
@@ -241,6 +242,7 @@ describe('pre-commit helpers', () => {
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
         stagedFiles: ['packages/domain/src/rule.ts'],
+        materializeIndex: materializeStagedIndex,
         runCommand: (label, _command, args, cwd, env) => {
           observed.push({ label, args, cwd, env });
           if (label === 'Prettier') {
@@ -310,30 +312,49 @@ describe('pre-commit helpers', () => {
     }
   });
 
-  it('fails closed with failedCheck snapshot and removes temp dir when materialization fails', () => {
-    let attemptedSnapshotDir = '';
-    const calls: string[] = [];
-    const errors: string[] = [];
+  it('fails closed with failedCheck snapshot and removes temp dir when materialization fails', async () => {
+    const repo = await createTempGitRepo();
+    try {
+      const stagedContent = '# Staged change\n';
+      const dirtyContent = '# Unstaged working tree edit\n';
+      repo.write('docs/note.md', stagedContent);
+      repo.stage('docs/note.md');
+      repo.write('docs/note.md', dirtyContent);
 
-    const result = runPreCommit({
-      repoRoot: repositoryRoot,
-      stagedFiles: ['docs/note.md'],
-      materializeIndex: (_repoRoot, snapshotDir) => {
-        attemptedSnapshotDir = snapshotDir;
-        expect(existsSync(snapshotDir)).toBe(true);
-        throw new Error('simulated index read failure');
-      },
-      runCommand: (label) => {
-        calls.push(label);
-        return 0;
-      },
-      onError: (message) => errors.push(message),
-    });
+      const statusBefore = repo.status();
+      const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      let attemptedSnapshotDir = '';
+      const calls: string[] = [];
+      const errors: string[] = [];
 
-    expect(result).toEqual({ exitCode: 1, failedCheck: 'snapshot' });
-    expect(calls).toEqual([]);
-    expect(errors.join('\n')).toContain('simulated index read failure');
-    expect(existsSync(attemptedSnapshotDir)).toBe(false);
+      const result = runPreCommit({
+        repoRoot: repo.dir,
+        toolRoot: repositoryRoot,
+        stagedFiles: ['docs/note.md'],
+        materializeIndex: (_repoRoot, snapshotDir) => {
+          attemptedSnapshotDir = snapshotDir;
+          expect(existsSync(snapshotDir)).toBe(true);
+          throw new Error('simulated index read failure');
+        },
+        runCommand: (label) => {
+          calls.push(label);
+          return 0;
+        },
+        onError: (message) => errors.push(message),
+      });
+
+      expect(result).toEqual({ exitCode: 1, failedCheck: 'snapshot' });
+      expect(calls).toEqual([]);
+      expect(errors.join('\n')).toContain('simulated index read failure');
+      expect(existsSync(attemptedSnapshotDir)).toBe(false);
+      expect(repo.read('docs/note.md')).toBe(dirtyContent);
+      expect(repo.status()).toBe(statusBefore);
+      expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
+    } finally {
+      await repo.cleanup();
+    }
   });
 });
 
@@ -344,6 +365,7 @@ interface TempGitRepo {
   read: (relativePath: string) => string;
   status: () => string;
   indexSnapshot: () => string;
+  cachedDiff: () => string;
   cleanup: () => Promise<void>;
 }
 
@@ -367,6 +389,7 @@ async function createTempGitRepo(): Promise<TempGitRepo> {
     readFileSync(resolve(dir, relativePath), 'utf8');
   const status = () => runGit('status', '--porcelain');
   const indexSnapshot = () => runGit('ls-files', '--stage');
+  const cachedDiff = () => runGit('diff', '--cached');
 
   runGit('init', '-q');
   runGit('config', 'core.autocrlf', 'false');
@@ -407,12 +430,42 @@ async function createTempGitRepo(): Promise<TempGitRepo> {
     read,
     status,
     indexSnapshot,
+    cachedDiff,
     cleanup: () => rm(dir, { recursive: true, force: true }),
   };
 }
 
 function buildSyntheticSecret(): string {
   return `${['gh', 'p_'].join('')}abcdefghij1234`;
+}
+
+function createIntegrationRunner(
+  repoDir: string,
+  secretCalls: Array<{
+    args: string[];
+    env: Record<string, string> | undefined;
+  }>,
+) {
+  return (
+    label: string,
+    command: string,
+    args: string[],
+    cwd: string,
+    env?: Record<string, string>,
+  ): number => {
+    if (label === 'Secret hygiene') {
+      secretCalls.push({ args, env });
+      const scanRoot = env?.INTERMED_SECRET_SCAN_ROOT;
+      if (!scanRoot) return 1;
+      const findings = scanTrackedFiles(
+        env.INTERMED_SECRET_REPO_ROOT ?? repoDir,
+        scanRoot,
+        true,
+      );
+      return findings.length === 0 ? 0 : 1;
+    }
+    return spawnSync(command, args, { cwd, stdio: 'pipe' }).status ?? 1;
+  };
 }
 
 describe('pre-commit staged-index snapshot integration', () => {
@@ -424,9 +477,10 @@ describe('pre-commit staged-index snapshot integration', () => {
     try {
       const textBytes = Buffer.from('line1\nline2\n', 'utf8');
       const binaryBytes = Buffer.from([
-        0x00, 0x01, 0x0a, 0x0d, 0x0a, 0x80, 0xfe, 0xff,
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x0a, 0x0d, 0x0a,
+        0x80, 0xff,
       ]);
-      repo.write('.gitattributes', '*.txt text eol=crlf\n*.bin binary\n');
+      repo.write('.gitattributes', '* text eol=crlf\n*.bin binary\n');
       repo.write('docs/sample.txt', textBytes);
       repo.write('assets/sample.bin', binaryBytes);
       repo.stage('.gitattributes', 'docs/sample.txt', 'assets/sample.bin');
@@ -437,6 +491,7 @@ describe('pre-commit staged-index snapshot integration', () => {
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
       materializeStagedIndex(repo.dir, snapshotDir, [
         'docs/sample.txt',
         'assets/sample.bin',
@@ -454,6 +509,31 @@ describe('pre-commit staged-index snapshot integration', () => {
       ).toBe(false);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
+    } finally {
+      await rm(snapshotDir, { recursive: true, force: true });
+      await repo.cleanup();
+    }
+  });
+
+  it('fails closed when unmerged conflict entries exist in the Git index', async () => {
+    const repo = await createTempGitRepo();
+    const snapshotDir = await mkdtemp(
+      resolve(tmpdir(), 'intermed-conflict-snapshot-'),
+    );
+    try {
+      const blobSha = execFileSync('git', ['rev-parse', ':docs/note.md'], {
+        cwd: repo.dir,
+        encoding: 'utf8',
+      }).trim();
+      execFileSync('git', ['update-index', '--index-info'], {
+        cwd: repo.dir,
+        input: `100644 ${blobSha} 1\tdocs/conflict.md\n`,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      expect(() =>
+        materializeStagedIndex(repo.dir, snapshotDir, ['docs/note.md']),
+      ).toThrow(/Unmerged conflict entry/);
     } finally {
       await rm(snapshotDir, { recursive: true, force: true });
       await repo.cleanup();
@@ -470,6 +550,7 @@ describe('pre-commit staged-index snapshot integration', () => {
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
       const result = runPreCommit({
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
@@ -480,6 +561,7 @@ describe('pre-commit staged-index snapshot integration', () => {
       expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await repo.cleanup();
     }
@@ -498,6 +580,7 @@ describe('pre-commit staged-index snapshot integration', () => {
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
       const result = runPreCommit({
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
@@ -508,6 +591,7 @@ describe('pre-commit staged-index snapshot integration', () => {
       expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await repo.cleanup();
     }
@@ -527,6 +611,7 @@ describe('pre-commit staged-index snapshot integration', () => {
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
       const result = runPreCommit({
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
@@ -537,6 +622,7 @@ describe('pre-commit staged-index snapshot integration', () => {
       expect(repo.read('packages/domain/package.json')).toBe(cleanManifest);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await repo.cleanup();
     }
@@ -556,6 +642,7 @@ describe('pre-commit staged-index snapshot integration', () => {
       repo.stage('packages/domain/src/rule.ts');
       repo.write('packages/domain/src/rule.ts', clean);
 
+      const cachedDiffBefore = repo.cachedDiff();
       materializeStagedIndex(repo.dir, snapshotDir, [
         'packages/domain/src/rule.ts',
       ]);
@@ -571,6 +658,7 @@ describe('pre-commit staged-index snapshot integration', () => {
       expect(check.status).toBe(1);
       expect(check.stderr).toContain('localStorage');
       expect(repo.read('packages/domain/src/rule.ts')).toBe(clean);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await rm(snapshotDir, { recursive: true, force: true });
       await repo.cleanup();
@@ -587,82 +675,80 @@ describe('pre-commit staged-index snapshot integration', () => {
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      const secretCalls: Array<{
+        args: string[];
+        env: Record<string, string> | undefined;
+      }> = [];
       const result = runPreCommit({
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
+        runCommand: createIntegrationRunner(repo.dir, secretCalls),
         onError: () => {},
       });
       expect(result.exitCode).not.toBe(0);
       expect(result.failedCheck).toBe('Secret hygiene');
+      expect(secretCalls).toHaveLength(1);
+      expect(secretCalls[0]?.args.slice(1)).toEqual([
+        'run',
+        'tests/secret-hygiene.test.ts',
+      ]);
+      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).toBeTruthy();
+      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).not.toBe(repo.dir);
       expect(repo.read('docs/note.md')).toBe(clean);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await repo.cleanup();
     }
   });
 
-  it('passes clean staged changes even when unstaged edits violate Prettier, boundaries, and secret hygiene', async () => {
+  it('passes clean staged changes across all four gates even when unstaged edits violate Prettier, ESLint, boundaries, and secret hygiene', async () => {
     const repo = await createTempGitRepo();
     try {
       const cleanManifest =
         '{\n  "name": "@intermed/domain",\n  "version": "0.0.1"\n}\n';
+      const cleanRule = "export const baseline = 'updated';\n";
       const dirtyManifest =
         '{\n  "name": "@intermed/domain",\n  "dependencies": { "lodash": "1.0.0" }\n}\n';
       const dirtyRule = `const unused=1\nexport const dirty=localStorage.getItem("${buildSyntheticSecret()}")`;
       const dirtyNote = `unstaged secret ${buildSyntheticSecret()}\n`;
 
       repo.write('packages/domain/package.json', cleanManifest);
-      repo.stage('packages/domain/package.json');
+      repo.write('packages/domain/src/rule.ts', cleanRule);
+      repo.stage('packages/domain/package.json', 'packages/domain/src/rule.ts');
       repo.write('packages/domain/package.json', dirtyManifest);
       repo.write('packages/domain/src/rule.ts', dirtyRule);
       repo.write('docs/note.md', dirtyNote);
 
       const statusBefore = repo.status();
       const indexBefore = repo.indexSnapshot();
+      const cachedDiffBefore = repo.cachedDiff();
+      const secretCalls: Array<{
+        args: string[];
+        env: Record<string, string> | undefined;
+      }> = [];
       const result = runPreCommit({
         repoRoot: repo.dir,
         toolRoot: repositoryRoot,
+        runCommand: createIntegrationRunner(repo.dir, secretCalls),
         onError: () => {},
       });
       expect(result).toEqual({ exitCode: 0 });
+      expect(secretCalls).toHaveLength(1);
+      expect(secretCalls[0]?.args.slice(1)).toEqual([
+        'run',
+        'tests/secret-hygiene.test.ts',
+      ]);
+      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).toBeTruthy();
+      expect(secretCalls[0]?.env?.INTERMED_SECRET_SCAN_ROOT).not.toBe(repo.dir);
       expect(repo.read('packages/domain/package.json')).toBe(dirtyManifest);
       expect(repo.read('packages/domain/src/rule.ts')).toBe(dirtyRule);
       expect(repo.read('docs/note.md')).toBe(dirtyNote);
       expect(repo.status()).toBe(statusBefore);
       expect(repo.indexSnapshot()).toBe(indexBefore);
-    } finally {
-      await repo.cleanup();
-    }
-  });
-
-  it('passes clean staged TypeScript changes even when unstaged edits violate Prettier and ESLint', async () => {
-    const repo = await createTempGitRepo();
-    try {
-      const cleanStaged = "export const baseline = 'updated';\n";
-      const dirtyWorkingTree = 'const unused=1\nexport const baseline="dirty"';
-
-      repo.write('packages/domain/src/rule.ts', cleanStaged);
-      repo.stage('packages/domain/src/rule.ts');
-      repo.write('packages/domain/src/rule.ts', dirtyWorkingTree);
-
-      const statusBefore = repo.status();
-      const indexBefore = repo.indexSnapshot();
-      const result = runPreCommit({
-        repoRoot: repo.dir,
-        toolRoot: repositoryRoot,
-        runCommand: (label, command, args, cwd) => {
-          if (label === 'Prettier' || label === 'ESLint') {
-            return spawnSync(command, args, { cwd, stdio: 'pipe' }).status ?? 1;
-          }
-          return 0;
-        },
-        onError: () => {},
-      });
-      expect(result).toEqual({ exitCode: 0 });
-      expect(repo.read('packages/domain/src/rule.ts')).toBe(dirtyWorkingTree);
-      expect(repo.status()).toBe(statusBefore);
-      expect(repo.indexSnapshot()).toBe(indexBefore);
+      expect(repo.cachedDiff()).toBe(cachedDiffBefore);
     } finally {
       await repo.cleanup();
     }

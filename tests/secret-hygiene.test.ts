@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -64,7 +66,24 @@ function isBinary(source: Buffer): boolean {
   return source.includes(0);
 }
 
-function scanTrackedFiles(
+export function resolveSecretScanRoots(
+  env: NodeJS.ProcessEnv = process.env,
+  defaultRoot: string = resolve(import.meta.dirname, '..'),
+): {
+  repositoryRoot: string;
+  contentRoot: string;
+  onlyMaterialized: boolean;
+} {
+  const scanRootEnv = env.INTERMED_SECRET_SCAN_ROOT?.trim();
+  const repoRootEnv = env.INTERMED_SECRET_REPO_ROOT?.trim();
+  return {
+    repositoryRoot: repoRootEnv ? resolve(repoRootEnv) : defaultRoot,
+    contentRoot: scanRootEnv ? resolve(scanRootEnv) : defaultRoot,
+    onlyMaterialized: Boolean(scanRootEnv),
+  };
+}
+
+export function scanTrackedFiles(
   repositoryRoot: string,
   contentRoot: string = repositoryRoot,
   onlyMaterialized = false,
@@ -138,20 +157,75 @@ describe('secret hygiene', () => {
   });
 
   it('finds no secret shapes in tracked files outside the fixture allow-list', () => {
-    const defaultRoot = resolve(import.meta.dirname, '..');
-    const scanRootEnv = process.env.INTERMED_SECRET_SCAN_ROOT?.trim();
-    const repoRootEnv = process.env.INTERMED_SECRET_REPO_ROOT?.trim();
-    const repositoryRoot = repoRootEnv ? resolve(repoRootEnv) : defaultRoot;
-    const contentRoot = scanRootEnv ? resolve(scanRootEnv) : defaultRoot;
+    const { repositoryRoot, contentRoot, onlyMaterialized } =
+      resolveSecretScanRoots();
     const findings = scanTrackedFiles(
       repositoryRoot,
       contentRoot,
-      Boolean(scanRootEnv),
+      onlyMaterialized,
     );
     // File and line only: values must never reach the failure message.
     expect(
       findings.map(({ path, line, label }) => `${path}:${line} (${label})`),
     ).toEqual([]);
+  });
+
+  it('reads staged snapshot contents via INTERMED_SECRET_SCAN_ROOT and INTERMED_SECRET_REPO_ROOT rather than dirty working-tree files', async () => {
+    const repoDir = await mkdtemp(resolve(tmpdir(), 'intermed-secret-repo-'));
+    const snapshotDir = await mkdtemp(
+      resolve(tmpdir(), 'intermed-secret-snap-'),
+    );
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repoDir, stdio: 'pipe' });
+      const repoNote = resolve(repoDir, 'docs/note.md');
+      mkdirSync(dirname(repoNote), { recursive: true });
+      writeFileSync(repoNote, '# Clean\n', 'utf8');
+      execFileSync('git', ['add', '--', 'docs/note.md'], {
+        cwd: repoDir,
+        stdio: 'pipe',
+      });
+
+      const syntheticToken = `${['gh', 'p_'].join('')}abcdefghij1234`;
+      const snapshotNote = resolve(snapshotDir, 'docs/note.md');
+      mkdirSync(dirname(snapshotNote), { recursive: true });
+      writeFileSync(snapshotNote, `token: ${syntheticToken}\n`, 'utf8');
+
+      const roots = resolveSecretScanRoots({
+        INTERMED_SECRET_REPO_ROOT: repoDir,
+        INTERMED_SECRET_SCAN_ROOT: snapshotDir,
+      });
+      expect(roots).toEqual({
+        repositoryRoot: resolve(repoDir),
+        contentRoot: resolve(snapshotDir),
+        onlyMaterialized: true,
+      });
+      expect(
+        scanTrackedFiles(
+          roots.repositoryRoot,
+          roots.contentRoot,
+          roots.onlyMaterialized,
+        ),
+      ).toEqual([
+        {
+          path: 'docs/note.md',
+          line: 1,
+          label: 'GitHub token prefix carrying a value',
+        },
+      ]);
+
+      writeFileSync(snapshotNote, '# Clean staged snapshot\n', 'utf8');
+      writeFileSync(repoNote, `dirty working tree ${syntheticToken}\n`, 'utf8');
+      expect(
+        scanTrackedFiles(
+          roots.repositoryRoot,
+          roots.contentRoot,
+          roots.onlyMaterialized,
+        ),
+      ).toEqual([]);
+    } finally {
+      await rm(snapshotDir, { recursive: true, force: true });
+      await rm(repoDir, { recursive: true, force: true });
+    }
   });
 
   it('keeps the fixture allow-list itself tracked and minimal', () => {
