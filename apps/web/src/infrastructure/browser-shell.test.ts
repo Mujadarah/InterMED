@@ -126,6 +126,26 @@ describe('registration and readiness', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('shares an in-flight registration across recovery triggers', async () => {
+    env.serviceWorker.controller = null;
+    let finish!: (value: typeof env.registration) => void;
+    env.serviceWorker.register.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = resolve)),
+    );
+    const shell = createBrowserShell(true);
+    env.window.dispatchEvent(new Event('online'));
+    const checked = shell.check();
+    shell.repair();
+    await settle();
+    expect(env.serviceWorker.register).toHaveBeenCalledOnce();
+    expect(shell.getSnapshot().availability).toBe('installing');
+    finish(env.registration);
+    await checked;
+    await settle();
+    expect(shell.getSnapshot().availability).toBe('ready');
+    expect(env.window.location.reload).not.toHaveBeenCalled();
+  });
+
   it('can retry a failed registration when no worker controls the page', async () => {
     env.serviceWorker.controller = null;
     env.serviceWorker.register.mockRejectedValueOnce(

@@ -29,6 +29,7 @@ export function createBrowserShell(production: boolean): ShellController {
     for (const listener of listeners) listener();
   };
   let registration: ServiceWorkerRegistration | undefined;
+  let pendingRegistration: Promise<void> | undefined;
   let requestedReload = false;
   let hadController =
     'serviceWorker' in navigator && navigator.serviceWorker.controller !== null;
@@ -154,10 +155,11 @@ export function createBrowserShell(production: boolean): ShellController {
   /**
    * Register the root worker and begin tracking its lifecycle and readiness.
    * Registration rejections mark offline use unavailable; the readiness probe
-   * can finish after this promise resolves.
+   * can finish after this promise resolves. Recovery calls share a registration
+   * already in flight but can retry after it settles.
    */
   const register = () =>
-    navigator.serviceWorker
+    (pendingRegistration ??= navigator.serviceWorker
       .register('/sw.js', { scope: '/', updateViaCache: 'none' })
       .then((value) => {
         const firstRegistration = registration !== value;
@@ -173,7 +175,10 @@ export function createBrowserShell(production: boolean): ShellController {
         cacheGeneration++;
         void probe();
       })
-      .catch(() => emit({ availability: 'unavailable' }));
+      .catch(() => emit({ availability: 'unavailable' }))
+      .finally(() => {
+        pendingRegistration = undefined;
+      }));
   if (production) {
     if (!window.isSecureContext || !('serviceWorker' in navigator))
       emit({ availability: 'unsupported' });
