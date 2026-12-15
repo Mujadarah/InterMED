@@ -12,8 +12,9 @@ interface InstallPrompt extends Event {
  * and updates for the page lifetime. Otherwise report unsupported availability.
  * With production disabled, start in development state without registration
  * or listeners. Reload still reloads the page. Repair still messages a
- * controlling worker or retries registration. Check, activate and install do
- * nothing until a registration or install prompt exists.
+ * controlling worker or retries registration. Activate and install do nothing
+ * until a registration or install prompt exists; check retries registration
+ * in production when none exists.
  */
 export function createBrowserShell(production: boolean): ShellController {
   let state: ShellState = {
@@ -112,11 +113,16 @@ export function createBrowserShell(production: boolean): ShellController {
     return run;
   };
   /**
-   * Check an existing registration for updates, then refresh readiness.
+   * Check an existing registration for updates, then refresh readiness, or
+   * retry registration in production when none exists.
    * Update failures preserve a waiting update as available; otherwise mark failure.
    */
   const check = async () => {
-    if (!registration) return;
+    if (!registration) {
+      if (production && window.isSecureContext && 'serviceWorker' in navigator)
+        await register();
+      return;
+    }
     try {
       await registration.update();
       await probe(true);
@@ -186,6 +192,10 @@ export function createBrowserShell(production: boolean): ShellController {
           requestedReload = false;
           emit({ repairFailed: true });
           void probe();
+          if (registration)
+            void registration.update().catch(() => {
+              if (registration?.waiting) emit({ update: 'available' });
+            });
         }
         if (event.data?.type === 'SHELL_UPDATE_FAILED') {
           cacheGeneration++;

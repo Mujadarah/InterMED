@@ -70,7 +70,8 @@ export function ShellStatus({ shell }: { shell: ShellController }) {
           <button onClick={shell.reload}>Reload shell when ready</button>
         </div>
       )}
-      {state.availability === 'ready' && (
+      {(state.availability === 'ready' ||
+        (state.availability === 'unavailable' && !update)) && (
         <button
           onClick={() => {
             void shell.check();
