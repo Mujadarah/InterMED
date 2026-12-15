@@ -198,3 +198,71 @@ test('suggests centimetres without changing the entered value or selected unit',
   await calculate.click();
   await expect(page.getByText('Result: 22.0 kg/m²')).toBeVisible();
 });
+
+test('manages focus on confirmation and post-confirm results, out-of-population errors, and radiogroup ARIA', async ({
+  page,
+}) => {
+  await page.goto('/calculators');
+  await expect(
+    page.getByRole('radiogroup', { name: 'Choose a calculator' }),
+  ).toBeVisible();
+
+  // Out-of-population marks Age in years aria-invalid, renders inline error, and focuses it.
+  await page.getByLabel('Weight', { exact: true }).fill('70');
+  await page.getByLabel('Height', { exact: true }).fill('175');
+  await page.getByLabel('Age in years').fill('17');
+  await page.getByRole('button', { name: 'Calculate' }).click();
+
+  const ageInput = page.getByLabel('Age in years');
+  await expect(ageInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(ageInput).toHaveAttribute(
+    'aria-describedby',
+    'calculator-age-help calculator-age-error',
+  );
+  await expect(ageInput).toBeFocused();
+  await expect(page.locator('#calculator-age-error')).toContainText(
+    'adults aged 18 years or older',
+  );
+
+  // Soft-check confirmation focuses confirmation h2 with visible outline; confirming focuses result h2.
+  await page.getByLabel('Weight', { exact: true }).fill('260');
+  await page.getByLabel('Age in years').fill('45');
+  await page.getByRole('button', { name: 'Calculate' }).click();
+
+  const confirmationHeading = page.getByRole('heading', {
+    level: 2,
+    name: 'These values need explicit confirmation before calculation:',
+  });
+  await expect(confirmationHeading).toBeFocused();
+  const confirmOutline = await confirmationHeading.evaluate(
+    (el) => getComputedStyle(el).outlineStyle,
+  );
+  expect(confirmOutline).not.toBe('none');
+
+  await page.getByRole('button', { name: 'I confirm these values' }).click();
+  const resultHeading = page.getByRole('heading', {
+    level: 2,
+    name: /Result:.*kg\/m²/,
+  });
+  await expect(resultHeading).toBeVisible();
+  await expect(resultHeading).toBeFocused();
+  const resultOutline = await resultHeading.evaluate(
+    (el) => getComputedStyle(el).outlineStyle,
+  );
+  expect(resultOutline).not.toBe('none');
+
+  // Category radiogroup keeps aria-describedby on the fieldset without duplicating it on radio inputs.
+  await page
+    .getByRole('radio', { name: 'eGFR, CKD-EPI 2021 creatinine (adult)' })
+    .click();
+  const sexGroup = page.getByRole('radiogroup', {
+    name: 'Sex coefficient used by the equation (female/male)',
+  });
+  await expect(sexGroup).toHaveAttribute(
+    'aria-describedby',
+    'calculator-sex-help',
+  );
+  await expect(
+    sexGroup.locator('input[type="radio"][aria-describedby]'),
+  ).toHaveCount(0);
+});
