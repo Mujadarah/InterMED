@@ -7,7 +7,7 @@ permissions:
 jobs:
   storage-recovery:
     runs-on: windows-2025
-    timeout-minutes: 22
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -20,23 +20,18 @@ jobs:
         run: npm ci --no-fund
       - name: Build web workspace
         run: npm run build
-      - name: Install Chromium and WebKit
-        run: npx playwright install chromium webkit
-      - name: Run the three tablet storage tests together
-        timeout-minutes: 4
+      - name: Install WebKit
+        run: npx playwright install webkit
+      - name: Trace the tablet home accessibility case
+        timeout-minutes: 6
         env:
           DEBUG: pw:api,pw:webserver
-        run: npm run test:browser -- tests/browser/storage-recovery.spec.ts --project=webkit-tablet --workers=1 --repeat-each=3 --trace=on --output=test-results/storage-group
-      - name: Check full-suite conditions if the storage group passes
-        timeout-minutes: 10
-        env:
-          DEBUG: pw:api,pw:webserver
-        run: npm run test:browser -- --output=test-results/full-suite
+        run: npm run test:browser -- tests/browser/accessibility-audit.spec.ts:766 --project=webkit-tablet --workers=1 --repeat-each=3 --trace=on
       - name: Save diagnostic traces
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: windows-tablet-storage-recovery
+          name: windows-tablet-home-audit
           path: test-results/
           retention-days: 7
           if-no-files-found: warn
