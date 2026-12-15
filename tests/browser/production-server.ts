@@ -342,7 +342,8 @@ self.addEventListener('message', event => {
         | 'clinical-preview'
         | 'dataset-preview'
         | 'shell-test-catalogue'
-        | 'shell-test-anmdmr',
+        | 'shell-test-anmdmr'
+        | 'shell-test-atlas',
     ) => {
       revision = value;
     },
