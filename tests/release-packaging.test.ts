@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -228,6 +229,94 @@ describe('release packaging script', () => {
       ).toHaveProperty('lockfileVersion', 3);
     });
   }, 30_000);
+
+  it('rejects credential-shaped strings in staged import-anmdmr files without writing archives', () => {
+    withTempDir('intermed-release-secret-reject-', (root) => {
+      const fakeWebDist = join(root, 'web-dist');
+      mkdirSync(fakeWebDist, { recursive: true });
+      writeFileSync(
+        join(fakeWebDist, 'index.html'),
+        '<!doctype html><title>InterMED</title>\n',
+      );
+
+      const outputDir = join(root, 'out');
+      const syntheticKey = ['standard', '_', 'f'.repeat(32)].join('');
+
+      let caughtError: Error | undefined;
+      try {
+        packageReleaseArtifacts({
+          webDistDir: fakeWebDist,
+          outputDir,
+          label: 'v0.0.0-secret-test',
+          buildImporterArtifact: ({ outputParent } = {}) => {
+            const staged = join(outputParent ?? root, 'import-anmdmr');
+            mkdirSync(join(staged, 'src'), { recursive: true });
+            writeFileSync(
+              join(staged, 'src', 'main.js'),
+              `export const key = '${syntheticKey}';\n`,
+            );
+            return staged;
+          },
+        });
+      } catch (error) {
+        caughtError = error as Error;
+      }
+
+      expect(caughtError).toBeInstanceOf(Error);
+      expect(caughtError?.message).toContain('src/main.js');
+      expect(caughtError?.message).toContain('Appwrite standard_ API key');
+      expect(caughtError?.message).not.toContain(syntheticKey);
+      expect(
+        existsSync(
+          join(outputDir, 'intermed-import-anmdmr-v0.0.0-secret-test.tar.gz'),
+        ),
+      ).toBe(false);
+      expect(
+        existsSync(join(outputDir, 'intermed-web-v0.0.0-secret-test.tar.gz')),
+      ).toBe(false);
+      expect(existsSync(join(outputDir, 'SHA256SUMS.txt'))).toBe(false);
+    });
+  });
+
+  it('still rejects credential-shaped strings inside staged importer package-lock.json', () => {
+    withTempDir('intermed-release-lock-secret-', (root) => {
+      const fakeWebDist = join(root, 'web-dist');
+      mkdirSync(fakeWebDist, { recursive: true });
+      writeFileSync(
+        join(fakeWebDist, 'index.html'),
+        '<!doctype html><title>InterMED</title>\n',
+      );
+
+      const outputDir = join(root, 'out');
+      const syntheticKey = ['standard', '_', 'a'.repeat(32)].join('');
+
+      expect(() =>
+        packageReleaseArtifacts({
+          webDistDir: fakeWebDist,
+          outputDir,
+          label: 'v0.0.0-lock-secret',
+          buildImporterArtifact: ({ outputParent } = {}) => {
+            const staged = join(outputParent ?? root, 'import-anmdmr');
+            mkdirSync(join(staged, 'src'), { recursive: true });
+            writeFileSync(join(staged, 'src', 'main.js'), 'export {};\n');
+            writeFileSync(
+              join(staged, 'package-lock.json'),
+              JSON.stringify(
+                {
+                  name: 'import-anmdmr',
+                  lockfileVersion: 3,
+                  notes: syntheticKey,
+                },
+                null,
+                2,
+              ),
+            );
+            return staged;
+          },
+        }),
+      ).toThrow(/package-lock\.json: Appwrite standard_ API key/);
+    });
+  });
 });
 
 describe('release-artifacts workflow contract', () => {
@@ -247,15 +336,20 @@ describe('release-artifacts workflow contract', () => {
     expect(header).not.toMatch(/write/);
 
     const buildJobStart = workflowText.indexOf('\n  build-and-package:\n');
+    const browserJobStart = workflowText.indexOf('\n  browser-tests:\n');
     const attestJobStart = workflowText.indexOf('\n  attest-and-publish:\n');
     expect(buildJobStart).toBeGreaterThan(jobsIndex);
-    expect(attestJobStart).toBeGreaterThan(buildJobStart);
+    expect(browserJobStart).toBeGreaterThan(buildJobStart);
+    expect(attestJobStart).toBeGreaterThan(browserJobStart);
 
-    const buildJob = workflowText.slice(buildJobStart, attestJobStart);
+    const buildJob = workflowText.slice(buildJobStart, browserJobStart);
+    const browserJob = workflowText.slice(browserJobStart, attestJobStart);
     const attestJob = workflowText.slice(attestJobStart);
 
     expect(buildJob).not.toMatch(/permissions:/);
     expect(buildJob).not.toMatch(/:\s*write\b/);
+    expect(browserJob).not.toMatch(/permissions:/);
+    expect(browserJob).not.toMatch(/:\s*write\b/);
     expect(attestJob).toMatch(/contents:\s+write/);
     expect(attestJob).toMatch(/id-token:\s+write/);
     expect(attestJob).toMatch(/attestations:\s+write/);
@@ -263,28 +357,61 @@ describe('release-artifacts workflow contract', () => {
 
   it('pins every GitHub Action to a 40-character commit SHA and disables checkout credential persistence', () => {
     const usesMatches = [...workflowText.matchAll(/\buses:\s+([^\s#]+)/g)];
-    expect(usesMatches.length).toBeGreaterThanOrEqual(6);
+    expect(usesMatches.length).toBeGreaterThanOrEqual(10);
     for (const [, actionRef] of usesMatches) {
       expect(actionRef, `action ${actionRef} must be SHA-pinned`).toMatch(
         /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/,
       );
     }
-    expect(workflowText).toMatch(/actions\/checkout@[0-9a-f]{40}/);
-    expect(workflowText).toMatch(/persist-credentials:\s+false/);
+    const checkoutMatches = [
+      ...workflowText.matchAll(/actions\/checkout@[0-9a-f]{40}/g),
+    ];
+    const persistFalseMatches = [
+      ...workflowText.matchAll(/persist-credentials:\s+false/g),
+    ];
+    expect(checkoutMatches.length).toBeGreaterThanOrEqual(2);
+    expect(persistFalseMatches.length).toBe(checkoutMatches.length);
+    expect(workflowText).toMatch(/actions\/cache@[0-9a-f]{40}/);
     expect(workflowText).toMatch(
       /actions\/attest-build-provenance@[0-9a-f]{40}/,
     );
   });
 
-  it('pins Node 22.23.2, .node-version, and npm 11.19.0 and holds zero Appwrite secrets or live deploys', () => {
-    expect(workflowText).toContain('node-version: 22.23.2');
-    expect(workflowText).toContain('node-version-file: .node-version');
-    expect(workflowText).toContain('11.19.0');
-    expect(workflowText).toContain('npm ci --no-fund');
-    expect(workflowText).toContain('npm run build');
-    expect(workflowText).toContain('npm run scan:dist');
-    expect(workflowText).toContain('npm run package:release');
-    expect(workflowText).toContain('SHA256SUMS.txt');
+  it('runs check:fast and Ubuntu browser-tests before attest-and-publish and holds zero Appwrite secrets', () => {
+    const buildJobStart = workflowText.indexOf('\n  build-and-package:\n');
+    const browserJobStart = workflowText.indexOf('\n  browser-tests:\n');
+    const attestJobStart = workflowText.indexOf('\n  attest-and-publish:\n');
+    const buildJob = workflowText.slice(buildJobStart, browserJobStart);
+    const browserJob = workflowText.slice(browserJobStart, attestJobStart);
+    const attestJob = workflowText.slice(attestJobStart);
+
+    expect(buildJob).toContain('node-version: 22.23.2');
+    expect(buildJob).toContain('node-version-file: .node-version');
+    expect(buildJob).toContain('11.19.0');
+    expect(buildJob).toContain('npm ci --no-fund');
+    const checkFastIdx = buildJob.indexOf('npm run check:fast');
+    const packageReleaseIdx = buildJob.indexOf('npm run package:release');
+    expect(checkFastIdx).toBeGreaterThan(-1);
+    expect(packageReleaseIdx).toBeGreaterThan(checkFastIdx);
+    expect(buildJob).toContain('SHA256SUMS.txt');
+
+    expect(browserJob).toContain('runs-on: ubuntu-24.04');
+    expect(browserJob).toContain('node-version-file: .node-version');
+    expect(browserJob).toContain('11.19.0');
+    expect(browserJob).toContain('npm ci --no-fund');
+    expect(browserJob).toMatch(/actions\/cache@[0-9a-f]{40}/);
+    expect(browserJob).toContain(
+      'npx playwright install --with-deps chromium webkit',
+    );
+    expect(browserJob).toContain('npx playwright install-deps chromium webkit');
+    const browserBuildIdx = browserJob.indexOf('npm run build');
+    const browserTestIdx = browserJob.indexOf('npm run test:browser');
+    expect(browserBuildIdx).toBeGreaterThan(-1);
+    expect(browserTestIdx).toBeGreaterThan(browserBuildIdx);
+
+    expect(attestJob).toMatch(
+      /needs:\s*\[\s*build-and-package\s*,\s*browser-tests\s*\]/,
+    );
 
     // Guard against Appwrite secrets or live Appwrite calls in CI.
     expect(workflowText).not.toMatch(/APPWRITE_/i);
