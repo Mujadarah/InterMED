@@ -316,10 +316,24 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
     }
   }
 
+  const dPref = (s: string, d?: unknown) => {
+    if ((globalThis as { __intermedDiagPref?: boolean }).__intermedDiagPref)
+      console.info('[diag:pref]', s, Date.now(), d ?? '');
+  };
+
   const store: LocalPreferencesStore = {
     listFavorites: async () => {
-      await deps.open();
-      return deps.requireDatabase().favorites.toArray();
+      dPref('store.fav:open:start');
+      try {
+        await deps.open();
+        dPref('store.fav:open:done');
+        const rows = await deps.requireDatabase().favorites.toArray();
+        dPref('store.fav:done', rows.length);
+        return rows;
+      } catch (e) {
+        dPref('store.fav:err', e instanceof Error ? e.message : String(e));
+        throw e;
+      }
     },
     hasFavorite: async (productId) => {
       await deps.open();
@@ -414,11 +428,20 @@ export function createPreferences(deps: PreferencesDeps): Preferences {
       return { status: 'restored', addedCount, existingCount };
     },
     listRecentSearches: async () => {
-      await deps.open();
-      const db = deps.requireDatabase();
-      return db.transaction('rw', db.recentSearches, () =>
-        pruneRecentSearches(db, deps.now()),
-      );
+      dPref('store.recent:open:start');
+      try {
+        await deps.open();
+        dPref('store.recent:open:done');
+        const db = deps.requireDatabase();
+        const rows = await db.transaction('rw', db.recentSearches, () =>
+          pruneRecentSearches(db, deps.now()),
+        );
+        dPref('store.recent:done', rows.length);
+        return rows;
+      } catch (e) {
+        dPref('store.recent:err', e instanceof Error ? e.message : String(e));
+        throw e;
+      }
     },
     addRecentSearch: async (input) => {
       const query = input.query.trim();

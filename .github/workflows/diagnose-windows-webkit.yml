@@ -1,0 +1,148 @@
+name: Diagnose Windows WebKit (disposable)
+
+on:
+  push:
+    branches:
+      - 'stitch/diagnose-windows-webkit-*'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose-preferences-webkit-phone:
+    name: Diagnose preferences export (webkit-phone, windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+          cache_path="${local_app_data}\\ms-playwright"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-windows-2025-${{ steps.playwright-cache-meta.outputs.version }}
+      - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run preferences export diagnostic (webkit-phone)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/preferences-webkit-phone.json
+        run: npx playwright test tests/browser/preferences.spec.ts --project=webkit-phone --grep "exports and restores medication favorites without importing recent searches" --repeat-each=3 --reporter=list,json
+      - name: Upload preferences diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-preferences-webkit-phone
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  diagnose-catalogue-resilience-webkit-tablet:
+    name: Diagnose catalogue resilience nav-click (webkit-tablet, windows-2025)
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version && npm --version
+          expected_node="v$(tr -d '[:space:]' < .node-version)"
+          expected_node="v${expected_node#v}"
+          actual_node="$(node --version | tr -d '\r')"
+          if [ "$actual_node" != "$expected_node" ]; then
+            echo "::error::Expected repository runtime $expected_node, got $actual_node"
+            exit 1
+          fi
+          actual_npm="$(npm --version | tr -d '\r')"
+          if [ "$actual_npm" != "11.19.0" ]; then
+            echo "::error::Expected npm 11.19.0, got $actual_npm"
+            exit 1
+          fi
+      - name: Reproducible install
+        run: npm ci --no-fund
+      - name: Build web workspace
+        run: npm run build
+      - name: Resolve Playwright cache metadata
+        id: playwright-cache-meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./node_modules/@playwright/test/package.json').version" | tr -d '\r')"
+          if [ -z "$version" ]; then
+            echo "::error::Could not resolve installed @playwright/test version"
+            exit 1
+          fi
+          local_app_data="$(printf '%s' "${LOCALAPPDATA}" | tr -d '\r')"
+          cache_path="${local_app_data}\\ms-playwright"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "cache-path=$cache_path" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.playwright-cache-meta.outputs.cache-path }}
+          key: playwright-windows-2025-${{ steps.playwright-cache-meta.outputs.version }}
+      - name: Install browser binaries and OS dependencies
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium webkit
+      - name: Run catalogue resilience diagnostic (webkit-tablet)
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/catalogue-resilience-webkit-tablet.json
+        run: npx playwright test tests/browser/catalogue-resilience.spec.ts --project=webkit-tablet --grep "closing the page mid-download during a v1 to v2 update preserves v1 and saved favorites across cold offline reopen, then recovers to v2" --repeat-each=3 --reporter=list,json
+      - name: Upload catalogue resilience diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-catalogue-resilience-webkit-tablet
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: ignore

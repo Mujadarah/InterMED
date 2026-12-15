@@ -1,5 +1,7 @@
+import { appendFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { medicationPath } from '../../apps/web/src/presentation/medication-path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import type { LocalStoreHarness } from '../../apps/web/src/dev/local-store-harness';
 import { productionServer } from './production-server';
 
@@ -64,6 +66,104 @@ async function addFavoriteFromSearch(
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+}
+
+async function readExportUiSnapshot(page: Page) {
+  try {
+    return await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll('button')];
+      const downloadBtn = buttons.find(
+        (btn) => btn.textContent?.trim() === 'Download preferences',
+      );
+      const actions = document.querySelector('.preferences-actions');
+      const dataset = document.querySelector('[data-testid="dataset-section"]');
+      return {
+        ts: Date.now(),
+        url: location.href,
+        buttonDisabled: downloadBtn?.disabled ?? null,
+        buttonAriaBusy: downloadBtn?.getAttribute('aria-busy') ?? null,
+        actionsAriaBusy: actions?.getAttribute('aria-busy') ?? null,
+        datasetState: dataset?.getAttribute('data-dataset-state') ?? null,
+        statusText:
+          document.querySelector('.preferences-status')?.textContent ?? null,
+        alertText:
+          document.querySelector('[role="alert"]')?.textContent ?? null,
+      };
+    });
+  } catch (caught) {
+    return {
+      ts: Date.now(),
+      snapshotError: caught instanceof Error ? caught.message : String(caught),
+    };
+  }
+}
+
+function startPreferencesExportDiag(page: Page, testInfo: TestInfo) {
+  const startedAt = Date.now();
+  const consoleEvents: Array<{ ts: number; type: string; text: string }> = [];
+  const pageErrors: Array<{ ts: number; message: string }> = [];
+  const downloadEvents: Array<{ ts: number; suggestedFilename: string }> = [];
+  let beforeClick: Record<string, unknown> | null = null;
+
+  const onConsole = (msg: { type(): string; text(): string }) => {
+    consoleEvents.push({ ts: Date.now(), type: msg.type(), text: msg.text() });
+  };
+  const onPageError = (err: Error) => {
+    pageErrors.push({ ts: Date.now(), message: err.message });
+  };
+  const onDownload = (dl: { suggestedFilename(): string }) => {
+    downloadEvents.push({
+      ts: Date.now(),
+      suggestedFilename: dl.suggestedFilename(),
+    });
+  };
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  page.on('download', onDownload);
+
+  return {
+    async markBeforeClick() {
+      beforeClick = await readExportUiSnapshot(page);
+    },
+    async flush(outcome: string) {
+      const afterSnapshot = await readExportUiSnapshot(page);
+      page.off('console', onConsole);
+      page.off('pageerror', onPageError);
+      page.off('download', onDownload);
+      const summary = {
+        project: testInfo.project.name,
+        repeatEachIndex: testInfo.repeatEachIndex,
+        startedAt,
+        finishedAt: Date.now(),
+        outcome,
+        beforeClick,
+        afterSnapshot,
+        downloadEvents,
+        pageErrors,
+        consoleEvents,
+      };
+      const serialized = `${JSON.stringify(summary)}\n`;
+      console.info('[diag:preferences-webkit-phone]', serialized.trim());
+      try {
+        await mkdir(resolve('test-results'), { recursive: true });
+        await appendFile(
+          resolve('test-results', 'diag-preferences-webkit-phone.log'),
+          serialized,
+          'utf8',
+        );
+      } catch {
+        /* Diagnostic file write is best-effort. */
+      }
+      try {
+        await testInfo.attach('diag-preferences-webkit-phone.log', {
+          body: Buffer.from(serialized, 'utf8'),
+          contentType: 'application/json',
+        });
+      } catch {
+        /* Test attachment is best-effort on teardown. */
+      }
+    },
+  };
 }
 
 test.describe.serial('local favorites and recent searches', () => {
@@ -289,7 +389,7 @@ test.describe.serial('local favorites and recent searches', () => {
 
   test('exports and restores medication favorites without importing recent searches', async ({
     page,
-  }) => {
+  }, testInfo) => {
     const server = await productionServer();
     server.revision('harness');
     try {
@@ -308,11 +408,24 @@ test.describe.serial('local favorites and recent searches', () => {
       );
 
       await page.goto(`${server.url}/status`);
-      const downloadPromise = page.waitForEvent('download');
-      await page.getByRole('button', { name: 'Download preferences' }).click();
-      const download = await downloadPromise;
-      const downloadPath = await download.path();
-      expect(downloadPath).toBeTruthy();
+      const exportDiag = startPreferencesExportDiag(page, testInfo);
+      let downloadPath: string | null = null;
+      let exportOutcome = 'completed';
+      try {
+        await exportDiag.markBeforeClick();
+        const downloadPromise = page.waitForEvent('download');
+        await page
+          .getByRole('button', { name: 'Download preferences' })
+          .click();
+        const download = await downloadPromise;
+        downloadPath = await download.path();
+        expect(downloadPath).toBeTruthy();
+      } catch (caught) {
+        exportOutcome = `error:${caught instanceof Error ? caught.message : String(caught)}`;
+        throw caught;
+      } finally {
+        await exportDiag.flush(exportOutcome);
+      }
 
       await page.getByRole('button', { name: 'Clear all local data' }).click();
       const clearDialog = page.getByRole('alertdialog', {

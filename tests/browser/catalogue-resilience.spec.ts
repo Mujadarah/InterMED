@@ -1,4 +1,12 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { appendFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type TestInfo,
+} from '@playwright/test';
 import {
   buildAppwriteContractState,
   prepareAppwriteCatalogueVersion,
@@ -292,10 +300,202 @@ test('mid-stream Storage drop during gzip v1 to v2 update preserves v1 and saved
   }
 });
 
+async function installNavClickProbeInPage(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    type RectSummary = { x: number; y: number; w: number; h: number } | null;
+    type InputHit = { type: string; ts: number; target: string };
+    const findLink = (): HTMLAnchorElement | null => {
+      const nav = document.querySelector('nav[aria-label="Main navigation"]');
+      if (!nav) return null;
+      return (
+        [...nav.querySelectorAll('a')].find(
+          (link) => link.textContent?.trim() === 'Development status',
+        ) ?? null
+      );
+    };
+    const readRect = (el: Element | null): RectSummary => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        x: Math.round(r.x * 100) / 100,
+        y: Math.round(r.y * 100) / 100,
+        w: Math.round(r.width * 100) / 100,
+        h: Math.round(r.height * 100) / 100,
+      };
+    };
+    const readActive = () => {
+      const el = document.activeElement;
+      return {
+        tag: el?.tagName ?? null,
+        id: el?.id || null,
+        text: (el?.textContent ?? '').trim().slice(0, 40) || null,
+      };
+    };
+
+    const targetEl = findLink();
+    const initialRect = readRect(targetEl);
+    let lastRect = initialRect;
+    let rectChangeCount = 0;
+    let frameCount = 0;
+    let firstFrameTs: number | null = null;
+    let lastFrameTs: number | null = null;
+    let maxGapMs = 0;
+    let activeElement = readActive();
+    const inputEvents: InputHit[] = [];
+    let rafId = 0;
+    let stopped = false;
+
+    const snapshot = () => ({
+      ts: Date.now(),
+      url: location.href,
+      linkFound: Boolean(targetEl ?? findLink()),
+      frameCount,
+      firstFrameTs,
+      lastFrameTs,
+      maxGapMs,
+      initialRect,
+      lastRect,
+      rectChangeCount,
+      activeElement,
+      inputEvents,
+    });
+
+    const recordInput = (event: Event) => {
+      const target = event.target as Element | null;
+      inputEvents.push({
+        type: event.type,
+        ts: Date.now(),
+        target: `${target?.tagName ?? 'unknown'}:${(target?.textContent ?? '').trim().slice(0, 30)}`,
+      });
+      console.info('[diag:nav-probe]', 'input', JSON.stringify(snapshot()));
+    };
+    const eventTypes = ['pointerdown', 'mousedown', 'mouseup', 'click'];
+    if (targetEl) {
+      for (const type of eventTypes)
+        targetEl.addEventListener(type, recordInput, { capture: true });
+    }
+
+    const tick = (ts: number) => {
+      if (stopped) return;
+      frameCount += 1;
+      if (firstFrameTs === null) firstFrameTs = Math.round(ts);
+      if (lastFrameTs !== null) {
+        const gap = Math.round(ts - lastFrameTs);
+        if (gap > maxGapMs) maxGapMs = gap;
+      }
+      lastFrameTs = Math.round(ts);
+      const currentRect = readRect(targetEl ?? findLink());
+      if (JSON.stringify(currentRect) !== JSON.stringify(lastRect)) {
+        rectChangeCount += 1;
+        lastRect = currentRect;
+      }
+      activeElement = readActive();
+      if (frameCount === 1)
+        console.info('[diag:nav-probe]', 'tick1', JSON.stringify(snapshot()));
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    const heartbeat = window.setInterval(() => {
+      if (!stopped)
+        console.info(
+          '[diag:nav-probe]',
+          'heartbeat',
+          JSON.stringify(snapshot()),
+        );
+    }, 2_000);
+
+    (
+      window as unknown as { __intermedNavProbeStop?: () => unknown }
+    ).__intermedNavProbeStop = () => {
+      if (!stopped) {
+        stopped = true;
+        cancelAnimationFrame(rafId);
+        window.clearInterval(heartbeat);
+        if (targetEl) {
+          for (const type of eventTypes)
+            targetEl.removeEventListener(type, recordInput, { capture: true });
+        }
+      }
+      return snapshot();
+    };
+  });
+}
+
+async function startNavClickProbe(page: Page, testInfo: TestInfo) {
+  const startedAt = Date.now();
+  const consoleEvents: Array<{ ts: number; type: string; text: string }> = [];
+  const pageErrors: Array<{ ts: number; message: string }> = [];
+  const onConsole = (msg: { type(): string; text(): string }) => {
+    consoleEvents.push({ ts: Date.now(), type: msg.type(), text: msg.text() });
+  };
+  const onPageError = (err: Error) => {
+    pageErrors.push({ ts: Date.now(), message: err.message });
+  };
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  await installNavClickProbeInPage(page);
+
+  return {
+    async flush(outcome: string) {
+      let finalProbe: unknown = null;
+      try {
+        finalProbe = await page.evaluate(() => {
+          const w = window as unknown as {
+            __intermedNavProbeStop?: () => unknown;
+          };
+          return w.__intermedNavProbeStop ? w.__intermedNavProbeStop() : null;
+        });
+      } catch (caught) {
+        finalProbe = {
+          probeError: caught instanceof Error ? caught.message : String(caught),
+        };
+      }
+      page.off('console', onConsole);
+      page.off('pageerror', onPageError);
+      const summary = {
+        project: testInfo.project.name,
+        repeatEachIndex: testInfo.repeatEachIndex,
+        startedAt,
+        finishedAt: Date.now(),
+        outcome,
+        finalProbe,
+        pageErrors,
+        consoleEvents,
+      };
+      const serialized = `${JSON.stringify(summary)}\n`;
+      console.info(
+        '[diag:catalogue-resilience-webkit-tablet]',
+        serialized.trim(),
+      );
+      try {
+        await mkdir(resolve('test-results'), { recursive: true });
+        await appendFile(
+          resolve(
+            'test-results',
+            'diag-catalogue-resilience-webkit-tablet.log',
+          ),
+          serialized,
+          'utf8',
+        );
+      } catch {
+        /* Diagnostic file write is best-effort. */
+      }
+      try {
+        await testInfo.attach('diag-catalogue-resilience-webkit-tablet.log', {
+          body: Buffer.from(serialized, 'utf8'),
+          contentType: 'application/json',
+        });
+      } catch {
+        /* Test attachment is best-effort on teardown. */
+      }
+    },
+  };
+}
+
 test('closing the page mid-download during a v1 to v2 update preserves v1 and saved favorites across cold offline reopen, then recovers to v2', async ({
   page,
   context,
-}) => {
+}, testInfo) => {
   const server = await productionServer(undefined, { securityHeaders: true });
   server.revision('shell-test-catalogue');
   const v1 = await prepareAppwriteCatalogueVersion({
@@ -313,7 +513,16 @@ test('closing the page mid-download during a v1 to v2 update preserves v1 and sa
 
   try {
     await acquireV1AndSaveFavorite(page, server.url);
-    await navigateTo(page, 'Development status');
+    const navProbe = await startNavClickProbe(page, testInfo);
+    let navOutcome = 'completed';
+    try {
+      await navigateTo(page, 'Development status');
+    } catch (caught) {
+      navOutcome = `error:${caught instanceof Error ? caught.message : String(caught)}`;
+      throw caught;
+    } finally {
+      await navProbe.flush(navOutcome);
+    }
 
     let notifyPartialSent: (() => void) | null = null;
     const partialSent = new Promise<void>((resolve) => {

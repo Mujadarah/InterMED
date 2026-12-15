@@ -94,35 +94,65 @@ export function LocalPreferencesSettings({
   const [error, setError] = useState('');
 
   async function downloadPreferences() {
+    const diagFlag = globalThis as { __intermedDiagPref?: boolean };
+    const diag = (step: string, detail?: Record<string, unknown>) =>
+      console.info('[diag:pref]', step, Date.now(), detail ?? {});
+    const datasetState =
+      document
+        .querySelector('[data-testid="dataset-section"]')
+        ?.getAttribute('data-dataset-state') ?? null;
+    diag('ui.entry', {
+      busyRef: busyRef.current,
+      isBusy,
+      datasetState,
+    });
     if (busyRef.current) return;
     busyRef.current = true;
+    diagFlag.__intermedDiagPref = true;
     setIsBusy(true);
     setError('');
     setStatus('');
     try {
       const exportedAt = new Date().toISOString();
+      diag('ui.export:start');
       const data = await preferences.exportPreferences(exportedAt);
+      diag('ui.export:done', {
+        favorites: data.favorites.length,
+        recentSearches: data.recentSearches.length,
+      });
       const blob = new Blob([`${JSON.stringify(data, null, 2)}\n`], {
         type: 'application/json',
       });
+      diag('ui.blob:done', { bytes: blob.size });
       const objectUrl = URL.createObjectURL(blob);
+      diag('ui.objectUrl:done', { ok: Boolean(objectUrl) });
       const anchor = document.createElement('a');
       anchor.href = objectUrl;
       anchor.download = `intermed-preferences-${exportedAt.slice(0, 10)}.json`;
       anchor.style.display = 'none';
       document.body.append(anchor);
       try {
+        diag('ui.anchorClick:before');
         anchor.click();
+        diag('ui.anchorClick:after');
       } finally {
         anchor.remove();
         URL.revokeObjectURL(objectUrl);
+        diag('ui.revokeObjectUrl:done');
       }
       setStatus('Preferences downloaded.');
-    } catch {
+      diag('ui.setStatus:done');
+    } catch (caught) {
+      diag('ui.catch', {
+        name: caught instanceof Error ? caught.name : typeof caught,
+        message: caught instanceof Error ? caught.message : String(caught),
+      });
       setError('Preferences could not be exported from this browser.');
     } finally {
+      diagFlag.__intermedDiagPref = false;
       busyRef.current = false;
       setIsBusy(false);
+      diag('ui.finally', { busyRef: false, isBusy: false });
     }
   }
 

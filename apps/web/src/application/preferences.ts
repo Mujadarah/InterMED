@@ -352,15 +352,28 @@ export function createPreferencesService(
     },
     clearRecentSearches: () => store.clearRecentSearches(),
     exportPreferences: async (exportedAt) => {
-      const [favorites, recentSearches] = await Promise.all([
-        store.listFavorites(),
-        store.listRecentSearches(),
-      ]);
-      return buildPreferencesExport({
-        exportedAt,
-        favorites,
-        recentSearches,
-      });
+      console.info('[diag:pref]', 'app.export:start', Date.now());
+      try {
+        const [favorites, recentSearches] = await Promise.all([
+          store.listFavorites(),
+          store.listRecentSearches(),
+        ]);
+        console.info('[diag:pref]', 'app.export:done', Date.now(), {
+          favorites: favorites.length,
+          recentSearches: recentSearches.length,
+        });
+        return buildPreferencesExport({
+          exportedAt,
+          favorites,
+          recentSearches,
+        });
+      } catch (caught) {
+        console.info('[diag:pref]', 'app.export:err', Date.now(), {
+          name: caught instanceof Error ? caught.name : typeof caught,
+          message: caught instanceof Error ? caught.message : String(caught),
+        });
+        throw caught;
+      }
     },
     previewFavoritesRestore: async (rawText, byteLength) => {
       const parsed = parsePreferencesBackup(rawText, byteLength);
