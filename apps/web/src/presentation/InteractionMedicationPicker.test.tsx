@@ -468,16 +468,12 @@ it('gives distinct replace and remove actions to selected products with the same
   await user.click((await screen.findAllByRole('option'))[0]!);
   await user.type(screen.getByRole('combobox'), 'Placebex');
   await user.click((await screen.findAllByRole('option'))[1]!);
-  for (const verb of ['Replace', 'Remove']) {
-    expect(
-      screen.getByRole('button', {
-        name: new RegExp(verb + ' Placebex.*25 mg.*Selected product 1'),
-      }),
-    ).toBeVisible();
-    expect(
-      screen.getByRole('button', {
-        name: new RegExp(verb + ' Placebex.*50 mg.*Selected product 2'),
-      }),
-    ).toBeVisible();
+  for (const name of [
+    /Replace Placebex.*25 mg.*Selected product 1/,
+    /Replace Placebex.*50 mg.*Selected product 2/,
+    /Remove Placebex.*25 mg.*Selected product 1/,
+    /Remove Placebex.*50 mg.*Selected product 2/,
+  ]) {
+    expect(screen.getByRole('button', { name })).toBeVisible();
   }
 });
