@@ -28,10 +28,161 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+  min-width: 0;
   padding: 0.65rem 0.9rem;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
+}
+
+.interaction-selected-copy {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.interaction-selected-name {
+  display: block;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.interaction-selected-meta,
+.interaction-picker-meta,
+.interaction-picker-hint,
+.interaction-picker-empty {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.interaction-selected-actions,
+.interaction-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.interaction-selected-actions button,
+.interaction-picker-actions button,
+.interaction-picker-controls button,
+.interaction-replace-banner button {
+  margin: 0;
+  min-width: 44px;
+}
+
+.interaction-picker {
+  margin: 1rem 0 1.25rem;
+  padding: 1rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+}
+
+.interaction-picker label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-weight: 650;
+}
+
+.interaction-picker-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.interaction-picker-controls input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.55rem 0.75rem;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #627c85;
+  border-radius: 0.3rem;
+  font: inherit;
+}
+
+.interaction-secondary-button {
+  color: var(--accent);
+  background: #fff;
+  border: 1px solid var(--accent);
+  font-weight: 650;
+}
+
+.interaction-replace-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+  padding: 0.55rem 0.75rem;
+  color: #633a09;
+  background: #fff1d2;
+  border-left: 3px solid #8b4d09;
+  border-radius: 0 0.35rem 0.35rem 0;
+}
+
+.interaction-replace-banner p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.interaction-picker-listbox {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.interaction-picker-option {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.65rem 0.85rem;
+  background: #f2f7f9;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  cursor: pointer;
+}
+
+.interaction-picker-option:not(.interaction-picker-option--selected):hover {
+  background: #e9f2f5;
+  border-color: var(--accent);
+}
+
+.interaction-picker-option--active {
+  background: #e3f0f4;
+  border-color: var(--accent);
+  outline: 2px solid #8b4d09;
+  outline-offset: 1px;
+}
+
+.interaction-picker-option--selected {
+  opacity: 0.78;
+  cursor: default;
+}
+
+.interaction-picker-option-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.interaction-picker-option-name {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.interaction-picker-option-action {
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 700;
 }
 
 .interaction-card-list {
@@ -186,5 +337,9 @@
   .interaction-selected-item {
     align-items: flex-start;
     flex-direction: column;
+  }
+  .interaction-selected-copy {
+    flex: 0 0 auto;
+    width: 100%;
   }
 }
