@@ -39,3 +39,66 @@
     transition: none;
   }
 }
+
+/* The lens samples only what's behind the search panel, never its text. */
+.atlas-pilot .search-control {
+  padding: 0.625rem 0.75rem;
+  border: 1px solid transparent;
+  border-radius: 1rem;
+  transition:
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+}
+
+.atlas-pilot .search-control input {
+  font-size: max(1rem, 16px);
+}
+
+.atlas-pilot #local-medication-search-help {
+  margin-block: 0.5rem 0;
+}
+
+.atlas-pilot .search-control:focus-within {
+  border-color: #b7c8e8;
+  background: #fffdf7;
+  box-shadow: 0 0.25rem 1rem #17212d19;
+}
+
+@media (min-height: 28rem) {
+  .atlas-pilot .search-control:focus-within {
+    position: sticky;
+    inset-block-start: max(0.5rem, env(safe-area-inset-top));
+    z-index: 1;
+  }
+}
+
+@supports (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  .atlas-pilot .search-control:focus-within {
+    background: rgb(255 253 247 / 78%);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  .atlas-pilot .search-control:focus-within input {
+    background: rgb(255 255 255 / 65%);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .atlas-pilot .search-control:focus-within {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .atlas-pilot .search-control:focus-within input {
+    background: Field;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atlas-pilot .search-control {
+    transition: none;
+  }
+}
