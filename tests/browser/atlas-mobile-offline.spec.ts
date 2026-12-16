@@ -45,12 +45,36 @@ test('Atlas fits 320 px and opens Romanian medication details directly offline',
       name: 'Caută în index: denumire, DCI sau CIM',
     });
     await expect(search).toHaveCSS('min-block-size', '44px');
+    await expect(search).toHaveCSS('font-size', '16px');
     await search.fill('fictivol');
     const result = page.getByRole('link', {
       name: /^Open Fictivol atlas-v1\b/,
     });
     await expect(result).toBeVisible();
+    const lens = page.locator('.search-control');
+    await expect(search).toBeFocused();
+    await expect(lens).toHaveCSS('position', 'sticky');
+    const backdrop = await lens.evaluate((panel) => {
+      const css = getComputedStyle(panel);
+      return (
+        css.backdropFilter || css.getPropertyValue('-webkit-backdrop-filter')
+      );
+    });
+    expect(backdrop).toMatch(/blur\([1-9]/);
+    await expect(result).toHaveCSS('filter', 'none');
     await expectNoHorizontalOverflow(page);
+    await page.evaluate(
+      () => (document.documentElement.style.fontSize = '200%'),
+    );
+    await expectNoHorizontalOverflow(page);
+    await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(lens).toHaveCSS('transition-duration', '0s');
+    await page.emulateMedia({ reducedMotion: null });
+
+    await page.keyboard.press('Tab');
+    await expect(result).toBeFocused();
+    await expect(lens).toHaveCSS('position', 'static');
     const href = await result.getAttribute('href');
     expect(href).toMatch(/^\/medication\/v1-[\w-]+\?q=fictivol$/);
     const url = new URL(href ?? '', server.url);
