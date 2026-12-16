@@ -11,8 +11,9 @@ The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and
 verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
-fingerprint as the web app. The download is not exposed in the app: full record
-validation and atomic activation are still required.
+fingerprint as the web app, validates each record and checks that its links
+resolve. The download is not exposed in the app: source permission checks
+and atomic activation are still required.
 
 ## Build and test
 

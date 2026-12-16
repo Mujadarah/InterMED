@@ -2,8 +2,9 @@
 import CryptoKit
 import Foundation
 
-/// A verified download is still a candidate. The database must apply separate
-/// schema, entity-relationship, and activation validation before using it.
+/// A validated download is still only a candidate, not an active catalogue.
+/// The local store must apply source permissions and atomic activation before
+/// the app can search or display it.
 public struct NativeCatalogueCandidate: Sendable {
     public let manifest: NativeCatalogueManifest
     public let payload: Data
@@ -47,7 +48,9 @@ public struct AppleCatalogueLoader: Sendable {
         let bytes = try await boundedRead(transport.bundleRequest(for: descriptor),
                                           session: session, limit: descriptor.byteSize)
         let payload = try verify.verify(bytes, manifest: manifest, descriptor: descriptor)
-        _ = try CatalogueSnapshotEnvelope.verify(payload, manifest: manifest)
+        let snapshot = try CatalogueSnapshotEnvelope.verify(payload, manifest: manifest)
+        try CatalogueSnapshotShape.verify(snapshot)
+        try CatalogueSnapshotReferences.verify(snapshot)
         return NativeCatalogueCandidate(manifest: manifest, payload: payload)
     }
 

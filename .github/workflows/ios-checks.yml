@@ -65,8 +65,12 @@ jobs:
               sys.exit("No available iPhone simulator")
           '
           )"
+          # A specific simulator runs on the runner architecture. Xcode may
+          # otherwise request an x86_64 app while building SwiftPM for arm64.
+          architecture="$(uname -m)"
           xcodebuild -project InterMED.xcodeproj -scheme InterMED \
-            -destination "id=$simulator" -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
+            -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
             -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
-            CODE_SIGNING_ALLOWED=NO test
+            "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test

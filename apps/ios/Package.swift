@@ -9,6 +9,6 @@ let package = Package(
     targets: [
         .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])]),
         .target(name: "InterMEDCore", dependencies: ["CZlib"]),
-        .testTarget(name: "InterMEDCoreTests", dependencies: ["InterMEDCore"])
+        .testTarget(name: "InterMEDCoreTests", dependencies: ["InterMEDCore"], resources: [.copy("Fixtures")])
     ]
 )
