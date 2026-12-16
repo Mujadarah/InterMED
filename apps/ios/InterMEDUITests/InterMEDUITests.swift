@@ -119,6 +119,57 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+
+        let submit = app.buttons["calculator-submit"]
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        let error = app.staticTexts["calculator-validation"]
+        let value = app.staticTexts["calculator-result-value"]
+        for _ in 0..<2 where !error.isHittable { app.swipeUp() }
+        XCTAssertTrue(error.exists)
+        XCTAssertTrue(error.label.contains("vârsta"))
+        XCTAssertFalse(value.exists)
+
+        for (field, sample) in [("age", "45"), ("weight", "70"), ("height", "175")] {
+            let input = app.textFields["calculator-input-" + field]
+            for _ in 0..<3 where !input.isHittable { app.swipeDown() }
+            XCTAssertTrue(input.isHittable)
+            input.tap()
+            input.typeText(sample)
+        }
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        for _ in 0..<4 where !value.isHittable { app.swipeUp() }
+        XCTAssertTrue(value.exists)
+        XCTAssertTrue(value.label.contains("22.9") || value.label.contains("22,9"))
+        XCTAssertTrue(value.label.contains("kg/m²"))
+        XCTAssertFalse(error.exists)
+
+        let height = app.textFields["calculator-input-height"]
+        for _ in 0..<4 where !height.isHittable { app.swipeDown() }
+        XCTAssertTrue(height.isHittable)
+        height.tap()
+        height.typeText(XCUIKeyboardKey.delete.rawValue)
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertFalse(value.exists)
+    }
+
+    @MainActor
     func testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord() {
         continueAfterFailure = false
         let app = XCUIApplication()

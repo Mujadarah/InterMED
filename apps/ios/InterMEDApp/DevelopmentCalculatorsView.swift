@@ -36,16 +36,16 @@ struct DevelopmentCalculatorsView: View {
                         Text(formulaTitle(formula)).tag(formula)
                     }
                 }
-                numberField("Vârsta (ani)", text: $draft.age)
+                numberField("Vârsta (ani)", text: $draft.age).accessibilityIdentifier("calculator-input-age")
                 if draft.formula != .egfr {
-                    numberField("Greutate", text: $draft.weight)
+                    numberField("Greutate", text: $draft.weight).accessibilityIdentifier("calculator-input-weight")
                     unitPicker("Unitatea greutății", options: ["kg", "lb"], selection: $draft.weightUnit)
                 }
                 if draft.formula == .bmi || draft.formula == .bsa {
-                    numberField("Înălțime", text: $draft.height)
+                    numberField("Înălțime", text: $draft.height).accessibilityIdentifier("calculator-input-height")
                     unitPicker("Unitatea înălțimii", options: ["cm", "m", "in"], selection: $draft.heightUnit)
                 } else {
-                    numberField("Creatinină serică", text: $draft.creatinine)
+                    numberField("Creatinină serică", text: $draft.creatinine).accessibilityIdentifier("calculator-input-creatinine")
                     unitPicker("Unitatea creatininei", options: ["mg/dL", "µmol/L"], selection: $draft.creatinineUnit)
                     Picker("Coeficientul folosit de formulă", selection: $draft.sex) {
                         Text("Alege").tag("")
@@ -62,6 +62,7 @@ struct DevelopmentCalculatorsView: View {
                     }
                 }
                 Button("Calculează") { calculate() }
+                    .accessibilityIdentifier("calculator-submit")
             }
             resultSection
             Section("Limitări") {
@@ -87,7 +88,7 @@ struct DevelopmentCalculatorsView: View {
     @ViewBuilder private var resultSection: some View {
         if let message = validationMessage {
             Section("Date de verificat") {
-                Text(verbatim: message)
+                Text(verbatim: message).accessibilityIdentifier("calculator-validation")
             }
         }
         if let result {
@@ -104,6 +105,7 @@ struct DevelopmentCalculatorsView: View {
                 case .value(let output):
                     Text("\(output.display.formatted(.number.precision(.fractionLength(output.precision)))) \(output.unit)")
                         .font(.title2.monospacedDigit())
+                        .accessibilityIdentifier("calculator-result-value")
                     if let classification = output.classification {
                         Text(classificationLabel(classification))
                     }
@@ -179,26 +181,25 @@ struct DevelopmentCalculatorsView: View {
             }
             if draft.formula == .clearance { inputs["weightConvention"] = .category(draft.weightType) }
             result = try Engine.calculate(draft.formula, version: draft.formula.version, inputs: inputs, confirmations: confirmations)
-        } catch InputIssue.number(let field) {
-            validationMessage = "Verifică \(field). Folosește un singur separator zecimal, fără separatori de mii."
+        } catch InputIssue.number(let field, let issue) {
+            switch issue {
+            case .missing: validationMessage = "Completează \(field)."
+            case .ambiguousComma:
+                validationMessage = "Verifică \(field). Pentru trei zecimale, folosește un punct, fără separatori de mii."
+            case .mixedSeparators:
+                validationMessage = "Verifică \(field). Nu combina punctul și virgula în același număr."
+            default: validationMessage = "Verifică \(field). Introdu un număr valid, fără separatori de mii."
+            }
         } catch {
             validationMessage = "Verifică valorile, unitățile și opțiunile necesare formulei."
         }
     }
 
-    private enum InputIssue: Error { case number(String) }
+    private enum InputIssue: Error { case number(String, Engine.NumberEntry) }
 
     private func quantity(_ raw: String, _ unit: String, field: String) throws -> Engine.Input {
-        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if token.contains(",") {
-            guard !token.contains("."),
-                  token.range(of: #"^\d+,\d+$"#, options: .regularExpression) != nil,
-                  token.range(of: #"^\d{1,3},\d{3}$"#, options: .regularExpression) == nil
-            else { throw InputIssue.number(field) }
-        }
-        guard let value = Double(token.replacingOccurrences(of: ",", with: ".")), value.isFinite else {
-            throw InputIssue.number(field)
-        }
+        let parsed = Engine.parseNumberEntry(raw)
+        guard case .value(let value) = parsed else { throw InputIssue.number(field, parsed) }
         return .quantity(value, unit)
     }
 }

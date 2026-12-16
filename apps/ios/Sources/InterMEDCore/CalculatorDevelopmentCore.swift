@@ -5,6 +5,24 @@ import Foundation
 /// Swift parity work for the pinned web calculators. This internal module
 /// has no release UI, does not persist inputs, and grants no clinical approval.
 public enum CalculatorDevelopmentCore {
+    public enum NumberEntry: Equatable, Sendable {
+        case missing, invalid, ambiguousComma, mixedSeparators, value(Double)
+    }
+
+    public static func parseNumberEntry(_ raw: String) -> NumberEntry {
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return .missing }
+        if token.contains(",") {
+            if token.contains(".") { return .mixedSeparators }
+            if token.range(of: #"^[+-]?[0-9]{1,3},[0-9]{3}$"#, options: .regularExpression) != nil {
+                return .ambiguousComma
+            }
+            guard token.range(of: #"^[0-9]+,[0-9]+$"#, options: .regularExpression) != nil else { return .invalid }
+        }
+        guard let value = Double(token.replacingOccurrences(of: ",", with: ".")), value.isFinite else { return .invalid }
+        return .value(value)
+    }
+
     public enum Formula: String, CaseIterable, Sendable {
         case bmi
         case bsa = "bsa-mosteller"

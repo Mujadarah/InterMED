@@ -78,5 +78,18 @@ final class CalculatorDevelopmentCoreTests: XCTestCase {
             XCTAssertEqual($0 as? CalculatorDevelopmentCore.Validation, .unavailable)
         }
     }
+    func testDecimalEntrySeparatesMissingAmbiguousMixedAndValidValues() {
+        let parse = CalculatorDevelopmentCore.parseNumberEntry
+        XCTAssertEqual(parse("  "), .missing)
+        XCTAssertEqual(parse(" +1,234 "), .ambiguousComma)
+        XCTAssertEqual(parse("1,234.5"), .mixedSeparators)
+        XCTAssertEqual(parse(" 1,25 "), .value(1.25))
+        XCTAssertEqual(parse("1.234"), .value(1.234))
+        XCTAssertEqual(parse("-1,25"), .invalid)
+        XCTAssertEqual(parse("1,2,3"), .invalid)
+        XCTAssertEqual(parse("1e999"), .invalid)
+        XCTAssertEqual(parse("NaN"), .invalid)
+    }
+
 }
 #endif
