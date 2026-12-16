@@ -12,18 +12,13 @@ public struct NativeCatalogueCandidate: Sendable {
 
 public struct AppleCatalogueLoader: Sendable {
     private let transport = ShellTestCatalogueTransport()
-    private let verify = CataloguePayloadVerifier { data in
-        let digits = Array("0123456789abcdef".utf8)
-        let hex = SHA256.hash(data: data).flatMap { byte in
-            [digits[Int(byte >> 4)], digits[Int(byte & 0x0f)]]
-        }
-        return "sha256:" + String(decoding: hex, as: UTF8.self)
-    }
+    private let verify = CataloguePayloadVerifier(sha256: appleCatalogueDigest)
 
     public init() {}
 
     /// Return nil only if the published immutable generation is still current.
-    public func checkAndDownload(currentIdentity: String?, currentChecksum: String?) async throws -> NativeCatalogueCandidate? {
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -35,8 +30,9 @@ public struct AppleCatalogueLoader: Sendable {
         let metadataLimit = ShellTestCatalogueTransport.maxMetadataBytes
         let manifestData = try await boundedRead(transport.manifestRequest(), session: session, limit: metadataLimit)
         let manifest = try transport.decodeManifest(manifestData)
+        guard permits(manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
 
-        if manifest.identity == currentIdentity {
+        if manifest.identity.utf8.elementsEqual(currentIdentity?.utf8 ?? "".utf8) {
             // A publisher must not change immutable contents under the same ID.
             guard manifest.checksum == currentChecksum else { throw CataloguePayloadError.integrityMismatch }
             return nil

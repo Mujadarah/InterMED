@@ -4,8 +4,8 @@ The native Swift/SwiftUI client lives alongside the PWA. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
 revision implements native navigation and a clearly marked, optional fictional
 catalogue with local search, details, Favorites, recent searches and JSON
-backup/restore in Settings. It does not yet sync the hosted catalogue or read
-real medication data. Debug builds have development calculators with no saved
+backup/restore and a confirmed local-data reset in Settings. The checked-in build does not download the hosted
+catalogue or read real medication data because it has no independent grant. Debug builds have development calculators with no saved
 inputs and an opt-in interaction preview with a fixed set of fictional products
 and a single fictional source. These tools are excluded from Release builds and
 are not for clinical use.
@@ -16,9 +16,9 @@ verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
 fingerprint as the web app, validates each record and checks that its links
 resolve. The offline store keeps a previous validated generation when a write
-fails or a newer download is corrupt. The approval check requires a separate,
-unexpired permission for the exact identity-only generation. The app does not
-yet connect these pieces or ship with an approval for a live download.
+fails or a newer download is corrupt. The iOS runtime binds storage and display
+to a separate, unexpired permission for the exact identity-only generation.
+Without a configured grant, it neither opens cached data nor makes a request.
 
 ## Build and test
 

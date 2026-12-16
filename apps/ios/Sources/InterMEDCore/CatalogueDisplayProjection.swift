@@ -2,32 +2,32 @@ import Foundation
 
 /// Source states remain distinct in the app. In particular, "unknown" is not
 /// rewritten as a value and "missing" is not recovered from another source.
-enum CatalogueDisplayField: Equatable, Sendable {
+public enum CatalogueDisplayField: Equatable, Sendable {
     case present(String)
     case missing
     case unknown(reason: String)
 
-    var value: String? {
+    public var value: String? {
         if case .present(let value) = self { return value }
         return nil
     }
 }
 
-struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
-    let id: String
-    let name: String
-    let originalDCI: CatalogueDisplayField
-    let strength: CatalogueDisplayField
-    let form: CatalogueDisplayField
-    let cim: CatalogueDisplayField
-    let ingredientNames: [String]
-    let atcCodes: [String]
-    let manufacturers: [String]
-    let sourceName: String
-    let sourceVersion: String
-    let sourceRecordKey: String
-    let datasetVersionID: String
-    let status: String
+public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let originalDCI: CatalogueDisplayField
+    public let strength: CatalogueDisplayField
+    public let form: CatalogueDisplayField
+    public let cim: CatalogueDisplayField
+    public let ingredientNames: [String]
+    public let atcCodes: [String]
+    public let manufacturers: [String]
+    public let sourceName: String
+    public let sourceVersion: String
+    public let sourceRecordKey: String
+    public let datasetVersionID: String
+    public let status: String
 
     var searchRecord: CatalogueSearchRecord {
         .init(productID: id, commercialName: name,

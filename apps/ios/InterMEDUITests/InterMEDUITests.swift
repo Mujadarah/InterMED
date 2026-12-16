@@ -83,16 +83,18 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(open.isHittable)
         open.tap()
 
-        let optIn = app.switches["interaction-preview-opt-in"]
+        let optIn = app.buttons["interaction-preview-opt-in"]
         XCTAssertTrue(optIn.waitForExistence(timeout: 5))
-        let first = app.switches["interaction-product-Fictivol"]
+        let first = app.buttons["interaction-product-Fictivol"]
         XCTAssertFalse(first.exists)
         optIn.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         first.tap()
-        let second = app.switches["interaction-product-Placebex"]
+        XCTAssertTrue(first.isSelected)
+        let second = app.buttons["interaction-product-Placebex"]
         XCTAssertTrue(second.exists)
         second.tap()
+        XCTAssertTrue(second.isSelected)
         let check = app.buttons["check-fictional-interactions"]
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)

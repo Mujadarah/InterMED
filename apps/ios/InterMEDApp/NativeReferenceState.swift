@@ -10,6 +10,18 @@ final class NativeReferenceState {
     private(set) var results: CatalogueSearchResults?
     private(set) var canSavePreferences = false
     var showsPreferencesError = false
+    private(set) var hasCatalogueGrant = false
+    private(set) var catalogueIsUpdating = false
+    private(set) var catalogueProblem = false
+    private(set) var localDataIsClearing = false
+    var showsClearError = false
+    private var officialSnapshot: NativeCatalogueSnapshot?
+    private var isDemoSelected = false
+    private var didOpenOfficial = false
+
+    private let runtime = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first.map { NativeCatalogueRuntime(directory: $0.appendingPathComponent("InterMEDCatalogue", isDirectory: true)) }
+
 
     private let store: LocalPreferencesStore? = {
         #if DEBUG
@@ -43,17 +55,54 @@ final class NativeReferenceState {
         }
     }
 
+    func openOfficial(query: String) async {
+        guard !didOpenOfficial, let runtime else { return }
+        didOpenOfficial = true
+        hasCatalogueGrant = await runtime.hasCurrentGrant
+        do {
+            officialSnapshot = try await runtime.current().map(NativeCatalogueSnapshot.init)
+            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
+        } catch { catalogueProblem = true }
+    }
+
+    func refreshOfficial(query: String) async {
+        guard let runtime, !catalogueIsUpdating else { return }
+        catalogueIsUpdating = true
+        catalogueProblem = false
+        defer { catalogueIsUpdating = false }
+        do {
+            officialSnapshot = try await runtime.update().map(NativeCatalogueSnapshot.init)
+            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
+        } catch { catalogueProblem = true }
+        hasCatalogueGrant = await runtime.hasCurrentGrant
+        if !hasCatalogueGrant {
+            officialSnapshot = nil
+            if !isDemoSelected { snapshot = nil; results = nil }
+        }
+    }
+
+    var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
+
+    func clearExpiredCatalogue() async {
+        guard let deadline = catalogueDeadline, deadline <= .now else { return }
+        officialSnapshot = nil
+        if !isDemoSelected { snapshot = nil; results = nil }
+        if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
+    }
+
     func showDemo() {
+        isDemoSelected = true
         snapshot = NativeCatalogueSnapshot.demo
     }
 
-    func hideDemo() {
-        snapshot = nil
-        results = nil
+    func hideDemo(query: String) {
+        isDemoSelected = false
+        snapshot = officialSnapshot
+        search(query)
     }
 
     func search(_ query: String) {
-        results = snapshot?.index.search(query)
+        results = snapshot?.search(query)
     }
 
     func recordOpenedSearch(_ query: String) {
@@ -72,8 +121,30 @@ final class NativeReferenceState {
         persist { $0.clearRecents() }
     }
 
+    func clearLocalData() async -> Bool {
+        guard canSavePreferences, !catalogueIsUpdating, !localDataIsClearing, let store else { return false }
+        localDataIsClearing = true
+        defer { localDataIsClearing = false }
+        // Remove the view even if the operation only partially completes.
+        isDemoSelected = false
+        snapshot = nil
+        officialSnapshot = nil
+        results = nil
+        do {
+            try await runtime?.clearLocalCatalogue()
+            let empty = LocalPreferences()
+            try store.save(empty)
+            preferences = empty
+            catalogueProblem = false
+            return true
+        } catch {
+            showsClearError = true
+            return false
+        }
+    }
+
     private func persist(_ mutate: (inout LocalPreferences) -> Void) {
-        guard canSavePreferences, let store else { return }
+        guard canSavePreferences, !localDataIsClearing, let store else { return }
         var candidate = preferences
         mutate(&candidate)
         do {
@@ -94,6 +165,11 @@ struct NativeMedicine: Identifiable {
     let cim: String?
     let atc: String?
     let manufacturer: String?
+    var sourceLabel: String? = nil
+    var sourceVersion: String? = nil
+    var sourceRecord: String? = nil
+    var fieldState: [String: CatalogueDisplayField] = [:]
+    var status: String? = nil
 
     var rowDescription: String? {
         let values = [ingredient, strength, form].compactMap { $0 }
@@ -107,19 +183,44 @@ struct NativeMedicine: Identifiable {
     }
 }
 
-/// Compile-time fictional examples only. Backend records never enter the source bundle.
+/// The demonstration is compiled separately from any approved local catalogue.
 struct NativeCatalogueSnapshot {
     let version: String
-    let index: CatalogueSearchIndex
+    let approved: NativeApprovedCatalogue?
+    private let demoIndex: CatalogueSearchIndex?
     private let medicines: [String: NativeMedicine]
+
+    var isDemo: Bool { approved == nil }
 
     init(version: String, medicines: [NativeMedicine]) throws {
         self.version = version
-        index = try CatalogueSearchIndex(medicines.map(\.searchRecord))
+        approved = nil
+        demoIndex = try CatalogueSearchIndex(medicines.map(\.searchRecord))
         self.medicines = Dictionary(uniqueKeysWithValues: medicines.map { ($0.id, $0) })
     }
 
-    func medicine(_ id: String) -> NativeMedicine? { medicines[id] }
+    init(_ approved: NativeApprovedCatalogue) {
+        version = approved.manifest.version
+        self.approved = approved
+        demoIndex = nil
+        medicines = [:]
+    }
+
+    func search(_ query: String) -> CatalogueSearchResults? {
+        approved?.search(query) ?? demoIndex?.search(query)
+    }
+
+    func medicine(_ id: String) -> NativeMedicine? {
+        guard let item = approved?.medicine(id) else { return medicines[id] }
+        return NativeMedicine(
+            id: item.id, name: item.name, ingredient: item.originalDCI.value, strength: item.strength.value,
+            form: item.form.value, cim: item.cim.value, atc: item.atcCodes.isEmpty ? nil : item.atcCodes.joined(separator: ", "),
+            manufacturer: item.manufacturers.isEmpty ? nil : item.manufacturers.joined(separator: ", "),
+            sourceLabel: item.sourceName, sourceVersion: item.sourceVersion, sourceRecord: item.sourceRecordKey,
+            fieldState: ["ingredient": item.originalDCI, "strength": item.strength, "form": item.form, "cim": item.cim],
+            status: item.status
+        )
+    }
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
         NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",

@@ -6,6 +6,14 @@ struct OfflineCatalogueStamp: Codable, Equatable, Sendable {
     let identity: String
     let checksum: String
     let publishedAt: Date
+    let manifest: NativeCatalogueManifest?
+
+    init(identity: String, checksum: String, publishedAt: Date, manifest: NativeCatalogueManifest? = nil) {
+        self.identity = identity
+        self.checksum = checksum
+        self.publishedAt = publishedAt
+        self.manifest = manifest
+    }
 }
 
 struct OfflineCatalogueGeneration: Equatable, Sendable {
@@ -22,7 +30,7 @@ struct OfflineCatalogueRead: Equatable, Sendable {
 /// visibility boundary; incomplete slot writes never change what opens offline.
 actor OfflineCatalogueStore {
     enum Failure: Error, Equatable {
-        case staleGeneration, conflictingGeneration, invalidPointer, cannotRecover
+        case staleGeneration, conflictingGeneration, invalidPointer, cannotRecover, clearedDuringUpdate
     }
 
     private enum Slot: String, Codable {
@@ -42,6 +50,7 @@ actor OfflineCatalogueStore {
 
     private let directory: URL
     private let validate: @Sendable (OfflineCatalogueGeneration) throws -> Void
+    private(set) var accessEpoch: UInt64 = 0
     private var pointerURL: URL { directory.appendingPathComponent("active-v1.json") }
 
     init(directory: URL, validate: @escaping @Sendable (OfflineCatalogueGeneration) throws -> Void) {
@@ -59,7 +68,8 @@ actor OfflineCatalogueStore {
     /// atomic pointer is written. Each actor serializes its activation calls;
     /// create only one store instance per application directory.
     @discardableResult
-    func activate(_ candidate: OfflineCatalogueGeneration) throws -> Bool {
+    func activate(_ candidate: OfflineCatalogueGeneration, ifEpoch expected: UInt64? = nil) throws -> Bool {
+        if let expected, expected != accessEpoch { throw Failure.clearedDuringUpdate }
         guard candidate.bytes.count <= ShellTestCatalogueTransport.maxCatalogueBytes else {
             throw CatalogueTransportError.responseTooLarge
         }
@@ -92,6 +102,21 @@ actor OfflineCatalogueStore {
         let newPointer = Pointer(active: next, previous: current?.entry)
         try JSONEncoder().encode(newPointer).write(to: pointerURL, options: .atomic)
         return true
+    }
+
+    /// Revoke visibility before removing retained files. The epoch prevents
+    /// a download that started before the user cleared local data from
+    /// restoring those files once its network work finishes.
+    func clear() throws {
+        accessEpoch &+= 1
+        try removeIfPresent(pointerURL)
+        try removeIfPresent(slotURL(.a))
+        try removeIfPresent(slotURL(.b))
+    }
+
+    private func removeIfPresent(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     }
 
     private func readPointer() throws -> Pointer? {

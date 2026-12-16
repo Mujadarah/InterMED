@@ -15,14 +15,32 @@ struct DevelopmentInteractionsView: View {
                 Label("Exemple fictive. Nu pentru uz clinic.", systemImage: "exclamationmark.triangle")
                 Text("Previzualizarea nu verifică medicamente reale și nu recomandă tratamente.")
                     .foregroundStyle(.secondary)
-                Toggle("Activează previzualizarea fictivă", isOn: $optedIn)
-                    .accessibilityIdentifier("interaction-preview-opt-in")
+                Button {
+                    if optedIn {
+                        products.removeAll()
+                        result = nil
+                    }
+                    optedIn.toggle()
+                } label: {
+                    Text(optedIn ? "Închide previzualizarea" : "Deschide previzualizarea fictivă")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("interaction-preview-opt-in")
             }
             if optedIn {
                 Section("Produse fictive") {
                     ForEach(Preview.Product.allCases, id: \.self) { product in
-                        Toggle(isOn: selected(product)) { Text(verbatim: product.rawValue) }
-                            .accessibilityIdentifier("interaction-product-" + product.rawValue)
+                        Button {
+                            if !products.insert(product).inserted { products.remove(product) }
+                            result = nil
+                        } label: {
+                            Label(product.rawValue, systemImage: products.contains(product) ? "checkmark.circle.fill" : "circle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(products.contains(product) ? .isSelected : [])
+                        .accessibilityIdentifier("interaction-product-" + product.rawValue)
                     }
                     Button("Verifică exemplele") { result = Preview.evaluate(products) }
                         .disabled(products.isEmpty)
@@ -32,19 +50,6 @@ struct DevelopmentInteractionsView: View {
             }
         }
         .navigationTitle("Interacțiuni de test")
-        .onChange(of: optedIn) { _, enabled in
-            if !enabled {
-                products.removeAll()
-                result = nil
-            }
-        }
-    }
-
-    private func selected(_ product: Preview.Product) -> Binding<Bool> {
-        Binding(get: { products.contains(product) }, set: {
-            if $0 { products.insert(product) } else { products.remove(product) }
-            result = nil
-        })
     }
 
     @ViewBuilder private func report(_ result: Preview.Result) -> some View {

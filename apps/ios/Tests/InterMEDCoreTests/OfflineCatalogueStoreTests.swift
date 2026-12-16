@@ -106,6 +106,29 @@ final class OfflineCatalogueStoreTests: XCTestCase {
         XCTAssertEqual(reopened?.generation, newer)
     }
 
+    func testClearRemovesBothSlotsAndRejectsLateDownloadFromOldEpoch() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storage(dir)
+        let oldEpoch = await store.accessEpoch
+        _ = try await store.activate(generation(1), ifEpoch: oldEpoch)
+        _ = try await store.activate(generation(2), ifEpoch: oldEpoch)
+
+        try await store.clear()
+        let current = try await storage(dir).current()
+        XCTAssertNil(current)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+        do {
+            _ = try await store.activate(generation(3), ifEpoch: oldEpoch)
+            XCTFail("An in-flight download restored locally deleted data")
+        } catch let error as OfflineCatalogueStore.Failure {
+            XCTAssertEqual(error, .clearedDuringUpdate)
+        }
+        let newEpoch = await store.accessEpoch
+        let updated = try await store.activate(generation(3), ifEpoch: newEpoch)
+        XCTAssertTrue(updated)
+    }
+
     private func storage(_ directory: URL) -> OfflineCatalogueStore {
         // Test double for caller-supplied digest/shape/permission validation.
         OfflineCatalogueStore(directory: directory) {

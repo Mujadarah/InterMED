@@ -8,7 +8,7 @@ public enum CatalogueTransportError: Error, Equatable, Sendable {
          incompatibleClient, mismatchedVersion, unsupportedContent, invalidFileID
 }
 
-public struct NativeCatalogueManifest: Sendable {
+public struct NativeCatalogueManifest: Codable, Equatable, Sendable {
     public let dataset: String
     public let schemaVersion: String
     public let minimumClientVersion: String

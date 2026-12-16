@@ -15,7 +15,8 @@ struct ShellTestCatalogueApproval: Sendable {
 
     /// The caller must pass a snapshot that has already passed the envelope,
     /// exact shape and reference checks. Failures do not alter the local store.
-    func check(_ snapshot: [String: [[String: Any]]], manifest: NativeCatalogueManifest, now: Date) throws {
+    @discardableResult
+    func check(_ snapshot: [String: [[String: Any]]], manifest: NativeCatalogueManifest, now: Date) throws -> Date {
         guard generationID.utf8.elementsEqual(manifest.identity.utf8), manifest.checksum == checksum,
               ShellTestCatalogueTransport.validChecksum(checksum),
               manifest.dataset == "anmdmr", let version = snapshot["datasetVersions"]?.first
@@ -65,6 +66,7 @@ struct ShellTestCatalogueApproval: Sendable {
                 }
             }
         }
+        return min(validUntil, sourceExpiry)
     }
 
     private func present(_ value: Any?) -> String? {

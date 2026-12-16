@@ -13,10 +13,12 @@ struct InterMEDApp: App {
 
 @MainActor
 private struct InterMEDHome: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
     @State private var route: [String] = []
     @State private var confirmsRecentClear = false
+    @State private var confirmsLocalClear = false
     @State private var confirmsDemoChange = false
     @State private var requestsBackupImport = false
     @State private var requestsBackupExport = false
@@ -33,7 +35,21 @@ private struct InterMEDHome: View {
             settingsTab
                 .tabItem { Label("Stare și setări", systemImage: "gearshape") }
         }
-        .task { catalogue.openPreferences() }
+        .disabled(catalogue.localDataIsClearing)
+        .task {
+            catalogue.openPreferences()
+            await catalogue.openOfficial(query: query)
+            catalogue.search(query)
+        }
+        .task(id: catalogue.catalogueDeadline) {
+            guard let deadline = catalogue.catalogueDeadline else { return }
+            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
+            catch { return }
+            await catalogue.clearExpiredCatalogue()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await catalogue.clearExpiredCatalogue() } }
+        }
         .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -51,7 +67,9 @@ private struct InterMEDHome: View {
                     ContentUnavailableView(
                         "Niciun catalog disponibil",
                         systemImage: "books.vertical",
-                        description: Text("Deschide Stare și setări pentru a încerca datele demonstrative din această versiune.")
+                        description: Text(catalogue.hasCatalogueGrant
+                            ? "Deschide Stare și setări pentru a verifica actualizările."
+                            : "Deschide Stare și setări pentru a încerca datele demonstrative din această versiune.")
                     )
                 }
             }
@@ -75,9 +93,19 @@ private struct InterMEDHome: View {
                 .foregroundStyle(.secondary)
             if let snapshot = catalogue.snapshot {
                 LabeledContent("Catalog", value: snapshot.version)
-                Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                if snapshot.isDemo {
+                    Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if let approved = snapshot.approved {
+                    Label("Catalog local verificat", systemImage: "internaldrive")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if approved.recoveredPrevious {
+                        Label("Se folosește ultima versiune disponibilă.", systemImage: "clock.arrow.circlepath")
+                            .font(.footnote)
+                    }
+                }
             }
         }
     }
@@ -165,16 +193,22 @@ private struct InterMEDHome: View {
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("medication-detail-name")
-                detailValue("Substanță activă", medicine.ingredient)
-                detailValue("Concentrație", medicine.strength)
-                detailValue("Formă farmaceutică", medicine.form)
-                detailValue("CIM", medicine.cim)
+                detailValue("Substanță activă", medicine.ingredient, state: medicine.fieldState["ingredient"])
+                detailValue("Concentrație", medicine.strength, state: medicine.fieldState["strength"])
+                detailValue("Formă farmaceutică", medicine.form, state: medicine.fieldState["form"])
+                detailValue("CIM", medicine.cim, state: medicine.fieldState["cim"])
                 detailValue("ATC", medicine.atc)
                 detailValue("Producător", medicine.manufacturer)
+                if let status = medicine.status, status != "active" {
+                    Text("Statutul produsului nu este activ în catalogul local.")
+                        .font(.footnote)
+                }
             }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
-                LabeledContent("Sursă", value: "Date fictive InterMED")
+                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Date fictive InterMED")
+                if let version = medicine.sourceVersion { detailValue("Versiunea sursei", version) }
+                if let record = medicine.sourceRecord { detailValue("Referința din sursă", record) }
                 Label("Nu pentru uz clinic", systemImage: "info.circle")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -196,12 +230,13 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func detailValue(_ title: LocalizedStringKey, _ value: String?) -> some View {
+    private func detailValue(_ title: LocalizedStringKey, _ value: String?, state: CatalogueDisplayField? = nil) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let value { Text(verbatim: value) }
+            else if case .unknown? = state { Text("Necunoscut conform sursei").foregroundStyle(.secondary) }
             else { Text("Nu este furnizat de sursă").foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)
@@ -253,10 +288,34 @@ private struct InterMEDHome: View {
                 Section("Catalog local") {
                     if let snapshot = catalogue.snapshot {
                         LabeledContent("Versiune", value: snapshot.version)
-                        Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo() }
+                        if let published = snapshot.approved?.manifest.publicationDate {
+                            detailValue("Publicat de InterMED", published)
+                        }
+                        if let upstream = snapshot.approved?.manifest.upstreamPublicationDate {
+                            detailValue("Data publicării la sursă", upstream)
+                        }
+                    }
+                    if catalogue.snapshot?.isDemo == true {
+                        Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
                     } else {
                         Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
                             .accessibilityIdentifier("open-demo-catalogue")
+                    }
+                    if catalogue.hasCatalogueGrant {
+                        Button("Verifică actualizările") {
+                            Task {
+                                await catalogue.refreshOfficial(query: query)
+                                catalogue.search(query)
+                            }
+                        }
+                        .disabled(catalogue.catalogueIsUpdating)
+                        if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
+                    } else {
+                        Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
+                            .foregroundStyle(.secondary)
+                    }
+                    if catalogue.catalogueProblem {
+                        Text("Actualizarea nu a putut fi verificată. Datele locale nu au fost șterse.")
                     }
                     Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
                 }
@@ -287,6 +346,9 @@ private struct InterMEDHome: View {
                     Text("Favoritele și căutările recente se păstrează pe acest dispozitiv, fără cont.")
                     Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }
                         .disabled(!catalogue.canSavePreferences || catalogue.preferences.visibleRecents(at: .now).isEmpty)
+                    Button("Șterge toate datele locale", role: .destructive) { confirmsLocalClear = true }
+                        .disabled(!catalogue.canSavePreferences || catalogue.catalogueIsUpdating)
+                    if catalogue.localDataIsClearing { ProgressView("Se șterg datele locale") }
                 }
             }
             .navigationTitle("Stare și setări")
@@ -354,6 +416,20 @@ private struct InterMEDHome: View {
             }
             .confirmationDialog("Ștergi căutările recente?", isPresented: $confirmsRecentClear) {
                 Button("Șterge căutările recente", role: .destructive) { catalogue.clearRecents() }
+            }
+            .confirmationDialog("Ștergi toate datele locale?", isPresented: $confirmsLocalClear, titleVisibility: .visible) {
+                Button("Șterge datele de pe dispozitiv", role: .destructive) {
+                    Task {
+                        if await catalogue.clearLocalData() { query = ""; route.removeAll() }
+                    }
+                }
+            } message: {
+                Text("Se șterg catalogul descărcat, favoritele și căutările recente de pe acest dispozitiv. Fișierele exportate nu sunt afectate.")
+            }
+            .alert("Datele locale nu au putut fi șterse complet", isPresented: $catalogue.showsClearError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Încearcă din nou după ce deblochezi dispozitivul.")
             }
         }
     }
