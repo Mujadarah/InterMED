@@ -57,16 +57,30 @@ public enum SyntheticInteractionPreview {
         public var id: String { source + "/" + version }
     }
 
+    public enum ComparisonScenario: Hashable, Sendable { case coveredNoRecord, differingBand }
+
+    public enum SourceDifference: Equatable, Sendable {
+        case none, reportedVersusNoRecord, differingReportedBands
+    }
+
     public struct PairResult: Identifiable, Equatable, Sendable {
         public let pair: Pair
         public let sources: [SourceAssessment]
         public var id: String { pair.id }
         // Kept accessible for the default parity fixture (browser uses one source).
         public var coverage: Coverage { sources.first?.coverage ?? .notEvaluated }
-        public var hasDifferentReports: Bool {
-            let hasReport = sources.contains { if case .reported = $0.coverage { return true }; return false }
-            return hasReport && sources.contains { $0.coverage == .coveredNoRecord }
+        public var sourceDifference: SourceDifference {
+            let bands = Set(sources.compactMap { assessment -> String? in
+                if case .reported(let report) = assessment.coverage { return report.reportedBand }
+                return nil
+            })
+            if bands.count > 1 { return .differingReportedBands }
+            if !bands.isEmpty && sources.contains(where: { $0.coverage == .coveredNoRecord }) {
+                return .reportedVersusNoRecord
+            }
+            return .none
         }
+        public var hasDifferentReports: Bool { sourceDifference != .none }
     }
 
     public struct Result: Equatable, Sendable {
@@ -86,7 +100,15 @@ public enum SyntheticInteractionPreview {
     private static let comparisonCovered: Set<Ingredient> = [.fictivolinum, .placebexium]
     private static let covered: Set<Ingredient> = [.fictivolinum, .placebexium, .synthetinum]
 
-    public static func evaluate(_ products: Set<Product>, includeComparison: Bool = false) -> Result {
+    public static func replacing(_ previous: Product, with next: Product, in products: Set<Product>) -> Set<Product> {
+        guard products.contains(previous), !products.contains(next) else { return products }
+        var result = products
+        result.remove(previous)
+        result.insert(next)
+        return result
+    }
+
+    public static func evaluate(_ products: Set<Product>, includeComparison: Bool = false, comparison: ComparisonScenario = .coveredNoRecord) -> Result {
         var perIngredient: [Ingredient: Set<Product>] = [:]
         let unmapped = products.filter { $0.ingredients.isEmpty }.sorted { $0.rawValue < $1.rawValue }
         for product in products {
@@ -111,8 +133,21 @@ public enum SyntheticInteractionPreview {
                 var assessments = [SourceAssessment(source: source, version: fixtureVersion, coverage: coverage)]
                 if includeComparison {
                     let isCovered = comparisonCovered.contains(pair.first) && comparisonCovered.contains(pair.second)
-                    assessments.append(.init(source: comparisonSource, version: comparisonVersion,
-                                             coverage: isCovered ? .coveredNoRecord : .notEvaluated))
+                    let dissent = comparison == .differingBand
+                    let otherSource = dissent ? "source.synthetic-disagreement" : comparisonSource
+                    let otherVersion = dissent ? "synthetic-disagreement-v1" : comparisonVersion
+                    let otherCoverage: Coverage
+                    if !isCovered {
+                        otherCoverage = .notEvaluated
+                    } else if dissent && pair == Pair(.fictivolinum, .placebexium) {
+                        otherCoverage = .reported(.init(source: otherSource, version: otherVersion,
+                                                        title: "Synthetic disagreement fixture",
+                                                        reportedBand: "source-band-crimson",
+                                                        summary: "Fictional comparison for interface verification only."))
+                    } else {
+                        otherCoverage = .coveredNoRecord
+                    }
+                    assessments.append(.init(source: otherSource, version: otherVersion, coverage: otherCoverage))
                 }
                 rows.append(.init(pair: pair, sources: assessments))
             }

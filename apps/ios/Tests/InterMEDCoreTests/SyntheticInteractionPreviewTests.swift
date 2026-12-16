@@ -60,5 +60,34 @@ final class SyntheticInteractionPreviewTests: XCTestCase {
         XCTAssertFalse(unexamined.hasDifferentReports)
     }
 
+    func testReportedBandDisagreementRetainsBothSourcesAndDoesNotMeanNoRecord() throws {
+        let compared = Preview.evaluate([.fictivol, .placebex], includeComparison: true, comparison: .differingBand)
+        let pair = try XCTUnwrap(compared.rows.first { $0.pair == .init(.fictivolinum, .placebexium) })
+        XCTAssertEqual(pair.sourceDifference, .differingReportedBands)
+        let evidence = pair.sources.compactMap { assessment -> Preview.Evidence? in
+            if case .reported(let report) = assessment.coverage { return report }
+            return nil
+        }
+        XCTAssertEqual(evidence.map(\.reportedBand), ["Fixture band A", "source-band-crimson"])
+        XCTAssertEqual(evidence.map(\.source), [Preview.source, "source.synthetic-disagreement"])
+        XCTAssertEqual(evidence.map(\.version), [Preview.fixtureVersion, "synthetic-disagreement-v1"])
+        let unevaluated = try XCTUnwrap(compared.rows.first { $0.pair == .init(.fictivolinum, .synthetinum) })
+        XCTAssertEqual(unevaluated.sources[1].coverage, .notEvaluated)
+        XCTAssertEqual(unevaluated.sourceDifference, .none)
+    }
+
+    func testReplacingASelectedFixtureRecomputesPairsWithoutKeepingOldEvidence() {
+        let selection: Set<Preview.Product> = [.fictivol, .placebex]
+        let previous = Preview.evaluate(selection)
+        XCTAssertTrue(previous.rows.contains { if case .reported = $0.coverage { return true }; return false })
+        let replaced = Preview.replacing(.placebex, with: .unresolvedExample, in: selection)
+        XCTAssertEqual(replaced, [.fictivol, .unresolvedExample])
+        let updated = Preview.evaluate(replaced)
+        XCTAssertTrue(updated.rows.isEmpty)
+        XCTAssertEqual(updated.unmapped, [.unresolvedExample])
+        XCTAssertEqual(Preview.replacing(.placebex, with: .fictivol, in: selection), selection)
+        XCTAssertEqual(Preview.replacing(.duplicateExample, with: .unresolvedExample, in: selection), selection)
+    }
+
 }
 #endif

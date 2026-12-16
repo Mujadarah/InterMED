@@ -9,6 +9,7 @@ struct DevelopmentInteractionsView: View {
     @State private var result: Preview.Result?
     @State private var optedIn = false
     @State private var includeComparison = false
+    @State private var comparison: Preview.ComparisonScenario = .coveredNoRecord
 
     var body: some View {
         Form {
@@ -21,6 +22,7 @@ struct DevelopmentInteractionsView: View {
                         products.removeAll()
                         result = nil
                         includeComparison = false
+                        comparison = .coveredNoRecord
                     }
                     optedIn.toggle()
                 } label: {
@@ -53,11 +55,41 @@ struct DevelopmentInteractionsView: View {
                     }
                     .accessibilityAddTraits(includeComparison ? .isSelected : [])
                     .accessibilityIdentifier("interaction-preview-comparison")
+                    if includeComparison {
+                        Picker("Scenariu de comparație", selection: $comparison) {
+                            Text("A doua sursă nu are o înregistrare").tag(Preview.ComparisonScenario.coveredNoRecord)
+                            Text("Sursele raportează categorii diferite").tag(Preview.ComparisonScenario.differingBand)
+                        }
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("interaction-comparison-scenario")
+                        .onChange(of: comparison) { _, _ in result = nil }
+                    }
                     Button("Verifică exemplele") {
-                        result = Preview.evaluate(products, includeComparison: includeComparison)
+                        result = Preview.evaluate(products, includeComparison: includeComparison, comparison: comparison)
                     }
                         .disabled(products.isEmpty)
                         .accessibilityIdentifier("check-fictional-interactions")
+                }
+                if !products.isEmpty {
+                    Section("Selecție") {
+                        ForEach(Preview.Product.allCases.filter { products.contains($0) }, id: \.self) { product in
+                            Menu {
+                                ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
+                                    Button("Înlocuiește cu \(candidate.rawValue)") {
+                                        let updated = Preview.replacing(product, with: candidate, in: products)
+                                        if updated != products {
+                                            result = nil
+                                            products = updated
+                                        }
+                                    }
+                                }
+                            } label: {
+                                Label("Înlocuiește: \(product.rawValue)", systemImage: "arrow.left.arrow.right")
+                            }
+                            .disabled(products.count == Preview.Product.allCases.count)
+                            .accessibilityIdentifier("replace-fictional-" + product.rawValue)
+                        }
+                    }
                 }
                 if let result { report(result) }
             }
@@ -81,20 +113,24 @@ struct DevelopmentInteractionsView: View {
             }
             LabeledContent("Sursă fictivă", value: Preview.source)
             LabeledContent("Versiune", value: Preview.fixtureVersion)
-            if includeComparison {
-                LabeledContent("Sursă de comparație", value: Preview.comparisonSource)
-                LabeledContent("Versiune de comparație", value: Preview.comparisonVersion)
-            }
         }
         ForEach(result.rows) { row in
             Section {
                 Text(verbatim: row.pair.first.rawValue + " + " + row.pair.second.rawValue)
                     .font(.headline)
-                if row.hasDifferentReports {
+                switch row.sourceDifference {
+                case .reportedVersusNoRecord:
                     Label("Sursele fictive raportează diferit", systemImage: "exclamationmark.triangle")
                         .accessibilityIdentifier("synthetic-interaction-comparison")
                     Text("O sursă raportează un exemplu, iar cealaltă nu are o înregistrare pentru perechea evaluată.")
                         .font(.footnote)
+                case .differingReportedBands:
+                    Label("Categoriile raportate diferă", systemImage: "exclamationmark.triangle")
+                        .accessibilityIdentifier("synthetic-interaction-differing-bands")
+                    Text("Ambele surse fictive au o înregistrare pentru pereche. Categoriile sunt afișate separat.")
+                        .font(.footnote)
+                case .none:
+                    EmptyView()
                 }
                 ForEach(row.sources) { assessment in
                     VStack(alignment: .leading, spacing: 8) {

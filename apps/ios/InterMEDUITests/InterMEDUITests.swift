@@ -160,5 +160,38 @@ final class InterMEDUITests: XCTestCase {
         let discrepancy = app.descendants(matching: .any)["synthetic-interaction-comparison"].firstMatch
         for _ in 0..<2 where !discrepancy.exists { app.swipeUp() }
         XCTAssertTrue(discrepancy.exists)
+
+        let scenario = app.descendants(matching: .any)["interaction-comparison-scenario"].firstMatch
+        for _ in 0..<5 where !scenario.isHittable { app.swipeDown() }
+        XCTAssertTrue(scenario.isHittable)
+        scenario.tap()
+        let differingMode = app.buttons["Sursele raportează categorii diferite"].firstMatch
+        XCTAssertTrue(differingMode.waitForExistence(timeout: 5))
+        differingMode.tap()
+        for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let differingBands = app.descendants(matching: .any)["synthetic-interaction-differing-bands"].firstMatch
+        for _ in 0..<6 where !differingBands.exists { app.swipeUp() }
+        XCTAssertTrue(differingBands.exists)
+        XCTAssertFalse(discrepancy.exists)
+
+        let replace = app.buttons["replace-fictional-Placebex"].firstMatch
+        for _ in 0..<6 where !replace.isHittable { app.swipeDown() }
+        XCTAssertTrue(replace.isHittable)
+        replace.tap()
+        let unmapped = app.buttons["Înlocuiește cu Mapare neconfirmată (exemplu fictiv)"].firstMatch
+        XCTAssertTrue(unmapped.waitForExistence(timeout: 5))
+        unmapped.tap()
+        // The previous two-source evidence must disappear before any re-check.
+        XCTAssertFalse(differingBands.exists)
+        for _ in 0..<4 where !check.isHittable { app.swipeDown() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let noDistinctPair = app.staticTexts["Nu există nicio pereche distinctă de substanțe care să poată fi evaluată."]
+        for _ in 0..<6 where !noDistinctPair.exists { app.swipeUp() }
+        XCTAssertTrue(noDistinctPair.exists)
+        XCTAssertFalse(report.exists)
+
     }
 }
