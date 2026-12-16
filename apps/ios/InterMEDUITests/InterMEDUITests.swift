@@ -72,7 +72,7 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
         XCTAssertTrue(reset.isHittable)
         reset.tap()
-        let cancelReset = app.buttons["Anulează ștergerea"]
+        let cancelReset = app.buttons["cancel-local-data-reset"]
         XCTAssertTrue(cancelReset.waitForExistence(timeout: 5))
         cancelReset.tap()
         favorites.tap()
@@ -82,7 +82,7 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
         XCTAssertTrue(reset.isHittable)
         reset.tap()
-        let confirmReset = app.buttons["Șterge datele de pe dispozitiv"]
+        let confirmReset = app.buttons["confirm-local-data-reset"]
         XCTAssertTrue(confirmReset.waitForExistence(timeout: 5))
         confirmReset.tap()
         let favoritesEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: favorites)

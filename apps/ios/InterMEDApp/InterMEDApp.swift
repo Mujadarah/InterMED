@@ -50,6 +50,31 @@ private struct InterMEDHome: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await catalogue.clearExpiredCatalogue() } }
         }
+        .sheet(isPresented: $confirmsLocalClear) {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Se șterg catalogul descărcat, favoritele și căutările recente de pe acest dispozitiv. Fișierele exportate nu sunt afectate.")
+                    }
+                    Section {
+                        Button("Șterge datele de pe dispozitiv", role: .destructive) {
+                            confirmsLocalClear = false
+                            Task {
+                                if await catalogue.clearLocalData() { query = ""; route.removeAll() }
+                            }
+                        }
+                        .accessibilityIdentifier("confirm-local-data-reset")
+                    }
+                }
+                .navigationTitle("Ștergi datele locale?")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Anulează") { confirmsLocalClear = false }
+                            .accessibilityIdentifier("cancel-local-data-reset")
+                    }
+                }
+            }
+        }
         .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -417,16 +442,6 @@ private struct InterMEDHome: View {
             }
             .confirmationDialog("Ștergi căutările recente?", isPresented: $confirmsRecentClear) {
                 Button("Șterge căutările recente", role: .destructive) { catalogue.clearRecents() }
-            }
-            .confirmationDialog("Ștergi toate datele locale?", isPresented: $confirmsLocalClear, titleVisibility: .visible) {
-                Button("Șterge datele de pe dispozitiv", role: .destructive) {
-                    Task {
-                        if await catalogue.clearLocalData() { query = ""; route.removeAll() }
-                    }
-                }
-                Button("Anulează ștergerea", role: .cancel) {}
-            } message: {
-                Text("Se șterg catalogul descărcat, favoritele și căutările recente de pe acest dispozitiv. Fișierele exportate nu sunt afectate.")
             }
             .alert("Datele locale nu au putut fi șterse complet", isPresented: $catalogue.showsClearError) {
                 Button("OK", role: .cancel) {}
