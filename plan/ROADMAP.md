@@ -87,7 +87,7 @@ Portable encrypted export/import and individual case export; recovery/rollback t
 
 Oncology (colorectal, gastric/upper GI, HPB, pancreatic), broader surgery/perioperative/emergency workflows, ICU/internal medicine/infectious diseases/cardiology/vascular specialties. Retain TNM/stage/biomarkers, pathology and evidence-backed treatment sequencing/MDT review.
 
-Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. Native application development is cancelled; iPhone/iPad access remains through Safari/PWA.
+Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. iPhone/iPad access remains through Safari/PWA, with a [native iOS companion](NATIVE_IOS.md) following its own acceptance gates.
 
 ## Production/regulatory gate
 

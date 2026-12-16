@@ -14,7 +14,7 @@ Scope: MVP, milestones 1–2.
 
 1. The canonical first-party client shall be a responsive installable PWA built with React, TypeScript and Vite; Next.js shall not be required without an architectural decision.
 2. The PWA shall target iPhone/iPad Safari, Android and Windows/macOS/Linux browsers in installed and tab modes; platform limitations shall be documented.
-3. The application shall be PWA-only; no native application, native build or App Store submission is planned.
+3. The PWA shall remain supported alongside the [native iOS companion](NATIVE_IOS.md). Native acceptance and release gates are separate; App Store submission is not implied.
 4. The application shall provide manifest.webmanifest, scoped start URL, standalone display, installable metadata, normal/maskable icons and HTTPS service-worker registration.
 5. The service worker shall cache a versioned application shell, provide offline startup/fallback and expose safe update/reload handling.
 6. Layouts shall support phone touch targets, iPhone safe areas, tablet and desktop navigation, keyboard use and accessible error/status presentation.

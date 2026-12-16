@@ -1,0 +1,27 @@
+# InterMED for iOS
+
+The native Swift/SwiftUI client lives alongside the PWA. See the [native scope
+and parity checklist](../../plan/NATIVE_IOS.md). The current development
+revision implements native navigation and a clearly marked, optional fictional
+catalogue with local search, details, Favorites and recent searches. It does
+not yet sync the hosted catalogue, read real medication data, or implement the
+calculator and interaction screens. It is not for clinical use.
+
+## Build and test
+
+- Portable local search and preferences tests: `cd apps/ios && swift test`.
+  Swift 6 or newer is required. Running these tests on Linux does not build
+  SwiftUI or validate iOS behavior.
+- On a Mac with a supported Xcode and iOS simulator SDK, open
+  `apps/ios/InterMED.xcodeproj`, select the **InterMED** scheme and a simulator.
+  The project uses a local Swift package and no third-party packages.
+- On first launch, open **Stare și setări → Deschide catalogul demonstrativ**.
+  Search for `șirex` or `sirex`, inspect both strengths, save one product
+  to **Favorite**, then return to the same search.
+- The development bundle identifier in the Xcode project is for unsigned
+  simulator builds. For device tests, use a separately selected and
+  team-owned beta identifier and signing configuration. This repository
+  does not register identifiers, perform signing, or upload builds.
+
+Keep signing keys, account credentials, proprietary data and patient
+information out of source, fixtures and CI logs.

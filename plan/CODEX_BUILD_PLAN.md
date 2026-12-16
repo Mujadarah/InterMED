@@ -127,7 +127,7 @@ Acceptance: all applicable checks have recorded passing evidence or an explicit 
 
 Optional accounts/social login/passkeys, favorites sync, clinician notes/lists, patient/encounter/diagnosis/procedure/vitals/labs models, patient-specific dosing/allergy checks, OCR, pathways/evidence, AI, encrypted external backup, organizations/interoperability and advanced specialties require later specifications/gates in ROADMAP.
 
-Native iOS/iPadOS implementation is cancelled, including native-only SDKs/builds/synchronization. iPhone/iPad support is through the PWA. Appwrite infrastructure is **not** deferred.
+Existing PWA and Appwrite implementation gates stay in force. The [separate native iOS track](NATIVE_IOS.md) adds Swift/SwiftUI feature parity without replacing the web build or approving clinical distribution.
 
 ## Evidence record per milestone
 

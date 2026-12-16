@@ -111,4 +111,4 @@ The following useful non-native references are retained from the earlier source 
 
 ## Platform scope
 
-Native iOS/iPadOS application development, SDKs and distribution are cancelled. iPhone/iPad remain target PWA devices; their Safari installation/storage references above remain relevant.
+iPhone/iPad remain target PWA devices; their Safari references above remain relevant. The [native iOS track](NATIVE_IOS.md) selects Swift/SwiftUI and Apple platform APIs; new SDKs or distribution changes are not implied.

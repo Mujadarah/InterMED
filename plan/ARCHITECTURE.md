@@ -98,5 +98,5 @@ Preserve FHIR-aware clinical models, terminology licensing checks, longitudinal 
 
 ## Platform scope
 
-Native iOS/iPadOS application development is cancelled, not deferred. iPhone and iPad remain supported through Safari and the installable PWA. No native-client modules, SDKs, build pipelines or cloud-sync adapters are planned.
+iPhone and iPad remain supported through Safari and the installable PWA. The [native iOS companion](NATIVE_IOS.md) uses Swift and SwiftUI under `apps/ios/`. The two clients share versioned data contracts and synthetic parity fixtures, not runtime code or storage.
 

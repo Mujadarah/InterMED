@@ -1,0 +1,177 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        A10000000000000000000001 = {
+            isa = PBXProject;
+            attributes = {
+                BuildIndependentTargetsInParallel = YES;
+                LastSwiftUpdateCheck = 2600;
+                LastUpgradeCheck = 2600;
+            };
+            buildConfigurationList = A10000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = ro;
+            hasScannedForEncodings = 0;
+            knownRegions = (ro, Base,);
+            mainGroup = A10000000000000000000003;
+            packageReferences = (A10000000000000000000016,);
+            productRefGroup = A10000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A10000000000000000000005,);
+        };
+        A10000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A1000000000000000000000B, A1000000000000000000000C,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A10000000000000000000003 = {
+            isa = PBXGroup;
+            children = (A10000000000000000000007, A10000000000000000000004,);
+            sourceTree = "<group>";
+        };
+        A10000000000000000000004 = {
+            isa = PBXGroup;
+            children = (A10000000000000000000006,);
+            name = Products;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A1000000000000000000000A;
+            buildPhases = (A10000000000000000000008, A10000000000000000000013, A10000000000000000000014,);
+            buildRules = ();
+            dependencies = ();
+            name = InterMED;
+            packageProductDependencies = (A10000000000000000000017,);
+            productName = InterMED;
+            productReference = A10000000000000000000006;
+            productType = "com.apple.product-type.application";
+        };
+        A10000000000000000000006 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.application;
+            includeInIndex = 0;
+            path = InterMED.app;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A10000000000000000000007 = {
+            isa = PBXGroup;
+            children = (A1000000000000000000000F, A10000000000000000000010,);
+            path = InterMEDApp;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000008 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A10000000000000000000011, A10000000000000000000012,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A1000000000000000000000A = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A1000000000000000000000D, A1000000000000000000000E,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A1000000000000000000000B = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                ENABLE_TESTABILITY = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SDKROOT = iphoneos;
+                SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+                SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+                SWIFT_VERSION = 6.0;
+            };
+            name = Debug;
+        };
+        A1000000000000000000000C = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_VERSION = 6.0;
+            };
+            name = Release;
+        };
+        A1000000000000000000000D = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = InterMED;
+                INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.medical";
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                INTERMED_BUNDLE_ID = "org.intermed.reference.development";
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(INTERMED_BUNDLE_ID)";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Debug;
+        };
+        A1000000000000000000000E = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = InterMED;
+                INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.medical";
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                INTERMED_BUNDLE_ID = "org.intermed.reference.development";
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(INTERMED_BUNDLE_ID)";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Release;
+        };
+        A1000000000000000000000F = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = InterMEDApp.swift;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000010 = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = NativeReferenceState.swift;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000011 = { isa = PBXBuildFile; fileRef = A1000000000000000000000F; };
+        A10000000000000000000012 = { isa = PBXBuildFile; fileRef = A10000000000000000000010; };
+        A10000000000000000000013 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A10000000000000000000018,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A10000000000000000000014 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A10000000000000000000016 = { isa = XCLocalSwiftPackageReference; relativePath = "."; };
+        A10000000000000000000017 = {
+            isa = XCSwiftPackageProductDependency;
+            package = A10000000000000000000016;
+            productName = InterMEDCore;
+        };
+        A10000000000000000000018 = { isa = PBXBuildFile; productRef = A10000000000000000000017; };
+    };
+    rootObject = A10000000000000000000001;
+}

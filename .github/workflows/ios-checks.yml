@@ -1,0 +1,40 @@
+name: Native iOS checks
+
+on:
+  pull_request:
+    paths:
+      - 'apps/ios/**'
+      - '.github/workflows/ios-checks.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'apps/ios/**'
+      - '.github/workflows/ios-checks.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Swift core and unsigned iOS build
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && swift --version
+      - run: swift test
+      - run: |
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
+            CODE_SIGNING_ALLOWED=NO build
