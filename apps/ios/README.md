@@ -9,9 +9,10 @@ calculator and interaction screens. It is not for clinical use.
 
 The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and
-verifies the compressed and decoded lengths and SHA-256 digests. The download
-is not exposed in the app: snapshot validation and atomic activation are still
-required.
+verifies the compressed and decoded lengths and SHA-256 digests. It also checks
+the embedded generation, source set, record counts, and the same internal
+fingerprint as the web app. The download is not exposed in the app: full record
+validation and atomic activation are still required.
 
 ## Build and test
 

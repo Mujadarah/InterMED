@@ -46,8 +46,9 @@ public struct AppleCatalogueLoader: Sendable {
         let descriptor = try transport.decodeDescriptor(descriptorData, manifest: manifest)
         let bytes = try await boundedRead(transport.bundleRequest(for: descriptor),
                                           session: session, limit: descriptor.byteSize)
-        return NativeCatalogueCandidate(manifest: manifest,
-                                        payload: try verify.verify(bytes, manifest: manifest, descriptor: descriptor))
+        let payload = try verify.verify(bytes, manifest: manifest, descriptor: descriptor)
+        _ = try CatalogueSnapshotEnvelope.verify(payload, manifest: manifest)
+        return NativeCatalogueCandidate(manifest: manifest, payload: payload)
     }
 
     private func boundedRead(_ request: URLRequest, session: URLSession, limit: Int) async throws -> Data {

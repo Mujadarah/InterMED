@@ -9,6 +9,9 @@ public enum CatalogueTransportError: Error, Equatable, Sendable {
 }
 
 public struct NativeCatalogueManifest: Sendable {
+    public let dataset: String
+    public let schemaVersion: String
+    public let minimumClientVersion: String
     public let identity: String
     public let version: String
     public let sourceIDs: [String]
@@ -22,6 +25,9 @@ public struct NativeCatalogueManifest: Sendable {
     public let clinicalReviewReference: String
 
     fileprivate init(row: VersionRow, counts: [String: Int]) {
+        dataset = row.dataset
+        schemaVersion = row.schemaVersion
+        minimumClientVersion = row.minimumClientVersion
         identity = row.datasetVersionId ?? row.id
         version = row.version
         sourceIDs = row.sourceIds

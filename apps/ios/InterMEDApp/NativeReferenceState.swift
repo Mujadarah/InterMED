@@ -11,8 +11,20 @@ final class NativeReferenceState {
     private(set) var canSavePreferences = false
     var showsPreferencesError = false
 
-    private let store = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-        .first.map { LocalPreferencesStore(directory: $0.appendingPathComponent("InterMEDNative", isDirectory: true)) }
+    private let store: LocalPreferencesStore? = {
+        #if DEBUG
+        // Keep UI tests isolated without permitting an arbitrary file path or
+        // adding a launch override to Release builds.
+        if let value = ProcessInfo.processInfo.environment["INTERMED_TEST_PREFERENCES_ID"],
+           let id = UUID(uuidString: value) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InterMEDUITest-" + id.uuidString, isDirectory: true)
+            return LocalPreferencesStore(directory: directory)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first.map { LocalPreferencesStore(directory: $0.appendingPathComponent("InterMEDNative", isDirectory: true)) }
+    }()
     private var didOpen = false
 
     func openPreferences() {

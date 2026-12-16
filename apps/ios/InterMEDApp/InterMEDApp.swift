@@ -123,6 +123,7 @@ private struct InterMEDHome: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("catalogue-product-" + medicine.id)
                         }
                     }
                 } header: {
@@ -157,6 +158,7 @@ private struct InterMEDHome: View {
                 Text(verbatim: medicine.name)
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("medication-detail-name")
                 detailValue("Substanță activă", medicine.ingredient)
                 detailValue("Concentrație", medicine.strength)
                 detailValue("Formă farmaceutică", medicine.form)
@@ -183,6 +185,7 @@ private struct InterMEDHome: View {
                     Label(saved ? "Elimină din Favorite" : "Adaugă la Favorite", systemImage: saved ? "star.fill" : "star")
                 }
                 .disabled(!catalogue.canSavePreferences)
+                .accessibilityIdentifier("toggle-medication-favorite")
             }
         }
     }
@@ -215,12 +218,15 @@ private struct InterMEDHome: View {
                         } label: {
                             medicineRow(medicine)
                         }
+                        .accessibilityIdentifier("favorite-" + favorite.productID)
                     } else {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(verbatim: favorite.commercialName).font(.headline)
                             Text("Disponibilitatea nu poate fi verificată în catalogul local.")
                                 .foregroundStyle(.secondary)
                         }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("favorite-" + favorite.productID)
                     }
                 }
             }
@@ -237,6 +243,7 @@ private struct InterMEDHome: View {
                         Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo() }
                     } else {
                         Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
+                            .accessibilityIdentifier("open-demo-catalogue")
                     }
                     Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
                 }
@@ -248,7 +255,7 @@ private struct InterMEDHome: View {
             }
             .navigationTitle("Stare și setări")
             .confirmationDialog("Deschizi datele demonstrative?", isPresented: $confirmsDemoChange) {
-                Button("Deschide catalogul demonstrativ") {
+                Button("Deschide datele fictive") {
                     catalogue.showDemo()
                     catalogue.search(query)
                 }

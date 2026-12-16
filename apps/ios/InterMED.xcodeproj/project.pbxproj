@@ -10,6 +10,9 @@
                 BuildIndependentTargetsInParallel = YES;
                 LastSwiftUpdateCheck = 2600;
                 LastUpgradeCheck = 2600;
+                TargetAttributes = {
+                    A10000000000000000000020 = { TestTargetID = A10000000000000000000005; };
+                };
             };
             buildConfigurationList = A10000000000000000000002;
             compatibilityVersion = "Xcode 14.0";
@@ -21,7 +24,7 @@
             productRefGroup = A10000000000000000000004;
             projectDirPath = "";
             projectRoot = "";
-            targets = (A10000000000000000000005,);
+            targets = (A10000000000000000000005, A10000000000000000000020,);
         };
         A10000000000000000000002 = {
             isa = XCConfigurationList;
@@ -31,12 +34,12 @@
         };
         A10000000000000000000003 = {
             isa = PBXGroup;
-            children = (A10000000000000000000007, A10000000000000000000004,);
+            children = (A10000000000000000000007, A10000000000000000000023, A10000000000000000000004,);
             sourceTree = "<group>";
         };
         A10000000000000000000004 = {
             isa = PBXGroup;
-            children = (A10000000000000000000006,);
+            children = (A10000000000000000000006, A10000000000000000000022,);
             name = Products;
             sourceTree = "<group>";
         };
@@ -172,6 +175,93 @@
             productName = InterMEDCore;
         };
         A10000000000000000000018 = { isa = PBXBuildFile; productRef = A10000000000000000000017; };
+        A10000000000000000000020 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A10000000000000000000021;
+            buildPhases = (A10000000000000000000026, A10000000000000000000027,);
+            buildRules = ();
+            dependencies = (A1000000000000000000002A,);
+            name = InterMEDUITests;
+            productName = InterMEDUITests;
+            productReference = A10000000000000000000022;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        A10000000000000000000021 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A10000000000000000000028, A10000000000000000000029,);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A10000000000000000000022 = {
+            isa = PBXFileReference;
+            explicitFileType = wrapper.cfbundle;
+            includeInIndex = 0;
+            path = InterMEDUITests.xctest;
+            sourceTree = BUILT_PRODUCTS_DIR;
+        };
+        A10000000000000000000023 = {
+            isa = PBXGroup;
+            children = (A10000000000000000000024,);
+            path = InterMEDUITests;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000024 = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = InterMEDUITests.swift;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000025 = { isa = PBXBuildFile; fileRef = A10000000000000000000024; };
+        A10000000000000000000026 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A10000000000000000000025,);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A10000000000000000000027 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        A10000000000000000000028 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = "org.intermed.reference.development.uitests";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = InterMED;
+            };
+            name = Debug;
+        };
+        A10000000000000000000029 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = "org.intermed.reference.development.uitests";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = InterMED;
+            };
+            name = Release;
+        };
+        A1000000000000000000002A = {
+            isa = PBXTargetDependency;
+            target = A10000000000000000000005;
+            targetProxy = A1000000000000000000002B;
+        };
+        A1000000000000000000002B = {
+            isa = PBXContainerItemProxy;
+            containerPortal = A10000000000000000000001;
+            proxyType = 1;
+            remoteGlobalIDString = A10000000000000000000005;
+            remoteInfo = InterMED;
+        };
     };
     rootObject = A10000000000000000000001;
 }

@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   native:
-    name: Swift core and unsigned iOS build
+    name: Swift core, unsigned build and iPhone smoke
     runs-on: macos-26
     timeout-minutes: 20
     defaults:
@@ -38,3 +38,35 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Run iPhone simulator smoke
+        shell: bash
+        run: |
+          simulator="$(
+            xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+
+          devices = json.load(sys.stdin)["devices"]
+          ios = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          runtimes = sorted(
+              (key for key in devices if key.startswith(ios)),
+              key=lambda key: tuple(int(part) for part in key[len(ios):].split("-")),
+              reverse=True,
+          )
+          for runtime in runtimes:
+              phones = [device for device in devices[runtime]
+                        if device["isAvailable"] and device["name"].startswith("iPhone")]
+              if not phones:
+                  continue
+              phone = min(phones, key=lambda device: (device["name"] != "iPhone 17", device["name"], device["udid"]))
+              print("Using " + phone["name"] + " on " + runtime, file=sys.stderr)
+              print(phone["udid"])
+              break
+          else:
+              sys.exit("No available iPhone simulator")
+          '
+          )"
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -destination "id=$simulator" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
+            -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
+            CODE_SIGNING_ALLOWED=NO test

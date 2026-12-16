@@ -44,6 +44,9 @@ code is not independently validated by running web tests.
    of existing web CI. Verify clean install, offline cold reopen, failed sync
    with a retained catalogue, privacy and bulk updates before release.
 
+See the [iOS test gates](NATIVE_IOS_TESTING.md) for what CI proves and what
+still needs a physical iPhone.
+
 TestFlight is a verification channel for this app, not the product scope.
 Use a separate beta bundle ID if Brandon signs on his Apple Developer team.
 Reserve the final bundle ID for the eventual publishing account; keep signing
