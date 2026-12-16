@@ -159,6 +159,8 @@ private struct InterMEDHome: View {
                     }
                 }
             }
+        } else if catalogue.isSearching {
+            ProgressView("Se caută în catalog")
         } else if let results = catalogue.results {
             if results.matches.isEmpty {
                 ContentUnavailableView.search(text: query)

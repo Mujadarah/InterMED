@@ -92,7 +92,10 @@ public struct CatalogueSearchIndex: Sendable {
         let limit = min(50, max(0, limit))
         var buckets: [[CatalogueSearchMatch]] = [[], [], []]
         var total = 0
-        for entry in entries {
+        for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled {
+                return CatalogueSearchResults(matches: [], total: 0)
+            }
             guard let rank = entry.rank(for: query) else { continue }
             total += 1
             if buckets[rank.rawValue].count < limit {

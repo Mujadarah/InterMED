@@ -8,6 +8,8 @@ final class NativeReferenceState {
     private(set) var preferences = LocalPreferences()
     private(set) var snapshot: NativeCatalogueSnapshot?
     private(set) var results: CatalogueSearchResults?
+    private(set) var isSearching = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     private(set) var canSavePreferences = false
     var showsPreferencesError = false
     private(set) var hasCatalogueGrant = false
@@ -77,7 +79,7 @@ final class NativeReferenceState {
         hasCatalogueGrant = await runtime.hasCurrentGrant
         if !hasCatalogueGrant {
             officialSnapshot = nil
-            if !isDemoSelected { snapshot = nil; results = nil }
+            if !isDemoSelected { snapshot = nil; cancelSearch() }
         }
     }
 
@@ -86,7 +88,7 @@ final class NativeReferenceState {
     func clearExpiredCatalogue() async {
         guard let deadline = catalogueDeadline, deadline <= .now else { return }
         officialSnapshot = nil
-        if !isDemoSelected { snapshot = nil; results = nil }
+        if !isDemoSelected { snapshot = nil; cancelSearch() }
         if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
     }
 
@@ -102,7 +104,29 @@ final class NativeReferenceState {
     }
 
     func search(_ query: String) {
-        results = snapshot?.search(query)
+        cancelSearch()
+        guard let snapshot, !CatalogueSearchIndex.normalize(query).isEmpty else { return }
+        isSearching = true
+        searchTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(65)) }
+            catch { return }
+            let worker = Task.detached(priority: .userInitiated) { snapshot.search(query) }
+            let outcome = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.results = outcome
+            self.isSearching = false
+        }
+    }
+
+    private func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        results = nil
+        isSearching = false
     }
 
     func recordOpenedSearch(_ query: String) {
@@ -129,7 +153,7 @@ final class NativeReferenceState {
         isDemoSelected = false
         snapshot = nil
         officialSnapshot = nil
-        results = nil
+        cancelSearch()
         do {
             try await runtime?.clearLocalCatalogue()
             let empty = LocalPreferences()
@@ -156,7 +180,7 @@ final class NativeReferenceState {
     }
 }
 
-struct NativeMedicine: Identifiable {
+struct NativeMedicine: Identifiable, Sendable {
     let id: String
     let name: String
     let ingredient: String?
@@ -184,7 +208,7 @@ struct NativeMedicine: Identifiable {
 }
 
 /// The demonstration is compiled separately from any approved local catalogue.
-struct NativeCatalogueSnapshot {
+struct NativeCatalogueSnapshot: Sendable {
     let version: String
     let approved: NativeApprovedCatalogue?
     private let demoIndex: CatalogueSearchIndex?

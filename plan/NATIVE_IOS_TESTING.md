@@ -20,6 +20,11 @@ native and web checks for the exact current commit after every push;
 a prior green run is not evidence for a new commit. Capture the Xcode
 result bundle on failures when it can be kept free of private data.
 
+The package includes a search check on 32,873 fictional products. It holds
+visible results to 50, keeps the full count and order, and checks cancelled
+search work. This protects result behavior, not a physical-device latency or
+memory target.
+
 ## Before a beta is distributed
 
 - Run clean install and in-place update on a physical iPhone. Download the
