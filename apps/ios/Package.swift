@@ -7,7 +7,8 @@ let package = Package(
     platforms: [.iOS(.v17), .macOS(.v14)],
     products: [.library(name: "InterMEDCore", targets: ["InterMEDCore"])],
     targets: [
-        .target(name: "InterMEDCore"),
+        .systemLibrary(name: "CZlib", pkgConfig: "zlib", providers: [.apt(["zlib1g-dev"])]),
+        .target(name: "InterMEDCore", dependencies: ["CZlib"]),
         .testTarget(name: "InterMEDCoreTests", dependencies: ["InterMEDCore"])
     ]
 )

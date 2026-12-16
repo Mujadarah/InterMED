@@ -7,6 +7,12 @@ catalogue with local search, details, Favorites and recent searches. It does
 not yet sync the hosted catalogue, read real medication data, or implement the
 calculator and interaction screens. It is not for clinical use.
 
+The native transport can validate an anonymous Shell Test download as a
+candidate. It binds the release and bundle metadata, limits file sizes, and
+verifies the compressed and decoded lengths and SHA-256 digests. The download
+is not exposed in the app: snapshot validation and atomic activation are still
+required.
+
 ## Build and test
 
 - Portable local search and preferences tests: `cd apps/ios && swift test`.
