@@ -245,7 +245,12 @@ struct NativeCatalogueSnapshot: Sendable {
             form: item.form.value, cim: item.cim.value, atc: item.atcCodes.isEmpty ? nil : item.atcCodes.joined(separator: ", "),
             manufacturer: item.manufacturers.isEmpty ? nil : item.manufacturers.joined(separator: ", "),
             sourceLabel: item.sourceName, sourceVersion: item.sourceVersion, sourceRecord: item.sourceRecordKey,
-            fieldState: ["ingredient": item.originalDCI, "strength": item.strength, "form": item.form, "cim": item.cim],
+            fieldState: [
+                "ingredient": item.originalDCI, "strength": item.strength, "form": item.form, "cim": item.cim,
+                "route": item.route, "pack": item.pack, "authorizationNumber": item.authorizationNumber,
+                "authorizationDate": item.authorizationDate, "authorizationStatus": item.authorizationStatus,
+                "authorizationHolder": item.authorizationHolder
+            ],
             status: item.status
         )
     }

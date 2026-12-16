@@ -20,6 +20,12 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     public let strength: CatalogueDisplayField
     public let form: CatalogueDisplayField
     public let cim: CatalogueDisplayField
+    public let route: CatalogueDisplayField
+    public let pack: CatalogueDisplayField
+    public let authorizationNumber: CatalogueDisplayField
+    public let authorizationDate: CatalogueDisplayField
+    public let authorizationStatus: CatalogueDisplayField
+    public let authorizationHolder: CatalogueDisplayField
     public let ingredientNames: [String]
     public let atcCodes: [String]
     public let manufacturers: [String]
@@ -48,6 +54,7 @@ struct CatalogueDisplayProjection: Sendable {
         let forms = Self.keyed(snapshot["dosageForms", default: []], "originalSourceText")
         let atc = Self.keyed(snapshot["atcCodes", default: []], "code")
         let manufacturers = Self.keyed(snapshot["manufacturers", default: []], "name")
+        let holders = Self.keyed(snapshot["marketingAuthorizationHolders", default: []], "name")
         let ingredients = Self.keyed(snapshot["activeIngredients", default: []], "preferredName")
         var ingredientDCI: [Data: String] = [:]
         for ingredient in snapshot["activeIngredients", default: []] {
@@ -82,18 +89,16 @@ struct CatalogueDisplayProjection: Sendable {
                   let status = record["status"] as? String else {
                 throw CatalogueSnapshotReferences.Failure.missingReference
             }
-            let form: CatalogueDisplayField
-            switch try Self.field(record["dosageFormId"]) {
-            case .present(let link):
-                guard let text = forms[Data(link.utf8)] else { throw CatalogueSnapshotReferences.Failure.missingReference }
-                form = .present(text)
-            case .missing: form = .missing
-            case .unknown(let reason): form = .unknown(reason: reason)
-            }
+            let form = try Self.referenceLabel(record["dosageFormId"], in: forms)
+            let holder = try Self.referenceLabel(record["marketingAuthorizationHolderId"], in: holders)
 
             let result = try CatalogueDisplayRecord(
                 id: id, name: name, originalDCI: Self.field(record["originalDciText"]),
                 strength: Self.field(record["strengthText"]), form: form, cim: Self.field(record["cim"]),
+                route: Self.field(record["route"]), pack: Self.field(record["presentationOrPackDescription"]),
+                authorizationNumber: Self.field(record["authorizationNumber"]),
+                authorizationDate: Self.field(record["authorizationDate"]),
+                authorizationStatus: Self.field(record["authorizationStatus"]), authorizationHolder: holder,
                 ingredientNames: productIngredients[Data(id.utf8), default: []],
                 atcCodes: Self.labels(record["atcCodeIds"], in: atc),
                 manufacturers: Self.labels(record["manufacturerIds"], in: manufacturers),
@@ -131,6 +136,15 @@ struct CatalogueDisplayProjection: Sendable {
             guard let value = lookup[Data(id.utf8)] else { throw CatalogueSnapshotReferences.Failure.missingReference }
             return value
         }
+    }
+
+    private static func referenceLabel(_ object: Any?, in lookup: [Data: String]) throws -> CatalogueDisplayField {
+        let field = try field(object)
+        if case .present(let id) = field {
+            guard let label = lookup[Data(id.utf8)] else { throw CatalogueSnapshotReferences.Failure.missingReference }
+            return .present(label)
+        }
+        return field
     }
 
     private static func field(_ object: Any?) throws -> CatalogueDisplayField {

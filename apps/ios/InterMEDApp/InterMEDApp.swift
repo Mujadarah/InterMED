@@ -233,6 +233,12 @@ private struct InterMEDHome: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if let pack = medicine.fieldState["pack"]?.value {
+                Text(verbatim: pack).font(.caption).foregroundStyle(.secondary)
+            }
+            if let cim = medicine.cim {
+                Text("CIM: \(cim)").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
@@ -251,10 +257,21 @@ private struct InterMEDHome: View {
                 detailValue("CIM", medicine.cim, state: medicine.fieldState["cim"])
                 detailValue("ATC", medicine.atc)
                 detailValue("Producător", medicine.manufacturer)
+                detailValue("Cale de administrare", field: medicine.fieldState["route"])
+                detailValue("Ambalaj", field: medicine.fieldState["pack"])
                 if let status = medicine.status, status != "active" {
                     Text("Statutul produsului nu este activ în catalogul local.")
                         .font(.footnote)
                 }
+            }
+            Section("Autorizație de punere pe piață") {
+                detailValue("Deținător", field: medicine.fieldState["authorizationHolder"])
+                detailValue("Număr", field: medicine.fieldState["authorizationNumber"])
+                detailValue("Dată", field: medicine.fieldState["authorizationDate"])
+                detailValue("Statut conform sursei", field: medicine.fieldState["authorizationStatus"])
+                Text("Date de referință din catalog, nu o verificare a autorizației curente.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
@@ -280,6 +297,10 @@ private struct InterMEDHome: View {
                 .accessibilityIdentifier("toggle-medication-favorite")
             }
         }
+    }
+
+    private func detailValue(_ title: LocalizedStringKey, field: CatalogueDisplayField?) -> some View {
+        detailValue(title, field?.value, state: field)
     }
 
     private func detailValue(_ title: LocalizedStringKey, _ value: String?, state: CatalogueDisplayField? = nil) -> some View {

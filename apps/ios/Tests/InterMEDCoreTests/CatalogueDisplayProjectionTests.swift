@@ -36,6 +36,23 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         XCTAssertNil(detail.strength.value)
     }
 
+    func testProjectsPackRouteAndRegulatoryIdentityWithoutInferringMissingFields() throws {
+        var root = try readWebFixture()
+        root["products"]?[0]["presentationOrPackDescription"] = ["status": "present", "value": "Cutie fictivă × 20"]
+        root["products"]?[0]["route"] = ["status": "unknown", "reason": "source-marked-unknown"]
+        root["products"]?[0]["authorizationNumber"] = ["status": "missing"]
+        root["products"]?[0]["authorizationStatus"] = ["status": "present", "value": "Statut de test"]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+        let id = try XCTUnwrap(root["products"]?.first?["id"] as? String)
+        let detail = try XCTUnwrap(projection.record(id: id))
+        XCTAssertEqual(detail.pack, .present("Cutie fictivă × 20"))
+        XCTAssertEqual(detail.route, .unknown(reason: "source-marked-unknown"))
+        XCTAssertEqual(detail.authorizationNumber, .missing)
+        XCTAssertEqual(detail.authorizationStatus, .present("Statut de test"))
+    }
+
     private func readWebFixture() throws -> [String: [[String: Any]]] {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
