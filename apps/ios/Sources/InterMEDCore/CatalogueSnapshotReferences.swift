@@ -17,22 +17,24 @@ struct CatalogueSnapshotReferences {
     ]
 
     static func verify(_ snapshot: [String: [[String: Any]]]) throws {
-        var ids: [String: Set<String>] = [:]
+        // Swift String equality folds canonically equivalent Unicode spellings;
+        // the web contract compares exact canonical-ID code units.
+        var ids: [String: Set<Data>] = [:]
         for (collection, prefix) in prefixes {
             guard let records = snapshot[collection] else { throw Failure.malformedIdentity }
-            var known = Set<String>()
+            var known = Set<Data>()
             known.reserveCapacity(records.count)
             for record in records {
                 guard let id = record["id"] as? String, validID(id, prefix: prefix) else {
                     throw Failure.malformedIdentity
                 }
-                guard known.insert(id).inserted else { throw Failure.duplicateIdentity }
+                guard known.insert(Data(id.utf8)).inserted else { throw Failure.duplicateIdentity }
             }
             ids[collection] = known
         }
 
         func require(_ value: Any?, _ collection: String) throws {
-            guard let value = value as? String, ids[collection]?.contains(value) == true else {
+            guard let value = value as? String, ids[collection]?.contains(Data(value.utf8)) == true else {
                 throw Failure.missingReference
             }
         }
@@ -52,14 +54,15 @@ struct CatalogueSnapshotReferences {
         try requireList(first["sourceIds"], "dataSources")
         if let prior = try presentID(first["previousVersionId"]) {
             guard validID(prior, prefix: "dv") else { throw Failure.malformedIdentity }
-            guard prior != first["id"] as? String else { throw Failure.selfReferencingVersion }
+            guard let versionID = first["id"] as? String else { throw Failure.malformedIdentity }
+            guard !prior.utf8.elementsEqual(versionID.utf8) else { throw Failure.selfReferencingVersion }
         }
 
-        var documentOwners: [String: String] = [:]
+        var documentOwners: [Data: Data] = [:]
         for document in snapshot["regulatoryDocuments", default: []] {
             try require(document["productId"], "products")
             if let documentID = document["id"] as? String, let owner = document["productId"] as? String {
-                documentOwners[documentID] = owner
+                documentOwners[Data(documentID.utf8)] = Data(owner.utf8)
             }
         }
 
@@ -75,7 +78,8 @@ struct CatalogueSnapshotReferences {
                     try optionalRef(record["marketingAuthorizationHolderId"], "marketingAuthorizationHolders")
                     try requireList(record["regulatoryDocumentIds"], "regulatoryDocuments")
                     for id in record["regulatoryDocumentIds"] as? [String] ?? [] {
-                        guard documentOwners[id] == record["id"] as? String else { throw Failure.wrongDocumentOwner }
+                        guard let productID = record["id"] as? String,
+                              documentOwners[Data(id.utf8)] == Data(productID.utf8) else { throw Failure.wrongDocumentOwner }
                     }
                 case "activeIngredients":
                     guard let mappings = record["externalMappings"] as? [[String: Any]] else {

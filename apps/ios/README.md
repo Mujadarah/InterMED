@@ -12,8 +12,10 @@ candidate. It binds the release and bundle metadata, limits file sizes, and
 verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
 fingerprint as the web app, validates each record and checks that its links
-resolve. The download is not exposed in the app: source permission checks
-and atomic activation are still required.
+resolve. The offline store keeps a previous validated generation when a write
+fails or a newer download is corrupt. The approval check requires a separate,
+unexpired permission for the exact identity-only generation. The app does not
+yet connect these pieces or ship with an approval for a live download.
 
 ## Build and test
 

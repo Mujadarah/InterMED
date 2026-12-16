@@ -22,14 +22,15 @@ struct CatalogueSnapshotEnvelope {
               let versions = root["datasetVersions"], versions.count == 1,
               let version = versions.first else { throw Failure.malformed }
 
-        guard version["id"] as? String == manifest.identity,
+        guard let versionID = version["id"] as? String,
+              versionID.utf8.elementsEqual(manifest.identity.utf8),
               version["dataset"] as? String == manifest.dataset,
               version["version"] as? String == manifest.version,
               version["schemaVersion"] as? String == manifest.schemaVersion,
               version["minimumClientVersion"] as? String == manifest.minimumClientVersion,
               let sourceIDs = version["sourceIds"] as? [String],
-              Set(sourceIDs).count == sourceIDs.count,
-              sourceIDs.sorted() == manifest.sourceIDs.sorted()
+              let publishedSources = exactUniqueIDs(manifest.sourceIDs),
+              exactUniqueIDs(sourceIDs) == publishedSources
         else { throw Failure.generationMismatch }
 
         let actualCounts = root.mapValues(\.count)
@@ -45,6 +46,11 @@ struct CatalogueSnapshotEnvelope {
         guard let fingerprint = version["checksum"] as? String,
               fingerprint == (try fingerprintOf(root)) else { throw Failure.fingerprintMismatch }
         return root
+    }
+
+    private static func exactUniqueIDs(_ ids: [String]) -> Set<Data>? {
+        let exact = Set(ids.map { Data($0.utf8) })
+        return exact.count == ids.count ? exact : nil
     }
 
     static func fingerprintOf(_ root: [String: [[String: Any]]]) throws -> String {

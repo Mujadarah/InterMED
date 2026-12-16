@@ -86,6 +86,18 @@ final class CatalogueSnapshotRecordsTests: XCTestCase {
         expect(.wrongDocumentOwner, root)
     }
 
+    func testIdentifiersDoNotCanonicallyFoldDifferentSourceKeys() throws {
+        var root = try fixtureRoot()
+        root["dosageForms"]?[0]["id"] = "df\u{1f}source\u{1f}Capsulă"
+        for index in (root["products"] ?? []).indices {
+            root["products"]?[index]["dosageFormId"] = [
+                "status": "present", "value": "df\u{1f}source\u{1f}Capsula\u{0306}"
+            ]
+        }
+        try CatalogueSnapshotShape.verify(root)
+        expect(.missingReference, root)
+    }
+
     private func fixtureData() throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue",
                                                  withExtension: "fixture", subdirectory: "Fixtures"))
