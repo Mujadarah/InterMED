@@ -174,21 +174,18 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(differingBands.exists)
         XCTAssertFalse(discrepancy.exists)
 
-        let replace = app.descendants(matching: .any)["replace-fictional-Placebex"].firstMatch
+        let replace = app.buttons["replace-fictional-Placebex-with-Mapare neconfirmată (exemplu fictiv)"]
         for _ in 0..<6 where !replace.isHittable { app.swipeDown() }
         XCTAssertTrue(replace.isHittable)
         replace.tap()
-        let replacementSheet = app.navigationBars["Înlocuiește produsul"]
-        XCTAssertTrue(replacementSheet.waitForExistence(timeout: 5))
-        let unmapped = app.buttons["replace-with-fictional-Mapare neconfirmată (exemplu fictiv)"].firstMatch
-        XCTAssertTrue(unmapped.waitForExistence(timeout: 5))
-        XCTAssertTrue(unmapped.isHittable)
-        unmapped.tap()
-        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: replacementSheet)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+        let replacementSelected = app.buttons["interaction-product-Mapare neconfirmată (exemplu fictiv)"]
+        for _ in 0..<4 where !replacementSelected.isHittable { app.swipeDown() }
+        XCTAssertTrue(replacementSelected.exists)
+        XCTAssertTrue(replacementSelected.isSelected)
+        XCTAssertFalse(second.isSelected)
         // The previous two-source evidence must disappear before any re-check.
         XCTAssertFalse(differingBands.exists)
-        for _ in 0..<4 where !check.isHittable { app.swipeDown() }
+        for _ in 0..<4 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)
         check.tap()
         let noDistinctPair = app.staticTexts["Nu există nicio pereche distinctă de substanțe care să poată fi evaluată."]

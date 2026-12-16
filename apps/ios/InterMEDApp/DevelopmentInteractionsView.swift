@@ -10,12 +10,6 @@ struct DevelopmentInteractionsView: View {
     @State private var optedIn = false
     @State private var includeComparison = false
     @State private var comparison: Preview.ComparisonScenario = .coveredNoRecord
-    @State private var replacement: Replacement?
-
-    private struct Replacement: Identifiable {
-        let product: Preview.Product
-        var id: Preview.Product { product }
-    }
 
     var body: some View {
         Form {
@@ -79,18 +73,12 @@ struct DevelopmentInteractionsView: View {
                         .disabled(products.isEmpty)
                         .accessibilityIdentifier("check-fictional-interactions")
                 }
-                if !products.isEmpty {
-                    Section("Selecție") {
+                if !products.isEmpty && products.count < Preview.Product.allCases.count {
+                    Section("Înlocuiește un produs") {
                         ForEach(Preview.Product.allCases.filter { products.contains($0) }, id: \.self) { product in
-                            Button {
-                                replacement = Replacement(product: product)
-                            } label: {
-                                Label("Înlocuiește: \(product.rawValue)", systemImage: "arrow.left.arrow.right")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                            ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
+                                replacementButton(from: product, to: candidate)
                             }
-                            .disabled(products.count == Preview.Product.allCases.count)
-                            .accessibilityIdentifier("replace-fictional-" + product.rawValue)
                         }
                     }
                 }
@@ -98,44 +86,30 @@ struct DevelopmentInteractionsView: View {
             }
         }
         .navigationTitle("Interacțiuni de test")
-        .sheet(item: $replacement) { request in
-            replacementSheet(for: request.product)
-        }
     }
 
-    private func replacementSheet(for product: Preview.Product) -> some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text("Exemple fictive. Nu pentru uz clinic.")
-                    Text(verbatim: product.rawValue).foregroundStyle(.secondary)
-                }
-                Section("Înlocuiește cu") {
-                    ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
-                        Button {
-                            let updated = Preview.replacing(product, with: candidate, in: products)
-                            if updated != products {
-                                result = nil
-                                products = updated
-                            }
-                            replacement = nil
-                        } label: {
-                            Text(verbatim: candidate.rawValue)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("replace-with-fictional-" + candidate.rawValue)
-                    }
-                }
+    private func replacementButton(from product: Preview.Product, to candidate: Preview.Product) -> some View {
+        Button {
+            let updated = Preview.replacing(product, with: candidate, in: products)
+            if updated != products {
+                result = nil
+                products = updated
             }
-            .navigationTitle("Înlocuiește produsul")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Anulează") { replacement = nil }
-                        .accessibilityIdentifier("cancel-fictional-replacement")
+        } label: {
+            Label {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Înlocuiește: \(product.rawValue)")
+                    Text("Cu: \(candidate.rawValue)").font(.subheadline)
                 }
+            } icon: {
+                Image(systemName: "arrow.left.arrow.right")
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Înlocuiește \(product.rawValue) cu \(candidate.rawValue)")
+        .accessibilityIdentifier("replace-fictional-\(product.rawValue)-with-\(candidate.rawValue)")
     }
 
     private func comparisonOption(
