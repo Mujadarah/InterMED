@@ -8,7 +8,7 @@ import XCTest
 final class CatalogueTransportTests: XCTestCase {
     private let source = ShellTestCatalogueTransport()
     private let versionID = "dv\u{1f}native-test\u{1f}v1"
-    private let hash = "sha256:" + String(repeating: "a", count: 64)
+    private let testDigest = "sha256:" + String(repeating: "a", count: 64)
 
     func testUsesPublicReadOnlyManifestRequestAndVersionScopedDescriptor() throws {
         let request = try source.manifestRequest()
@@ -56,7 +56,7 @@ final class CatalogueTransportTests: XCTestCase {
         var row: [String: Any] = [
             "$id": "public-v1", "datasetVersionId": versionID, "dataset": "anmdmr", "version": "v1",
             "sourceIds": ["synthetic-test"], "schemaVersion": "medication-catalogue-1",
-            "minimumClientVersion": "0.0.0", "checksum": hash,
+            "minimumClientVersion": "0.0.0", "checksum": testDigest,
             "recordCounts": "{\"products\":1}", "status": "published",
             "importedAt": "2026-03-05T00:00:00.000Z", "coverage": "Synthetic test",
             "rightsApprovalReference": "fictional-test", "clinicalReviewReference": "not for clinical use"
@@ -68,7 +68,7 @@ final class CatalogueTransportTests: XCTestCase {
     private func makeDescriptor(_ update: [String: Any] = [:]) throws -> Data {
         var row: [String: Any] = [
             "$id": "descriptor-1", "datasetVersionId": versionID, "fileId": "catalogue-1",
-            "fileName": "catalogue.json.gz", "contentType": "application/gzip", "byteSize": "42", "checksum": hash
+            "fileName": "catalogue.json.gz", "contentType": "application/gzip", "byteSize": "42", "checksum": testDigest
         ]
         for (key, value) in update { row[key] = value }
         return try JSONSerialization.data(withJSONObject: ["rows": [row]])
