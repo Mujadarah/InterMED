@@ -238,6 +238,11 @@ struct NativeCatalogueSnapshot: Sendable {
         approved?.search(query) ?? demoIndex?.search(query)
     }
 
+    func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
+        if let approved { return approved.favoriteAvailability(id) }
+        return medicines[id] == nil ? .notCheckable : .available
+    }
+
     func medicine(_ id: String) -> NativeMedicine? {
         guard let item = approved?.medicine(id) else { return medicines[id] }
         return NativeMedicine(

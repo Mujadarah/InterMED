@@ -7,6 +7,21 @@ public struct NativeFavorite: Codable, Equatable, Identifiable, Sendable {
     public var id: String { productID }
 }
 
+/// A snapshot's scope must be established before interpreting a missing ID.
+public enum NativeFavoriteAvailability: Equatable, Sendable {
+    case notCheckable, notListed, available, removed, unresolved
+
+    public init(checked: Bool, sourceStatus: String?) {
+        guard checked else { self = .notCheckable; return }
+        switch sourceStatus {
+        case nil: self = .notListed
+        case "active": self = .available
+        case "removed": self = .removed
+        default: self = .unresolved
+        }
+    }
+}
+
 public struct NativeRecentSearch: Codable, Equatable, Identifiable, Sendable {
     public let query: String
     public let openedAt: Date

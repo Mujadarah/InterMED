@@ -37,7 +37,8 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
                                               rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
                                               validUntil: instant.addingTimeInterval(100))
-        let allowed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: .init(), clock: { instant })
+        let clock = TestClock(instant)
+        let allowed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: .init(), clock: { clock.now })
         let opened = try await allowed.current()
         let catalogue = try XCTUnwrap(opened)
         let result = try XCTUnwrap(catalogue.search("FICT-CIM-0001").matches.first)
@@ -45,6 +46,13 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertEqual(item.cim, .present("FICT-CIM-0001"))
         XCTAssertFalse(catalogue.recoveredPrevious)
         XCTAssertEqual(catalogue.validUntil, grant.validUntil)
+        XCTAssertEqual(catalogue.favoriteAvailability(result.productID), .available)
+        XCTAssertEqual(catalogue.favoriteAvailability("absent-fixture"), .notListed)
+        clock.advance(to: grant.validUntil)
+        XCTAssertEqual(catalogue.favoriteAvailability(result.productID), .notCheckable)
+        XCTAssertEqual(catalogue.favoriteAvailability("absent-fixture"), .notCheckable)
+        XCTAssertNil(catalogue.medicine(result.productID))
+
 
         let readWithoutGrant = NativeCatalogueRuntime(directory: directory)
         let unavailable = try await readWithoutGrant.current()
@@ -103,5 +111,13 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))
         return (manifest, bytes)
     }
+}
+private final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ value: Date) { self.value = value }
+    var now: Date { lock.withLock { value } }
+    func advance(to date: Date) { lock.withLock { value = date } }
 }
 #endif

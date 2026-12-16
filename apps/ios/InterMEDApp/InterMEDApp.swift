@@ -13,7 +13,10 @@ struct InterMEDApp: App {
 
 @MainActor
 private struct InterMEDHome: View {
+    private enum AppTab: Hashable { case catalogue, favorites, settings }
+
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
     @State private var route: [String] = []
@@ -28,12 +31,15 @@ private struct InterMEDHome: View {
     @State private var backupError = false
 
     var body: some View {
-        TabView {
+        TabView(selection: $selectedTab) {
             catalogueTab
+                .tag(AppTab.catalogue)
                 .tabItem { Label("Catalog", systemImage: "magnifyingglass") }
             favoritesTab
+                .tag(AppTab.favorites)
                 .tabItem { Label("Favorite", systemImage: "star") }
             settingsTab
+                .tag(AppTab.settings)
                 .tabItem { Label("Stare și setări", systemImage: "gearshape") }
         }
         .disabled(catalogue.localDataIsClearing)
@@ -326,45 +332,73 @@ private struct InterMEDHome: View {
                     )
                 }
                 ForEach(catalogue.preferences.favorites) { favorite in
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let medicine = catalogue.snapshot?.medicine(favorite.productID) {
-                            NavigationLink {
-                                detail(medicine)
-                            } label: {
-                                medicineRow(medicine)
-                            }
-                            .accessibilityIdentifier("favorite-" + favorite.productID)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                if favorite.commercialName.isEmpty {
-                                    Text("Medicament din backup").font(.headline)
-                                    if let reference = favorite.productID.split(separator: "\u{1f}").last {
-                                        Text(verbatim: String(reference)).font(.caption)
-                                    }
-                                } else {
-                                    Text(verbatim: favorite.commercialName).font(.headline)
-                                }
-                                Text("Disponibilitatea nu poate fi verificată în catalogul local.")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityIdentifier("favorite-" + favorite.productID)
-                        }
-                        Button(role: .destructive) {
-                            removingFavorite = favorite
-                        } label: {
-                            Label("Elimină din Favorite", systemImage: "star.slash")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel(favorite.commercialName.isEmpty
-                            ? "Elimină medicamentul din backup"
-                            : "Elimină din Favorite: \(favorite.commercialName)")
-                        .accessibilityIdentifier("remove-favorite-" + favorite.productID)
-                        .disabled(!catalogue.canSavePreferences)
-                    }
+                    favoriteRow(favorite)
                 }
             }
             .navigationTitle("Favorite")
+            .navigationDestination(for: String.self) { id in
+                if let snapshot = catalogue.snapshot, snapshot.favoriteAvailability(id) == .available,
+                   let medicine = snapshot.medicine(id) {
+                    detail(medicine)
+                } else {
+                    ContentUnavailableView("Produs indisponibil", systemImage: "doc.questionmark")
+                }
+            }
+        }
+    }
+
+    private func favoriteRow(_ favorite: NativeFavorite) -> some View {
+        let availability = catalogue.snapshot?.favoriteAvailability(favorite.productID) ?? .notCheckable
+        return VStack(alignment: .leading, spacing: 8) {
+            if availability == .available, let medicine = catalogue.snapshot?.medicine(favorite.productID) {
+                NavigationLink(value: favorite.productID) { medicineRow(medicine) }
+                    .accessibilityIdentifier("favorite-" + favorite.productID)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if favorite.commercialName.isEmpty {
+                        Text("Medicament din backup").font(.headline)
+                        if let reference = favorite.productID.split(separator: "\u{1f}").last {
+                            Text(verbatim: String(reference)).font(.caption)
+                        }
+                    } else {
+                        Text(verbatim: favorite.commercialName).font(.headline)
+                    }
+                    favoriteAvailabilityLabel(availability).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("favorite-" + favorite.productID)
+                if availability == .removed || availability == .notListed,
+                   !CatalogueSearchIndex.normalize(favorite.commercialName).isEmpty {
+                    Button("Caută în catalog", systemImage: "magnifyingglass") {
+                        route.removeAll()
+                        query = favorite.commercialName
+                        catalogue.search(query)
+                        selectedTab = .catalogue
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("search-favorite-" + favorite.productID)
+                }
+            }
+            Button(role: .destructive) {
+                removingFavorite = favorite
+            } label: {
+                Label("Elimină din Favorite", systemImage: "star.slash")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(favorite.commercialName.isEmpty
+                ? "Elimină medicamentul din backup"
+                : "Elimină din Favorite: \(favorite.commercialName)")
+            .accessibilityIdentifier("remove-favorite-" + favorite.productID)
+            .disabled(!catalogue.canSavePreferences)
+        }
+    }
+
+    private func favoriteAvailabilityLabel(_ availability: NativeFavoriteAvailability) -> Text {
+        switch availability {
+        case .removed: Text("Marcat ca eliminat în catalogul local.")
+        case .notListed: Text("Nu apare în catalogul local verificat.")
+        case .unresolved: Text("Identitatea nu poate fi confirmată în catalogul local.")
+        case .notCheckable, .available: Text("Disponibilitatea nu poate fi verificată în catalogul local.")
         }
     }
 

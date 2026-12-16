@@ -31,6 +31,11 @@ public struct NativeApprovedCatalogue: Sendable {
         return display.catalogueIndex.search(query)
     }
 
+    public func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
+        guard clock() < validUntil else { return .notCheckable }
+        return NativeFavoriteAvailability(checked: true, sourceStatus: display.record(id: id)?.status)
+    }
+
     public func medicine(_ id: String) -> CatalogueDisplayRecord? {
         guard clock() < validUntil else { return nil }
         return display.record(id: id)

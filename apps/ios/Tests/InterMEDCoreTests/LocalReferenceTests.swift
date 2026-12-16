@@ -73,6 +73,16 @@ final class LocalReferenceTests: XCTestCase {
         XCTAssertTrue(preferences.visibleRecents(at: now).isEmpty)
     }
 
+    func testFavoriteAvailabilityDoesNotInferRemovalFromAbsence() {
+        XCTAssertEqual(NativeFavoriteAvailability(checked: false, sourceStatus: "removed"), .notCheckable)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: false, sourceStatus: nil), .notCheckable)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: true, sourceStatus: nil), .notListed)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: true, sourceStatus: "active"), .available)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: true, sourceStatus: "removed"), .removed)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: true, sourceStatus: "unresolved"), .unresolved)
+        XCTAssertEqual(NativeFavoriteAvailability(checked: true, sourceStatus: "unexpected"), .unresolved)
+    }
+
     private func entry(_ id: String, _ name: String, text: [String] = [], codes: [String] = []) -> CatalogueSearchRecord {
         .init(productID: id, commercialName: name, searchText: text, searchCodes: codes)
     }
