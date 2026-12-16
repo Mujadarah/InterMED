@@ -412,6 +412,13 @@ test('disambiguates colliding favorites, links removed entries to catalogue sear
     await expect(
       page.getByRole('button', { name: 'Favorite' }),
     ).toHaveAttribute('aria-pressed', 'true');
+
+    await jumpLink.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/#medication-documents-title$/);
+    await expect(
+      page.getByRole('heading', { name: 'Regulatory documents', level: 2 }),
+    ).toBeFocused();
   } finally {
     await server.close();
   }

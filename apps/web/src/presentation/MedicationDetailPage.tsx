@@ -451,7 +451,9 @@ function DocumentsSection({
 }) {
   return (
     <section aria-labelledby="medication-documents-title">
-      <h2 id="medication-documents-title">Regulatory documents</h2>
+      <h2 id="medication-documents-title" tabIndex={-1}>
+        Regulatory documents
+      </h2>
       {documents.length === 0 ? (
         <p>{NOT_PROVIDED}</p>
       ) : (
