@@ -1,0 +1,149 @@
+import Foundation
+
+/// Source states remain distinct in the app. In particular, "unknown" is not
+/// rewritten as a value and "missing" is not recovered from another source.
+enum CatalogueDisplayField: Equatable, Sendable {
+    case present(String)
+    case missing
+    case unknown(reason: String)
+
+    var value: String? {
+        if case .present(let value) = self { return value }
+        return nil
+    }
+}
+
+struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let originalDCI: CatalogueDisplayField
+    let strength: CatalogueDisplayField
+    let form: CatalogueDisplayField
+    let cim: CatalogueDisplayField
+    let ingredientNames: [String]
+    let atcCodes: [String]
+    let manufacturers: [String]
+    let sourceName: String
+    let sourceVersion: String
+    let sourceRecordKey: String
+    let datasetVersionID: String
+    let status: String
+
+    var searchRecord: CatalogueSearchRecord {
+        .init(productID: id, commercialName: name,
+              searchText: [originalDCI.value].compactMap { $0 } + ingredientNames + manufacturers,
+              searchCodes: [cim.value].compactMap { $0 } + atcCodes)
+    }
+}
+
+/// Projection requires the same checked shape and relationships used in the
+/// downloader. It does not grant stored or shown use of the catalogue.
+struct CatalogueDisplayProjection: Sendable {
+    let catalogueIndex: CatalogueSearchIndex
+    private let recordsByID: [Data: CatalogueDisplayRecord]
+
+    init(validatedSnapshot snapshot: [String: [[String: Any]]]) throws {
+        var rows: [CatalogueDisplayRecord] = []
+        let sources = Self.keyed(snapshot["dataSources", default: []], "name")
+        let forms = Self.keyed(snapshot["dosageForms", default: []], "originalSourceText")
+        let atc = Self.keyed(snapshot["atcCodes", default: []], "code")
+        let manufacturers = Self.keyed(snapshot["manufacturers", default: []], "name")
+        let ingredients = Self.keyed(snapshot["activeIngredients", default: []], "preferredName")
+        var ingredientDCI: [Data: String] = [:]
+        for ingredient in snapshot["activeIngredients", default: []] {
+            if let id = ingredient["id"] as? String, let name = try Self.field(ingredient["dci"]).value {
+                ingredientDCI[Data(id.utf8)] = name
+            }
+        }
+        var productIngredients: [Data: [String]] = [:]
+        for link in snapshot["medicationIngredients", default: []] {
+            guard let productID = link["productId"] as? String,
+                  let sourceText = link["sourceIngredientText"] as? String
+            else { throw CatalogueSnapshotReferences.Failure.missingReference }
+            let productKey = Data(productID.utf8)
+            if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                productIngredients[productKey, default: []].append(sourceText)
+            }
+            if let ingredientID = try Self.field(link["ingredientId"]).value {
+                let key = Data(ingredientID.utf8)
+                guard let preferred = ingredients[key] else { throw CatalogueSnapshotReferences.Failure.missingReference }
+                productIngredients[productKey, default: []].append(preferred)
+                if let name = ingredientDCI[key] { productIngredients[productKey, default: []].append(name) }
+            }
+        }
+        for record in snapshot["products", default: []] {
+            guard let id = record["id"] as? String,
+                  let name = record["commercialName"] as? String,
+                  let sourceID = record["sourceId"] as? String,
+                  let sourceName = sources[Data(sourceID.utf8)],
+                  let sourceVersion = record["sourceVersion"] as? String,
+                  let sourceRecordKey = record["sourceProductId"] as? String,
+                  let version = record["datasetVersionId"] as? String,
+                  let status = record["status"] as? String else {
+                throw CatalogueSnapshotReferences.Failure.missingReference
+            }
+            let form: CatalogueDisplayField
+            switch try Self.field(record["dosageFormId"]) {
+            case .present(let link):
+                guard let text = forms[Data(link.utf8)] else { throw CatalogueSnapshotReferences.Failure.missingReference }
+                form = .present(text)
+            case .missing: form = .missing
+            case .unknown(let reason): form = .unknown(reason: reason)
+            }
+
+            let result = try CatalogueDisplayRecord(
+                id: id, name: name, originalDCI: Self.field(record["originalDciText"]),
+                strength: Self.field(record["strengthText"]), form: form, cim: Self.field(record["cim"]),
+                ingredientNames: productIngredients[Data(id.utf8), default: []],
+                atcCodes: Self.labels(record["atcCodeIds"], in: atc),
+                manufacturers: Self.labels(record["manufacturerIds"], in: manufacturers),
+                sourceName: sourceName, sourceVersion: sourceVersion, sourceRecordKey: sourceRecordKey,
+                datasetVersionID: version, status: status
+            )
+            rows.append(result)
+        }
+        catalogueIndex = try CatalogueSearchIndex(rows.map(\.searchRecord))
+        var byID: [Data: CatalogueDisplayRecord] = [:]
+        for record in rows {
+            guard byID.updateValue(record, forKey: Data(record.id.utf8)) == nil else {
+                throw CatalogueSnapshotReferences.Failure.duplicateIdentity
+            }
+        }
+        recordsByID = byID
+    }
+
+    /// Return the verbatim record and status; status is not inferred from search.
+    func record(id: String) -> CatalogueDisplayRecord? { recordsByID[Data(id.utf8)] }
+
+    private static func keyed(_ rows: [[String: Any]], _ label: String) -> [Data: String] {
+        var result: [Data: String] = [:]
+        for row in rows {
+            if let id = row["id"] as? String, let value = row[label] as? String {
+                result[Data(id.utf8)] = value
+            }
+        }
+        return result
+    }
+
+    private static func labels(_ links: Any?, in lookup: [Data: String]) throws -> [String] {
+        guard let ids = links as? [String] else { throw CatalogueSnapshotReferences.Failure.missingReference }
+        return try ids.map { id in
+            guard let value = lookup[Data(id.utf8)] else { throw CatalogueSnapshotReferences.Failure.missingReference }
+            return value
+        }
+    }
+
+    private static func field(_ object: Any?) throws -> CatalogueDisplayField {
+        if let row = object as? [String: Any], let status = row["status"] as? String {
+            switch status {
+            case "present":
+                if let value = row["value"] as? String { return .present(value) }
+            case "unknown":
+                if let reason = row["reason"] as? String { return .unknown(reason: reason) }
+            case "missing": return .missing
+            default: break
+            }
+        }
+        throw CatalogueSnapshotReferences.Failure.malformedIdentity
+    }
+}

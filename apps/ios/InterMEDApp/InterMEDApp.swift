@@ -276,6 +276,11 @@ private struct InterMEDHome: View {
                         .font(.footnote)
                 }
                 .disabled(!catalogue.canSavePreferences)
+                #if DEBUG
+                Section("Instrumente de dezvoltare") {
+                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
+                }
+                #endif
                 Section("Confidențialitate") {
                     Text("Favoritele și căutările recente se păstrează pe acest dispozitiv, fără cont.")
                     Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }

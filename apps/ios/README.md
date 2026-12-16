@@ -6,7 +6,8 @@ revision implements native navigation and a clearly marked, optional fictional
 catalogue with local search, details, Favorites, recent searches and JSON
 backup/restore in Settings. It does
 not yet sync the hosted catalogue, read real medication data, or implement the
-calculator and interaction screens. It is not for clinical use.
+interaction screen. Debug builds have explicitly marked development calculators
+with no saved inputs. They are excluded from Release builds and are not for clinical use.
 
 The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and

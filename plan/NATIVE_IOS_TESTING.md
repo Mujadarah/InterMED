@@ -1,8 +1,8 @@
 # InterMED iOS test gates
 
 A green web run does not cover iOS. The native job runs Swift package tests,
-compiles an unsigned simulator app, and runs an XCTest smoke flow in the
-shared Xcode scheme. The smoke uses fictional data only, with an isolated
+compiles unsigned Debug and Release simulator apps, and runs an XCTest smoke
+flow in the shared Xcode scheme. The smoke uses fictional data only, with an isolated
 preferences directory. It does not sign, deploy, or test a physical iPhone.
 
 ## Required on native pull requests
