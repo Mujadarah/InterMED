@@ -161,13 +161,11 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<2 where !discrepancy.exists { app.swipeUp() }
         XCTAssertTrue(discrepancy.exists)
 
-        let scenario = app.descendants(matching: .any)["interaction-comparison-scenario"].firstMatch
-        for _ in 0..<5 where !scenario.isHittable { app.swipeDown() }
-        XCTAssertTrue(scenario.isHittable)
-        scenario.tap()
-        let differingMode = app.buttons["Sursele raportează categorii diferite"].firstMatch
-        XCTAssertTrue(differingMode.waitForExistence(timeout: 5))
+        let differingMode = app.buttons["interaction-scenario-differing-bands"]
+        for _ in 0..<5 where !differingMode.isHittable { app.swipeDown() }
+        XCTAssertTrue(differingMode.isHittable)
         differingMode.tap()
+        XCTAssertTrue(differingMode.isSelected)
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)
         check.tap()
@@ -176,12 +174,13 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(differingBands.exists)
         XCTAssertFalse(discrepancy.exists)
 
-        let replace = app.buttons["replace-fictional-Placebex"].firstMatch
+        let replace = app.descendants(matching: .any)["replace-fictional-Placebex"].firstMatch
         for _ in 0..<6 where !replace.isHittable { app.swipeDown() }
         XCTAssertTrue(replace.isHittable)
         replace.tap()
-        let unmapped = app.buttons["Înlocuiește cu Mapare neconfirmată (exemplu fictiv)"].firstMatch
-        XCTAssertTrue(unmapped.waitForExistence(timeout: 5))
+        let unmapped = app.buttons["replace-with-fictional-Mapare neconfirmată (exemplu fictiv)"].firstMatch
+        for _ in 0..<3 where !unmapped.isHittable { app.swipeUp() }
+        XCTAssertTrue(unmapped.isHittable)
         unmapped.tap()
         // The previous two-source evidence must disappear before any re-check.
         XCTAssertFalse(differingBands.exists)

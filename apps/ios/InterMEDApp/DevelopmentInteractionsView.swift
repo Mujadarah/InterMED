@@ -56,13 +56,16 @@ struct DevelopmentInteractionsView: View {
                     .accessibilityAddTraits(includeComparison ? .isSelected : [])
                     .accessibilityIdentifier("interaction-preview-comparison")
                     if includeComparison {
-                        Picker("Scenariu de comparație", selection: $comparison) {
-                            Text("A doua sursă nu are o înregistrare").tag(Preview.ComparisonScenario.coveredNoRecord)
-                            Text("Sursele raportează categorii diferite").tag(Preview.ComparisonScenario.differingBand)
-                        }
-                        .pickerStyle(.menu)
-                        .accessibilityIdentifier("interaction-comparison-scenario")
-                        .onChange(of: comparison) { _, _ in result = nil }
+                        comparisonOption(
+                            "A doua sursă nu are o înregistrare",
+                            scenario: .coveredNoRecord,
+                            id: "interaction-scenario-no-record"
+                        )
+                        comparisonOption(
+                            "Sursele raportează categorii diferite",
+                            scenario: .differingBand,
+                            id: "interaction-scenario-differing-bands"
+                        )
                     }
                     Button("Verifică exemplele") {
                         result = Preview.evaluate(products, includeComparison: includeComparison, comparison: comparison)
@@ -73,7 +76,7 @@ struct DevelopmentInteractionsView: View {
                 if !products.isEmpty {
                     Section("Selecție") {
                         ForEach(Preview.Product.allCases.filter { products.contains($0) }, id: \.self) { product in
-                            Menu {
+                            DisclosureGroup {
                                 ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
                                     Button("Înlocuiește cu \(candidate.rawValue)") {
                                         let updated = Preview.replacing(product, with: candidate, in: products)
@@ -82,6 +85,7 @@ struct DevelopmentInteractionsView: View {
                                             products = updated
                                         }
                                     }
+                                    .accessibilityIdentifier("replace-with-fictional-" + candidate.rawValue)
                                 }
                             } label: {
                                 Label("Înlocuiește: \(product.rawValue)", systemImage: "arrow.left.arrow.right")
@@ -95,6 +99,25 @@ struct DevelopmentInteractionsView: View {
             }
         }
         .navigationTitle("Interacțiuni de test")
+    }
+
+    private func comparisonOption(
+        _ title: LocalizedStringKey,
+        scenario: Preview.ComparisonScenario,
+        id: String
+    ) -> some View {
+        Button {
+            if comparison != scenario {
+                result = nil
+                comparison = scenario
+            }
+        } label: {
+            Label(title, systemImage: comparison == scenario ? "checkmark.circle.fill" : "circle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(comparison == scenario ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
     @ViewBuilder private func report(_ result: Preview.Result) -> some View {
