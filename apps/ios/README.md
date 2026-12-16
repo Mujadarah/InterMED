@@ -4,10 +4,11 @@ The native Swift/SwiftUI client lives alongside the PWA. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
 revision implements native navigation and a clearly marked, optional fictional
 catalogue with local search, details, Favorites, recent searches and JSON
-backup/restore in Settings. It does
-not yet sync the hosted catalogue, read real medication data, or implement the
-interaction screen. Debug builds have explicitly marked development calculators
-with no saved inputs. They are excluded from Release builds and are not for clinical use.
+backup/restore in Settings. It does not yet sync the hosted catalogue or read
+real medication data. Debug builds have development calculators with no saved
+inputs and an opt-in interaction preview with a fixed set of fictional products
+and a single fictional source. These tools are excluded from Release builds and
+are not for clinical use.
 
 The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and

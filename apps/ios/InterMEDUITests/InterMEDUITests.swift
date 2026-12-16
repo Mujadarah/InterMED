@@ -67,4 +67,38 @@ final class InterMEDUITests: XCTestCase {
         favorites.tap()
         XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-interaction-preview"].firstMatch
+        for _ in 0..<3 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+
+        let optIn = app.switches["interaction-preview-opt-in"]
+        XCTAssertTrue(optIn.waitForExistence(timeout: 5))
+        let first = app.switches["interaction-product-Fictivol"]
+        XCTAssertFalse(first.exists)
+        optIn.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        let second = app.switches["interaction-product-Placebex"]
+        XCTAssertTrue(second.exists)
+        second.tap()
+        let check = app.buttons["check-fictional-interactions"]
+        for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let report = app.descendants(matching: .any)["synthetic-interaction-reported"].firstMatch
+        for _ in 0..<6 where !report.exists { app.swipeUp() }
+        XCTAssertTrue(report.exists)
+    }
 }

@@ -279,6 +279,8 @@ private struct InterMEDHome: View {
                 #if DEBUG
                 Section("Instrumente de dezvoltare") {
                     NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
+                    NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                        .accessibilityIdentifier("open-interaction-preview")
                 }
                 #endif
                 Section("Confidențialitate") {

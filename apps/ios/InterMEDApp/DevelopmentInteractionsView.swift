@@ -1,0 +1,91 @@
+#if DEBUG
+import InterMEDCore
+import SwiftUI
+
+@MainActor
+struct DevelopmentInteractionsView: View {
+    private typealias Preview = SyntheticInteractionPreview
+    @State private var products: Set<Preview.Product> = []
+    @State private var result: Preview.Result?
+    @State private var optedIn = false
+
+    var body: some View {
+        Form {
+            Section {
+                Label("Exemple fictive. Nu pentru uz clinic.", systemImage: "exclamationmark.triangle")
+                Text("Previzualizarea nu verifică medicamente reale și nu recomandă tratamente.")
+                    .foregroundStyle(.secondary)
+                Toggle("Activează previzualizarea fictivă", isOn: $optedIn)
+                    .accessibilityIdentifier("interaction-preview-opt-in")
+            }
+            if optedIn {
+                Section("Produse fictive") {
+                    ForEach(Preview.Product.allCases, id: \.self) { product in
+                        Toggle(isOn: selected(product)) { Text(verbatim: product.rawValue) }
+                            .accessibilityIdentifier("interaction-product-" + product.rawValue)
+                    }
+                    Button("Verifică exemplele") { result = Preview.evaluate(products) }
+                        .disabled(products.isEmpty)
+                        .accessibilityIdentifier("check-fictional-interactions")
+                }
+                if let result { report(result) }
+            }
+        }
+        .navigationTitle("Interacțiuni de test")
+        .onChange(of: optedIn) { _, enabled in
+            if !enabled {
+                products.removeAll()
+                result = nil
+            }
+        }
+    }
+
+    private func selected(_ product: Preview.Product) -> Binding<Bool> {
+        Binding(get: { products.contains(product) }, set: {
+            if $0 { products.insert(product) } else { products.remove(product) }
+            result = nil
+        })
+    }
+
+    @ViewBuilder private func report(_ result: Preview.Result) -> some View {
+        Section("Acoperire") {
+            if !result.coverageComplete {
+                Text("Evaluare incompletă. Lipsa unui rezultat nu înseamnă că o combinație este sigură.")
+            }
+            if result.rows.isEmpty {
+                Text("Nu există nicio pereche distinctă de substanțe care să poată fi evaluată.")
+            }
+            ForEach(result.unmapped, id: \.self) { product in
+                LabeledContent("Mapare neconfirmată", value: product.rawValue)
+            }
+            ForEach(result.duplicateIngredients, id: \.self) { ingredient in
+                LabeledContent("Substanță repetată", value: ingredient.rawValue)
+            }
+            LabeledContent("Sursă fictivă", value: Preview.source)
+            LabeledContent("Versiune", value: Preview.fixtureVersion)
+        }
+        ForEach(result.rows) { row in
+            Section {
+                Text(verbatim: row.pair.first.rawValue + " + " + row.pair.second.rawValue)
+                    .font(.headline)
+                switch row.coverage {
+                case .reported(let evidence):
+                    Label("Înregistrare fictivă raportată", systemImage: "doc.text")
+                        .accessibilityIdentifier("synthetic-interaction-reported")
+                    LabeledContent("Categorie fictivă", value: evidence.reportedBand)
+                    DisclosureGroup("Dovezi demonstrative") {
+                        Text(verbatim: evidence.title)
+                        Text(verbatim: evidence.summary)
+                        LabeledContent("Sursă", value: evidence.source)
+                        LabeledContent("Versiune", value: evidence.version)
+                    }
+                case .coveredNoRecord:
+                    Label("Nicio înregistrare în sursa fictivă evaluată", systemImage: "doc")
+                case .notEvaluated:
+                    Label("Pereche neevaluată de sursa fictivă", systemImage: "questionmark.circle")
+                }
+            }
+        }
+    }
+}
+#endif

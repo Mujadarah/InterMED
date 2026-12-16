@@ -64,14 +64,14 @@
         };
         A10000000000000000000007 = {
             isa = PBXGroup;
-            children = (A1000000000000000000000F, A10000000000000000000010, A10000000000000000000030,);
+            children = (A1000000000000000000000F, A10000000000000000000010, A10000000000000000000030, A10000000000000000000032,);
             path = InterMEDApp;
             sourceTree = "<group>";
         };
         A10000000000000000000008 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A10000000000000000000011, A10000000000000000000012, A10000000000000000000031,);
+            files = (A10000000000000000000011, A10000000000000000000012, A10000000000000000000031, A10000000000000000000033,);
             runOnlyForDeploymentPostprocessing = 0;
         };
         A1000000000000000000000A = {
@@ -269,6 +269,13 @@
             sourceTree = "<group>";
         };
         A10000000000000000000031 = { isa = PBXBuildFile; fileRef = A10000000000000000000030; };
+        A10000000000000000000032 = {
+            isa = PBXFileReference;
+            lastKnownFileType = sourcecode.swift;
+            path = DevelopmentInteractionsView.swift;
+            sourceTree = "<group>";
+        };
+        A10000000000000000000033 = { isa = PBXBuildFile; fileRef = A10000000000000000000032; };
     };
     rootObject = A10000000000000000000001;
 }
