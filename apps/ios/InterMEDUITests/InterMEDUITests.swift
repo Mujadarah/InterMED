@@ -178,10 +178,14 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<6 where !replace.isHittable { app.swipeDown() }
         XCTAssertTrue(replace.isHittable)
         replace.tap()
+        let replacementSheet = app.navigationBars["Înlocuiește produsul"]
+        XCTAssertTrue(replacementSheet.waitForExistence(timeout: 5))
         let unmapped = app.buttons["replace-with-fictional-Mapare neconfirmată (exemplu fictiv)"].firstMatch
-        for _ in 0..<3 where !unmapped.isHittable { app.swipeUp() }
+        XCTAssertTrue(unmapped.waitForExistence(timeout: 5))
         XCTAssertTrue(unmapped.isHittable)
         unmapped.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: replacementSheet)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
         // The previous two-source evidence must disappear before any re-check.
         XCTAssertFalse(differingBands.exists)
         for _ in 0..<4 where !check.isHittable { app.swipeDown() }

@@ -10,6 +10,12 @@ struct DevelopmentInteractionsView: View {
     @State private var optedIn = false
     @State private var includeComparison = false
     @State private var comparison: Preview.ComparisonScenario = .coveredNoRecord
+    @State private var replacement: Replacement?
+
+    private struct Replacement: Identifiable {
+        let product: Preview.Product
+        var id: Preview.Product { product }
+    }
 
     var body: some View {
         Form {
@@ -76,19 +82,12 @@ struct DevelopmentInteractionsView: View {
                 if !products.isEmpty {
                     Section("Selecție") {
                         ForEach(Preview.Product.allCases.filter { products.contains($0) }, id: \.self) { product in
-                            DisclosureGroup {
-                                ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
-                                    Button("Înlocuiește cu \(candidate.rawValue)") {
-                                        let updated = Preview.replacing(product, with: candidate, in: products)
-                                        if updated != products {
-                                            result = nil
-                                            products = updated
-                                        }
-                                    }
-                                    .accessibilityIdentifier("replace-with-fictional-" + candidate.rawValue)
-                                }
+                            Button {
+                                replacement = Replacement(product: product)
                             } label: {
                                 Label("Înlocuiește: \(product.rawValue)", systemImage: "arrow.left.arrow.right")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             .disabled(products.count == Preview.Product.allCases.count)
                             .accessibilityIdentifier("replace-fictional-" + product.rawValue)
@@ -99,6 +98,44 @@ struct DevelopmentInteractionsView: View {
             }
         }
         .navigationTitle("Interacțiuni de test")
+        .sheet(item: $replacement) { request in
+            replacementSheet(for: request.product)
+        }
+    }
+
+    private func replacementSheet(for product: Preview.Product) -> some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text("Exemple fictive. Nu pentru uz clinic.")
+                    Text(verbatim: product.rawValue).foregroundStyle(.secondary)
+                }
+                Section("Înlocuiește cu") {
+                    ForEach(Preview.Product.allCases.filter { !products.contains($0) }, id: \.self) { candidate in
+                        Button {
+                            let updated = Preview.replacing(product, with: candidate, in: products)
+                            if updated != products {
+                                result = nil
+                                products = updated
+                            }
+                            replacement = nil
+                        } label: {
+                            Text(verbatim: candidate.rawValue)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("replace-with-fictional-" + candidate.rawValue)
+                    }
+                }
+            }
+            .navigationTitle("Înlocuiește produsul")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Anulează") { replacement = nil }
+                        .accessibilityIdentifier("cancel-fictional-replacement")
+                }
+            }
+        }
     }
 
     private func comparisonOption(
