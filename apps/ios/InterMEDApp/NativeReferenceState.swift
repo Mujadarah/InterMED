@@ -64,6 +64,10 @@ final class NativeReferenceState {
         persist { $0.setFavorite(productID: medicine.id, commercialName: medicine.name, saved: saved) }
     }
 
+    func restoreFavorites(_ preview: NativeFavoritesRestorePreview) {
+        persist { $0 = preview.applying(to: $0) }
+    }
+
     func clearRecents() {
         persist { $0.clearRecents() }
     }

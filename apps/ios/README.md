@@ -3,7 +3,8 @@
 The native Swift/SwiftUI client lives alongside the PWA. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
 revision implements native navigation and a clearly marked, optional fictional
-catalogue with local search, details, Favorites and recent searches. It does
+catalogue with local search, details, Favorites, recent searches and JSON
+backup/restore in Settings. It does
 not yet sync the hosted catalogue, read real medication data, or implement the
 calculator and interaction screens. It is not for clinical use.
 

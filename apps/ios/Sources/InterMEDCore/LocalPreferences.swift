@@ -3,6 +3,7 @@ import Foundation
 public struct NativeFavorite: Codable, Equatable, Identifiable, Sendable {
     public let productID: String
     public let commercialName: String
+    public let createdAt: Date?
     public var id: String { productID }
 }
 
@@ -18,19 +19,19 @@ public struct LocalPreferences: Codable, Equatable, Sendable {
     private var recents: [NativeRecentSearch] = []
     public init() {}
 
-    public mutating func setFavorite(productID: String, commercialName: String, saved: Bool) {
+    public mutating func setFavorite(productID: String, commercialName: String, saved: Bool, at now: Date = .now) {
         guard !productID.isEmpty else { return }
         if saved {
-            if !favorites.contains(where: { $0.productID == productID }) {
-                favorites.append(NativeFavorite(productID: productID, commercialName: commercialName))
+            if !favorites.contains(where: { $0.productID.utf8.elementsEqual(productID.utf8) }) {
+                favorites.append(NativeFavorite(productID: productID, commercialName: commercialName, createdAt: now))
             }
         } else {
-            favorites.removeAll { $0.productID == productID }
+            favorites.removeAll { $0.productID.utf8.elementsEqual(productID.utf8) }
         }
     }
 
     public func isFavorite(_ productID: String) -> Bool {
-        favorites.contains { $0.productID == productID }
+        favorites.contains { $0.productID.utf8.elementsEqual(productID.utf8) }
     }
 
     public mutating func recordOpenedSearch(_ query: String, at now: Date) {

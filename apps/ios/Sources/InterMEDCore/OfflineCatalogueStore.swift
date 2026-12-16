@@ -98,7 +98,9 @@ actor OfflineCatalogueStore {
         let data: Data
         do {
             data = try readBounded(pointerURL, maximum: ShellTestCatalogueTransport.maxMetadataBytes)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            // FileHandle uses the generic Cocoa missing-file code on Darwin
+            // and the read-specific code in swift-corelibs-foundation.
             return nil
         }
         guard let pointer = try? JSONDecoder().decode(Pointer.self, from: data),
