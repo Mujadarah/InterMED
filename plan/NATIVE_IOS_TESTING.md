@@ -25,6 +25,28 @@ visible results to 50, keeps the full count and order, and checks cancelled
 search work. This protects result behavior, not a physical-device latency or
 memory target.
 
+## First physical iPhone pass (synthetic only)
+
+1. Record the exact commit, scheme/configuration, iPhone model, and iOS version.
+   Start on a fresh install; confirm the official catalogue stays unavailable
+   and the app clearly requires opting into fictional data.
+2. With the demo open, search `sirex`, then replace the query with `fictivol`.
+   Confirm the old rows disappear and only the new match can be opened.
+   Reopen `Șirex 40`, add it to Favorites, go Back, and verify query preservation.
+3. Enable airplane mode and turn Wi-Fi off, force-quit and relaunch. Check that
+   Favorites persists before reopening the demo and that the demo can be
+   reopened and searched with no network. This tests bundled demo data, not
+   offline recovery of an approved downloaded catalogue.
+4. Repeat the search, detail, and add-to-Favorites steps with VoiceOver and the
+   largest accessibility text size. Verify the spoken result identifies both
+   name and strength, the favorite action announces its state, and the controls
+   remain reachable. Cancel a data reset and confirm the Favorite remains;
+   then confirm a reset and verify it is gone.
+
+Record pass/fail per step and omit patient data, credentials, or identifiers
+from screenshots and logs. A Release build should not show the Debug-only
+calculators or fictional interaction tool.
+
 ## Before a beta is distributed
 
 - Run clean install and in-place update on a physical iPhone. Download the

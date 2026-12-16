@@ -137,6 +137,10 @@ final class NativeReferenceState {
         persist { $0.setFavorite(productID: medicine.id, commercialName: medicine.name, saved: saved) }
     }
 
+    func removeFavorite(_ favorite: NativeFavorite) {
+        persist { $0.setFavorite(productID: favorite.productID, commercialName: favorite.commercialName, saved: false) }
+    }
+
     func restoreFavorites(_ preview: NativeFavoritesRestorePreview) {
         persist { $0 = preview.applying(to: $0) }
     }

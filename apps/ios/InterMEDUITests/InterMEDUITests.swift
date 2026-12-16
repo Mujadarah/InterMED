@@ -27,11 +27,16 @@ final class InterMEDUITests: XCTestCase {
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
-        search.typeText("sirex")
+        search.typeText("fictivol")
+        let firstResult = app.buttons["catalogue-product-demo-fictivol-50"]
+        XCTAssertTrue(firstResult.waitForExistence(timeout: 5))
+        // Replacing a query must not leave the old catalogue rows visible.
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "fictivol".count) + "sirex")
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
         XCTAssertTrue(smallProduct.waitForExistence(timeout: 5))
         XCTAssertTrue(largeProduct.exists)
+        XCTAssertFalse(firstResult.exists)
         largeProduct.tap()
 
         let title = app.staticTexts["medication-detail-name"]
@@ -48,6 +53,11 @@ final class InterMEDUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(largeProduct.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, "sirex")
+        smallProduct.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Elimină din Favorite")
+        back.tap()
 
         if !favorites.isHittable {
             // Search presentation may cover the tab bar. Exiting it here
@@ -66,6 +76,22 @@ final class InterMEDUITests: XCTestCase {
         // locally persisted Favorite remains visible even without a match.
         favorites.tap()
         XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+
+        // A saved product must be removable even when details are unavailable.
+        let removeOther = app.buttons["remove-favorite-demo-sirex-20"]
+        XCTAssertTrue(removeOther.waitForExistence(timeout: 5))
+        removeOther.tap()
+        let cancelRemoval = app.buttons["cancel-favorite-removal"]
+        XCTAssertTrue(cancelRemoval.waitForExistence(timeout: 5))
+        cancelRemoval.tap()
+        XCTAssertTrue(removeOther.waitForExistence(timeout: 5))
+        removeOther.tap()
+        let confirmRemoval = app.buttons["confirm-favorite-removal"]
+        XCTAssertTrue(confirmRemoval.waitForExistence(timeout: 5))
+        confirmRemoval.tap()
+        let disappears = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removeOther)
+        XCTAssertEqual(XCTWaiter.wait(for: [disappears], timeout: 5), .completed)
+        XCTAssertTrue(persistedFavorite.exists)
 
         settings.tap()
         let reset = app.buttons["open-local-data-reset"]

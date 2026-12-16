@@ -17,6 +17,7 @@ private struct InterMEDHome: View {
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
     @State private var route: [String] = []
+    @State private var removingFavorite: NativeFavorite?
     @State private var confirmsRecentClear = false
     @State private var confirmsLocalClear = false
     @State private var confirmsDemoChange = false
@@ -71,6 +72,30 @@ private struct InterMEDHome: View {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Anulează") { confirmsLocalClear = false }
                             .accessibilityIdentifier("cancel-local-data-reset")
+                    }
+                }
+            }
+        }
+        .sheet(item: $removingFavorite) { favorite in
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Se elimină doar din lista de pe acest dispozitiv.")
+                        if !favorite.commercialName.isEmpty { Text(verbatim: favorite.commercialName) }
+                    }
+                    Section {
+                        Button("Elimină din Favorite", role: .destructive) {
+                            removingFavorite = nil
+                            catalogue.removeFavorite(favorite)
+                        }
+                        .accessibilityIdentifier("confirm-favorite-removal")
+                    }
+                }
+                .navigationTitle("Elimini favoritul?")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Anulează") { removingFavorite = nil }
+                            .accessibilityIdentifier("cancel-favorite-removal")
                     }
                 }
             }
@@ -280,28 +305,41 @@ private struct InterMEDHome: View {
                     )
                 }
                 ForEach(catalogue.preferences.favorites) { favorite in
-                    if let medicine = catalogue.snapshot?.medicine(favorite.productID) {
-                        NavigationLink {
-                            detail(medicine)
-                        } label: {
-                            medicineRow(medicine)
-                        }
-                        .accessibilityIdentifier("favorite-" + favorite.productID)
-                    } else {
-                        VStack(alignment: .leading, spacing: 4) {
-                            if favorite.commercialName.isEmpty {
-                                Text("Medicament din backup").font(.headline)
-                                if let reference = favorite.productID.split(separator: "\u{1f}").last {
-                                    Text(verbatim: String(reference)).font(.caption)
-                                }
-                            } else {
-                                Text(verbatim: favorite.commercialName).font(.headline)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let medicine = catalogue.snapshot?.medicine(favorite.productID) {
+                            NavigationLink {
+                                detail(medicine)
+                            } label: {
+                                medicineRow(medicine)
                             }
-                            Text("Disponibilitatea nu poate fi verificată în catalogul local.")
-                                .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("favorite-" + favorite.productID)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                if favorite.commercialName.isEmpty {
+                                    Text("Medicament din backup").font(.headline)
+                                    if let reference = favorite.productID.split(separator: "\u{1f}").last {
+                                        Text(verbatim: String(reference)).font(.caption)
+                                    }
+                                } else {
+                                    Text(verbatim: favorite.commercialName).font(.headline)
+                                }
+                                Text("Disponibilitatea nu poate fi verificată în catalogul local.")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier("favorite-" + favorite.productID)
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("favorite-" + favorite.productID)
+                        Button(role: .destructive) {
+                            removingFavorite = favorite
+                        } label: {
+                            Label("Elimină din Favorite", systemImage: "star.slash")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(favorite.commercialName.isEmpty
+                            ? "Elimină medicamentul din backup"
+                            : "Elimină din Favorite: \(favorite.commercialName)")
+                        .accessibilityIdentifier("remove-favorite-" + favorite.productID)
+                        .disabled(!catalogue.canSavePreferences)
                     }
                 }
             }
