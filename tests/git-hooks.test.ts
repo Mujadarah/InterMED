@@ -200,6 +200,27 @@ describe('pre-commit helpers', () => {
     expect(errors.join('\n')).toMatch(/npm run lint/);
   });
 
+  it('fails closed when the normal hook has no staged ESLint configuration', () => {
+    const calls: string[] = [];
+    const errors: string[] = [];
+    const result = runPreCommit({
+      repoRoot: repositoryRoot,
+      stagedFiles: ['apps/web/src/App.tsx'],
+      materializeIndex: () => {},
+      runCommand: (label) => {
+        calls.push(label);
+        return 0;
+      },
+      onError: (message) => errors.push(message),
+    });
+
+    expect(result).toEqual({ exitCode: 1, failedCheck: 'ESLint' });
+    expect(calls).toEqual(['Prettier']);
+    expect(errors).toEqual([
+      'pre-commit: staged eslint.config.mjs is required to lint this snapshot.',
+    ]);
+  });
+
   it('selects only minimal snapshot paths for docs-only vs boundary commits', () => {
     const tracked = [
       '.prettierrc.json',

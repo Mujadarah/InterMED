@@ -415,7 +415,7 @@ it('shows local provenance and keeps duplicate names distinct with complete sour
   expect(screen.getAllByText('Not provided by source').length).toBeGreaterThan(
     0,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
     '2 medication candidates',
   );
   expect(input).toHaveFocus();
@@ -761,9 +761,10 @@ it('leaves an empty query local and reports a no-match result', async () => {
     search: vi.fn(async () => response([])),
   };
   renderPage({ status: 'ready', generation }, search);
-  const recentRegion = screen.getByRole('region', { name: 'Recent searches' });
-  expect(within(recentRegion).getByRole('status')).toBeEmptyDOMElement();
   expect(screen.getAllByRole('status')[0]).toHaveTextContent(/Enter a name/);
+  expect(screen.getAllByRole('status')[1]).toHaveTextContent(
+    'Reading recent searches.',
+  );
   expect(search.search).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByRole('searchbox'), {
@@ -772,9 +773,10 @@ it('leaves an empty query local and reports a no-match result', async () => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(200);
   });
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
     'No medication products match this search.',
   );
+  expect(screen.getAllByRole('status')[1]).toBeEmptyDOMElement();
 });
 
 it('cancels an older request and never renders its late response', async () => {
@@ -818,7 +820,7 @@ it('cancels an older request and never renders its late response', async () => {
   expect(screen.getAllByRole('link', { name: /Open Fictivol/ })).toHaveLength(
     1,
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
     '1 medication candidate',
   );
 });
@@ -871,7 +873,7 @@ it('retries a failed local query when the user activates Retry search', async ()
   });
 
   expect(attempts).toBe(2);
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
     '1 medication candidate',
   );
   expect(screen.getByRole('link', { name: /Open Fictivol/ })).toBeVisible();
@@ -1101,7 +1103,7 @@ it.each(unavailableStates)(
       search: vi.fn(async () => response([])),
     };
     renderPage(state, search);
-    expect(screen.getByRole('status')).toHaveTextContent(message);
+    expect(screen.getAllByRole('status')[0]).toHaveTextContent(message);
     expect(
       screen.getByRole('link', { name: 'Dataset status' }),
     ).toHaveAttribute('href', '/status');
@@ -1167,7 +1169,7 @@ it('advertises CIM code in the search label and displays results matched by CIM 
     'FICT-CIM-0001',
     expect.any(AbortSignal),
   );
-  expect(screen.getByRole('status')).toHaveTextContent(
+  expect(screen.getAllByRole('status')[0]).toHaveTextContent(
     '1 medication candidate found.',
   );
   const link = screen.getByRole('link', { name: /Open Fictivol/ });
@@ -1453,4 +1455,140 @@ it('shows InterMED published date as unavailable on /search when publishedAt is 
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it('restores keyboard focus to the search input when replaying a recent search with Enter', async () => {
+  const user = userEvent.setup();
+  const search: MedicationSearchService = {
+    search: vi.fn(async () => response([candidate('SP-REPLAY-FOCUS')])),
+  };
+  renderPage(
+    { status: 'ready', generation },
+    search,
+    emptyPreferences({ listRecentSearches: async () => [recentFictivol] }),
+  );
+
+  const replayButton = await screen.findByRole('button', {
+    name: 'Search again for fictivol',
+  });
+  replayButton.focus();
+  expect(replayButton).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+
+  const input = screen.getByRole('searchbox');
+  expect(input).toHaveValue('fictivol');
+  expect(input).toHaveFocus();
+  expect(
+    await screen.findByRole('list', { name: 'Medication search results' }),
+  ).toBeVisible();
+});
+
+it('restores keyboard focus to the search input when activating Retry search with Enter', async () => {
+  const user = userEvent.setup();
+  let attempts = 0;
+  const search: MedicationSearchService = {
+    search: vi.fn(async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('synthetic read failure');
+      return response([candidate('SP-RETRY-FOCUS')]);
+    }),
+  };
+  renderPage({ status: 'ready', generation }, search);
+
+  const input = screen.getByRole('searchbox');
+  await user.type(input, 'fictivol');
+
+  const retryButton = await screen.findByRole('button', {
+    name: 'Retry search',
+  });
+  expect(retryButton.closest('[role="alert"]')).toHaveClass('search-error');
+  retryButton.focus();
+  expect(retryButton).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+
+  expect(input).toHaveFocus();
+  expect(
+    await screen.findByRole('list', { name: 'Medication search results' }),
+  ).toBeVisible();
+  expect(attempts).toBe(2);
+});
+
+it('keeps the recent-search polite live region persistently mounted across loading, cleared, and active-query states', async () => {
+  const user = userEvent.setup();
+  let finishRecents!: (entries: readonly RecentSearchEntry[]) => void;
+  let entries: readonly RecentSearchEntry[] = [recentFictivol];
+  let callCount = 0;
+  const preferences = emptyPreferences({
+    listRecentSearches: vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<readonly RecentSearchEntry[]>((resolve) => {
+          finishRecents = resolve;
+        });
+      }
+      return Promise.resolve(entries);
+    }),
+    clearRecentSearches: vi.fn(async () => {
+      entries = [];
+    }),
+  });
+  const { container } = renderPage(
+    { status: 'ready', generation },
+    { search: vi.fn(async () => response([candidate('SP-LIVE-REGION')])) },
+    preferences,
+  );
+
+  const liveRegion = container.querySelector(
+    'p.preferences-status[role="status"][aria-live="polite"]',
+  );
+  expect(liveRegion).not.toBeNull();
+  expect(liveRegion?.closest('[aria-busy="true"]')).toBeNull();
+  expect(liveRegion).toHaveTextContent('Reading recent searches.');
+
+  await act(async () => {
+    finishRecents([recentFictivol]);
+  });
+  expect(
+    await screen.findByRole('button', { name: 'Search again for fictivol' }),
+  ).toBeVisible();
+  expect(
+    container.querySelector(
+      'p.preferences-status[role="status"][aria-live="polite"]',
+    ),
+  ).toBe(liveRegion);
+  expect(liveRegion).toBeEmptyDOMElement();
+
+  await user.click(
+    screen.getByRole('button', { name: 'Clear recent searches' }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Clear searches' }));
+  expect(liveRegion).toHaveTextContent('Recent searches cleared.');
+
+  await user.type(screen.getByRole('searchbox'), 'fictivol');
+  expect(
+    container.querySelector(
+      'p.preferences-status[role="status"][aria-live="polite"]',
+    ),
+  ).toBe(liveRegion);
+  expect(liveRegion).toBeEmptyDOMElement();
+});
+
+it('renders recent-search storage errors with the search-error alert class', async () => {
+  renderPage(
+    { status: 'ready', generation },
+    undefined,
+    emptyPreferences({
+      listRecentSearches: vi.fn(async () => {
+        throw new Error('synthetic storage read error');
+      }),
+    }),
+  );
+
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveClass('search-error');
+  expect(alert).toHaveTextContent(
+    'Recent searches could not be read from this browser.',
+  );
 });

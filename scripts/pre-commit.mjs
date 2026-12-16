@@ -426,11 +426,23 @@ function executeSnapshotChecks({
     }
   }
 
+  const eslintFiles = filterEslintFiles(stagedFiles);
   const snapshotEslintConfig = resolve(snapshotDir, 'eslint.config.mjs');
-  const eslintConfigPath = existsSync(snapshotEslintConfig)
+  const hasStagedEslintConfig = existsSync(snapshotEslintConfig);
+  if (
+    eslintFiles.length > 0 &&
+    !hasStagedEslintConfig &&
+    repoRoot === toolRoot
+  ) {
+    onError(
+      'pre-commit: staged eslint.config.mjs is required to lint this snapshot.',
+    );
+    return { exitCode: 1, failedCheck: 'ESLint' };
+  }
+  // An explicitly separate tool workspace can lend its config to fixture repos.
+  const eslintConfigPath = hasStagedEslintConfig
     ? snapshotEslintConfig
     : resolve(toolRoot, 'eslint.config.mjs');
-  const eslintFiles = filterEslintFiles(stagedFiles);
   for (const batch of chunk(eslintFiles, CLI_BATCH_SIZE)) {
     const status = runCommand(
       'ESLint',

@@ -286,3 +286,133 @@ test('opens /favorites offline from precache before any online visit and support
     await server.close();
   }
 });
+
+async function seedCollidingAndRemovedFavorites(
+  page: Page,
+  serverUrl: string,
+): Promise<void> {
+  await page.goto(`${serverUrl}/status`);
+  await expect(
+    page
+      .getByRole('complementary', { name: 'Application shell' })
+      .getByText('Shell available offline', { exact: true }),
+  ).toBeVisible();
+  await harnessReady(page);
+  const alpha = await page.evaluate(async () => {
+    const harness = (window as unknown as HarnessWindow)
+      .__intermedLocalStoreHarness;
+    const staged = await harness.stageAndActivate('alpha');
+    await harness.addFavorite(staged.productIds['SP-FICTIVOL'] ?? '');
+    await harness.addFavorite(staged.productIds['SP-PLACEBEX'] ?? '');
+    return staged;
+  });
+  expect(alpha.productIds['SP-PLACEBEX']).toBeTruthy();
+
+  await page.evaluate(
+    async ({ dbName, duplicate }) => {
+      await new Promise<void>((resolve, reject) => {
+        const request = indexedDB.open(dbName);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('favorites', 'readwrite');
+          tx.objectStore('favorites').put(duplicate);
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onerror = () => {
+            db.close();
+            reject(tx.error);
+          };
+        };
+      });
+    },
+    {
+      dbName: LOCAL_DATASET_DB_NAME,
+      duplicate: {
+        productId: syntheticProductId('SP-PLACEBEX-COLLIDE'),
+        createdAt: '2026-10-02T00:00:00.000Z',
+        lastKnownDisplayName: 'Placebex beta',
+        lastKnownDatasetVersionId: null,
+        status: 'unresolved',
+      },
+    },
+  );
+  await page.evaluate(async () => {
+    const harness = (window as unknown as HarnessWindow)
+      .__intermedLocalStoreHarness;
+    await harness.stageAndActivate('beta', {
+      omitProductKeys: ['SP-FICTIVOL'],
+    });
+  });
+}
+
+test('disambiguates colliding favorites, links removed entries to catalogue search, and prioritizes detail clinical summary', async ({
+  page,
+}) => {
+  const server = await productionServer();
+  server.revision('harness');
+  try {
+    await seedCollidingAndRemovedFavorites(page, server.url);
+    await page.goto(`${server.url}/favorites`);
+    await expect(
+      page.getByText(
+        'Listed in this dataset. Authorization is not verified here.',
+      ),
+    ).toHaveCount(1);
+
+    const placebexLink = page.getByRole('link', {
+      name: /^Placebex beta \(ID v1-[A-Za-z0-9_-]+\)$/,
+    });
+    await expect(placebexLink).toBeVisible();
+    await expect(
+      page.getByRole('button', {
+        name: /^Remove Placebex beta \(ID v1-[A-Za-z0-9_-]+\) from favorites$/,
+      }),
+    ).toHaveCount(2);
+
+    const catalogueSearchLink = page.getByRole('link', {
+      name: 'Search catalogue',
+      exact: true,
+    });
+    await expect(catalogueSearchLink).toBeVisible();
+    await expect(catalogueSearchLink).toHaveAttribute(
+      'href',
+      '/search?q=Fictivol%20alpha',
+    );
+    await expect(
+      page.getByText(/Removed on \d{4}-\d{2}-\d{2}\./).first(),
+    ).toBeVisible();
+
+    await placebexLink.click();
+    await expect(
+      page.getByRole('heading', { name: 'Placebex beta', level: 1 }),
+    ).toBeVisible();
+
+    const headings = await page
+      .locator('section.medication-detail-page h2')
+      .allTextContents();
+    expect(headings).toEqual([
+      'Clinical summary',
+      'Composition',
+      'Regulatory documents',
+      'Identification',
+      'ATC codes',
+      'Manufacturers and marketing authorization holder',
+      'Source and dataset provenance',
+    ]);
+    const jumpLink = page.getByRole('link', {
+      name: /^Jump to regulatory documents \(\d+\)$/,
+    });
+    await expect(jumpLink).toHaveAttribute(
+      'href',
+      '#medication-documents-title',
+    );
+    await expect(
+      page.getByRole('button', { name: 'Favorite' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  } finally {
+    await server.close();
+  }
+});

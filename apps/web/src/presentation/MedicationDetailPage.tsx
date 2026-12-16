@@ -157,9 +157,6 @@ function IngredientRow({
     <li className="detail-card">
       <h3>{sourceText(medicationIngredient.sourceIngredientText)}</h3>
       <dl className="detail-list detail-list-compact">
-        <Definition label="Source ingredient text">
-          {sourceText(medicationIngredient.sourceIngredientText)}
-        </Definition>
         <Definition label="Mapping status">
           {mapped
             ? 'Confirmed mapping'
@@ -207,14 +204,35 @@ function DocumentRow({
   const url = document.url;
   const hasUrl = url.trim().length > 0;
   const canOpen = hasUrl && isHttpUrl(url);
+  const titleText = fieldText(document.title);
   return (
     <li className="detail-card">
       <h3>
-        {document.type} — {fieldText(document.title)}
+        <span>{document.type}</span>
+        {' — '}
+        <span>{titleText}</span>
       </h3>
+      <p className="document-link-status" aria-live="polite">
+        {!hasUrl ? (
+          NOT_PROVIDED
+        ) : !canOpen ? (
+          'This document URL cannot be opened from this page.'
+        ) : online ? (
+          <a href={url} target="_blank" rel="noopener noreferrer" tabIndex={0}>
+            Open source document in a new tab: {document.type} — {titleText}
+          </a>
+        ) : (
+          'This document link needs an internet connection. It is unavailable while offline.'
+        )}
+      </p>
+      {document.cachedContentReference.status === 'present' &&
+        document.cachedContentReference.value.trim() && (
+          <p className="detail-note">
+            A cached content reference is recorded. Its content is not displayed
+            because approval to use cached documents has not been granted.
+          </p>
+        )}
       <dl className="detail-list detail-list-compact">
-        <Definition label="Type">{document.type}</Definition>
-        <Definition label="Title">{fieldText(document.title)}</Definition>
         <Definition label="Language">{fieldText(document.language)}</Definition>
         <Definition label="Version">
           {fieldText(document.documentVersion)}
@@ -232,37 +250,74 @@ function DocumentRow({
           {document.cacheRightsStatus}
         </Definition>
       </dl>
-      {document.cachedContentReference.status === 'present' &&
-        document.cachedContentReference.value.trim() && (
-          <p className="detail-note">
-            A cached content reference is recorded. Its content is not displayed
-            because approval to use cached documents has not been granted.
-          </p>
-        )}
-      <p className="document-link-status" aria-live="polite">
-        {!hasUrl ? (
-          NOT_PROVIDED
-        ) : !canOpen ? (
-          'This document URL cannot be opened from this page.'
-        ) : online ? (
-          <a href={url} target="_blank" rel="noopener noreferrer" tabIndex={0}>
-            Open source document in a new tab: {document.type} —{' '}
-            {fieldText(document.title)}
-          </a>
-        ) : (
-          'This document link needs an internet connection. It is unavailable while offline.'
-        )}
-      </p>
     </li>
+  );
+}
+
+function ClinicalSummarySection({
+  product,
+  dosageForm,
+  documentCount,
+}: {
+  product: MedicationProductDetail['product'];
+  dosageForm: MedicationProductDetail['dosageForm'];
+  documentCount: number;
+}) {
+  return (
+    <section aria-labelledby="medication-summary-title">
+      <h2 id="medication-summary-title" lang={atlasPilot ? 'ro' : undefined}>
+        {atlasPilot ? 'Rezumat clinic' : 'Clinical summary'}
+      </h2>
+      <div className="detail-card">
+        <dl className="detail-list detail-list-compact">
+          <Definition
+            lang={atlasPilot ? 'ro' : undefined}
+            label={
+              atlasPilot
+                ? 'DCI conform sursei'
+                : 'Active ingredient(s) as stated by source'
+            }
+          >
+            {fieldText(product.originalDciText)}
+          </Definition>
+          <Definition
+            lang={atlasPilot ? 'ro' : undefined}
+            label={atlasPilot ? 'Concentrație' : 'Strength'}
+          >
+            {fieldText(product.strengthText)}
+          </Definition>
+          <Definition
+            lang={atlasPilot ? 'ro' : undefined}
+            label={atlasPilot ? 'Formă farmaceutică' : 'Dosage form'}
+          >
+            {dosageForm
+              ? sourceText(dosageForm.originalSourceText)
+              : NOT_PROVIDED}
+          </Definition>
+          <Definition label="Route">{fieldText(product.route)}</Definition>
+          <Definition label="Authorization status">
+            {fieldText(product.authorizationStatus)}
+          </Definition>
+        </dl>
+        <a
+          className="detail-status-link"
+          href="#medication-documents-title"
+          tabIndex={0}
+          lang={atlasPilot ? 'ro' : undefined}
+        >
+          {atlasPilot
+            ? `Documente de reglementare (${documentCount})`
+            : `Jump to regulatory documents (${documentCount})`}
+        </a>
+      </div>
+    </section>
   );
 }
 
 function IdentificationSection({
   product,
-  dosageForm,
 }: {
   product: MedicationProductDetail['product'];
-  dosageForm: MedicationProductDetail['dosageForm'];
 }) {
   return (
     <section aria-labelledby="medication-identification-title">
@@ -273,49 +328,15 @@ function IdentificationSection({
         {atlasPilot ? 'Date de identificare' : 'Identification'}
       </h2>
       <dl className="detail-list">
-        <Definition
-          lang={atlasPilot ? 'ro' : undefined}
-          label={atlasPilot ? 'Denumire comercială' : 'Commercial name'}
-        >
-          {sourceText(product.commercialName)}
-        </Definition>
-        <Definition
-          lang={atlasPilot ? 'ro' : undefined}
-          label={
-            atlasPilot
-              ? 'DCI conform sursei'
-              : 'Active ingredient(s) as stated by source'
-          }
-        >
-          {fieldText(product.originalDciText)}
-        </Definition>
-        <Definition
-          lang={atlasPilot ? 'ro' : undefined}
-          label={atlasPilot ? 'Concentrație' : 'Strength'}
-        >
-          {fieldText(product.strengthText)}
-        </Definition>
-        <Definition
-          lang={atlasPilot ? 'ro' : undefined}
-          label={atlasPilot ? 'Formă farmaceutică' : 'Dosage form'}
-        >
-          {dosageForm
-            ? sourceText(dosageForm.originalSourceText)
-            : NOT_PROVIDED}
-        </Definition>
         <Definition label="CIM">{fieldText(product.cim)}</Definition>
         <Definition label="Pack/presentation">
           {fieldText(product.presentationOrPackDescription)}
         </Definition>
-        <Definition label="Route">{fieldText(product.route)}</Definition>
         <Definition label="Authorization number">
           {fieldText(product.authorizationNumber)}
         </Definition>
         <Definition label="Authorization date">
           {fieldText(product.authorizationDate)}
-        </Definition>
-        <Definition label="Authorization status">
-          {fieldText(product.authorizationStatus)}
         </Definition>
         <Definition label="Catalogue status">
           {catalogueStatus(product.status)}
@@ -544,7 +565,22 @@ function ProductDetail({
           DCI: {fieldText(product.originalDciText)}
         </p>
       )}
-      {isFavorite !== null && (
+      {isFavorite === null ? (
+        <button
+          className="favorite-toggle"
+          type="button"
+          disabled
+          lang={atlasPilot ? 'ro' : undefined}
+        >
+          {favoriteError
+            ? atlasPilot
+              ? 'Favorit · Indisponibil'
+              : 'Favorite unavailable'
+            : atlasPilot
+              ? 'Favorit · Se încarcă'
+              : 'Loading favorite'}
+        </button>
+      ) : (
         <button
           className="favorite-toggle"
           type="button"
@@ -587,16 +623,21 @@ function ProductDetail({
           This product record is unresolved in the active local dataset.
         </p>
       )}
-      <IdentificationSection product={product} dosageForm={detail.dosageForm} />
+      <ClinicalSummarySection
+        product={product}
+        dosageForm={detail.dosageForm}
+        documentCount={detail.regulatoryDocuments.length}
+      />
       <CompositionSection product={product} ingredients={detail.ingredients} />
+      <DocumentsSection
+        documents={detail.regulatoryDocuments}
+        online={online}
+      />
+      <IdentificationSection product={product} />
       <AtcSection atcCodes={detail.atcCodes} />
       <PartiesSection
         manufacturers={detail.manufacturers}
         marketingAuthorizationHolder={detail.marketingAuthorizationHolder}
-      />
-      <DocumentsSection
-        documents={detail.regulatoryDocuments}
-        online={online}
       />
       <ProvenanceSection detail={detail} />
     </>
