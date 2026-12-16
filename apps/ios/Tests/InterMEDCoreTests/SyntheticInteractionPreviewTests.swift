@@ -37,5 +37,28 @@ final class SyntheticInteractionPreviewTests: XCTestCase {
         XCTAssertEqual(result.duplicateIngredients, [.fictivolinum])
         XCTAssertFalse(Preview.evaluate([]).coverageComplete)
     }
+
+    func testComparisonShowsReportedVersusCoveredNoRecordWithoutBlending() throws {
+        let single = Preview.evaluate([.fictivol, .placebex])
+        XCTAssertTrue(single.rows.allSatisfy { $0.sources.count == 1 && !$0.hasDifferentReports })
+
+        let compared = Preview.evaluate([.fictivol, .placebex], includeComparison: true)
+        XCTAssertTrue(compared.rows.allSatisfy { $0.sources.count == 2 })
+        let differing = compared.rows.filter(\.hasDifferentReports)
+        XCTAssertEqual(differing.count, 1)
+        let row = try XCTUnwrap(differing.first)
+        XCTAssertEqual(row.pair, .init(.fictivolinum, .placebexium))
+        guard case .reported(let evidence) = row.sources[0].coverage else {
+            return XCTFail("First source evidence was hidden")
+        }
+        XCTAssertEqual(evidence.reportedBand, "Fixture band A")
+        XCTAssertEqual(row.sources[1].coverage, .coveredNoRecord)
+        XCTAssertFalse(compared.coverageComplete)
+
+        let unexamined = try XCTUnwrap(compared.rows.first { $0.pair == .init(.fictivolinum, .synthetinum) })
+        XCTAssertEqual(unexamined.sources[1].coverage, .notEvaluated)
+        XCTAssertFalse(unexamined.hasDifferentReports)
+    }
+
 }
 #endif

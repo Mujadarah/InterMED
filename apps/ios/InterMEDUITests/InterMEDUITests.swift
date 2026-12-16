@@ -66,6 +66,30 @@ final class InterMEDUITests: XCTestCase {
         // locally persisted Favorite remains visible even without a match.
         favorites.tap()
         XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+
+        settings.tap()
+        let reset = app.buttons["open-local-data-reset"]
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        XCTAssertTrue(reset.isHittable)
+        reset.tap()
+        let cancelReset = app.buttons["Anulează ștergerea"]
+        XCTAssertTrue(cancelReset.waitForExistence(timeout: 5))
+        cancelReset.tap()
+        favorites.tap()
+        XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+
+        settings.tap()
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        XCTAssertTrue(reset.isHittable)
+        reset.tap()
+        let confirmReset = app.buttons["Șterge datele de pe dispozitiv"]
+        XCTAssertTrue(confirmReset.waitForExistence(timeout: 5))
+        confirmReset.tap()
+        let favoritesEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: favorites)
+        XCTAssertEqual(XCTWaiter.wait(for: [favoritesEnabled], timeout: 5), .completed)
+        favorites.tap()
+        XCTAssertTrue(app.staticTexts["Niciun favorit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(persistedFavorite.exists)
     }
 
     @MainActor
@@ -95,6 +119,11 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(second.exists)
         second.tap()
         XCTAssertTrue(second.isSelected)
+        let comparison = app.buttons["interaction-preview-comparison"]
+        for _ in 0..<4 where !comparison.isHittable { app.swipeUp() }
+        XCTAssertTrue(comparison.isHittable)
+        comparison.tap()
+        XCTAssertTrue(comparison.isSelected)
         let check = app.buttons["check-fictional-interactions"]
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)
@@ -102,5 +131,8 @@ final class InterMEDUITests: XCTestCase {
         let report = app.descendants(matching: .any)["synthetic-interaction-reported"].firstMatch
         for _ in 0..<6 where !report.exists { app.swipeUp() }
         XCTAssertTrue(report.exists)
+        let discrepancy = app.descendants(matching: .any)["synthetic-interaction-comparison"].firstMatch
+        for _ in 0..<2 where !discrepancy.exists { app.swipeUp() }
+        XCTAssertTrue(discrepancy.exists)
     }
 }

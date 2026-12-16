@@ -348,6 +348,7 @@ private struct InterMEDHome: View {
                         .disabled(!catalogue.canSavePreferences || catalogue.preferences.visibleRecents(at: .now).isEmpty)
                     Button("Șterge toate datele locale", role: .destructive) { confirmsLocalClear = true }
                         .disabled(!catalogue.canSavePreferences || catalogue.catalogueIsUpdating)
+                        .accessibilityIdentifier("open-local-data-reset")
                     if catalogue.localDataIsClearing { ProgressView("Se șterg datele locale") }
                 }
             }
@@ -423,6 +424,7 @@ private struct InterMEDHome: View {
                         if await catalogue.clearLocalData() { query = ""; route.removeAll() }
                     }
                 }
+                Button("Anulează ștergerea", role: .cancel) {}
             } message: {
                 Text("Se șterg catalogul descărcat, favoritele și căutările recente de pe acest dispozitiv. Fișierele exportate nu sunt afectate.")
             }

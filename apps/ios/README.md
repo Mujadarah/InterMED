@@ -7,7 +7,7 @@ catalogue with local search, details, Favorites, recent searches and JSON
 backup/restore and a confirmed local-data reset in Settings. The checked-in build does not download the hosted
 catalogue or read real medication data because it has no independent grant. Debug builds have development calculators with no saved
 inputs and an opt-in interaction preview with a fixed set of fictional products
-and a single fictional source. These tools are excluded from Release builds and
+and an optional comparison between two fictional sources. These tools are excluded from Release builds and
 are not for clinical use.
 
 The native transport can validate an anonymous Shell Test download as a

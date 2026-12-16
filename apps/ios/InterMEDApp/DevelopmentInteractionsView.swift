@@ -8,6 +8,7 @@ struct DevelopmentInteractionsView: View {
     @State private var products: Set<Preview.Product> = []
     @State private var result: Preview.Result?
     @State private var optedIn = false
+    @State private var includeComparison = false
 
     var body: some View {
         Form {
@@ -19,6 +20,7 @@ struct DevelopmentInteractionsView: View {
                     if optedIn {
                         products.removeAll()
                         result = nil
+                        includeComparison = false
                     }
                     optedIn.toggle()
                 } label: {
@@ -42,7 +44,18 @@ struct DevelopmentInteractionsView: View {
                         .accessibilityAddTraits(products.contains(product) ? .isSelected : [])
                         .accessibilityIdentifier("interaction-product-" + product.rawValue)
                     }
-                    Button("Verifică exemplele") { result = Preview.evaluate(products) }
+                    Button {
+                        includeComparison.toggle()
+                        result = nil
+                    } label: {
+                        Label("Compară cu o a doua sursă fictivă",
+                              systemImage: includeComparison ? "checkmark.circle.fill" : "circle")
+                    }
+                    .accessibilityAddTraits(includeComparison ? .isSelected : [])
+                    .accessibilityIdentifier("interaction-preview-comparison")
+                    Button("Verifică exemplele") {
+                        result = Preview.evaluate(products, includeComparison: includeComparison)
+                    }
                         .disabled(products.isEmpty)
                         .accessibilityIdentifier("check-fictional-interactions")
                 }
@@ -68,29 +81,52 @@ struct DevelopmentInteractionsView: View {
             }
             LabeledContent("Sursă fictivă", value: Preview.source)
             LabeledContent("Versiune", value: Preview.fixtureVersion)
+            if includeComparison {
+                LabeledContent("Sursă de comparație", value: Preview.comparisonSource)
+                LabeledContent("Versiune de comparație", value: Preview.comparisonVersion)
+            }
         }
         ForEach(result.rows) { row in
             Section {
                 Text(verbatim: row.pair.first.rawValue + " + " + row.pair.second.rawValue)
                     .font(.headline)
-                switch row.coverage {
-                case .reported(let evidence):
-                    Label("Înregistrare fictivă raportată", systemImage: "doc.text")
-                        .accessibilityIdentifier("synthetic-interaction-reported")
-                    LabeledContent("Categorie fictivă", value: evidence.reportedBand)
-                    DisclosureGroup("Dovezi demonstrative") {
-                        Text(verbatim: evidence.title)
-                        Text(verbatim: evidence.summary)
-                        LabeledContent("Sursă", value: evidence.source)
-                        LabeledContent("Versiune", value: evidence.version)
+                if row.hasDifferentReports {
+                    Label("Sursele fictive raportează diferit", systemImage: "exclamationmark.triangle")
+                        .accessibilityIdentifier("synthetic-interaction-comparison")
+                    Text("O sursă raportează un exemplu, iar cealaltă nu are o înregistrare pentru perechea evaluată.")
+                        .font(.footnote)
+                }
+                ForEach(row.sources) { assessment in
+                    VStack(alignment: .leading, spacing: 8) {
+                        if row.sources.count > 1 {
+                            Text(verbatim: assessment.source).font(.subheadline)
+                            Text(verbatim: assessment.version).font(.caption).foregroundStyle(.secondary)
+                        }
+                        assessmentRow(assessment)
                     }
-                case .coveredNoRecord:
-                    Label("Nicio înregistrare în sursa fictivă evaluată", systemImage: "doc")
-                case .notEvaluated:
-                    Label("Pereche neevaluată de sursa fictivă", systemImage: "questionmark.circle")
                 }
             }
         }
     }
+
+    @ViewBuilder private func assessmentRow(_ assessment: Preview.SourceAssessment) -> some View {
+        switch assessment.coverage {
+        case .reported(let evidence):
+            Label("Înregistrare fictivă raportată", systemImage: "doc.text")
+                .accessibilityIdentifier("synthetic-interaction-reported")
+            LabeledContent("Categorie fictivă", value: evidence.reportedBand)
+            DisclosureGroup("Dovezi demonstrative") {
+                Text(verbatim: evidence.title)
+                Text(verbatim: evidence.summary)
+                LabeledContent("Sursă", value: evidence.source)
+                LabeledContent("Versiune", value: evidence.version)
+            }
+        case .coveredNoRecord:
+            Label("Nicio înregistrare în sursa fictivă evaluată", systemImage: "doc")
+        case .notEvaluated:
+            Label("Pereche neevaluată de sursa fictivă", systemImage: "questionmark.circle")
+        }
+    }
+
 }
 #endif
