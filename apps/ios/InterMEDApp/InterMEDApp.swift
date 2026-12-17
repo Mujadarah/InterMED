@@ -16,6 +16,11 @@ struct InterMEDApp: App {
 private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
 
+    private struct PendingBackupRestore {
+        let filename: String
+        let preview: NativeFavoritesRestorePreview
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
@@ -28,7 +33,8 @@ private struct InterMEDHome: View {
     @State private var requestsBackupImport = false
     @State private var requestsBackupExport = false
     @State private var exportDocument: InterMEDBackupDocument?
-    @State private var restorePreview: NativeFavoritesRestorePreview?
+    @State private var pendingRestore: PendingBackupRestore?
+    @State private var emptyBackup = false
     @State private var backupError = false
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
 
@@ -69,7 +75,12 @@ private struct InterMEDHome: View {
                         Button("Șterge datele de pe dispozitiv", role: .destructive) {
                             confirmsLocalClear = false
                             Task {
-                                if await catalogue.clearLocalData() { query = ""; route.removeAll(); restoreResult = nil }
+                                if await catalogue.clearLocalData() {
+                                    query = ""
+                                    route.removeAll()
+                                    restoreResult = nil
+                                    emptyBackup = false
+                                }
                             }
                         }
                         .accessibilityIdentifier("confirm-local-data-reset")
@@ -429,12 +440,13 @@ private struct InterMEDHome: View {
 
     private func startFavoritesImport() {
         restoreResult = nil
+        emptyBackup = false
         #if DEBUG
         // The simulator supplies its own fictional backup at the file picker boundary.
         if let fixture = ProcessInfo.processInfo.environment["INTERMED_TEST_PREFERENCES_BACKUP"] {
             do {
                 guard let bytes = Data(base64Encoded: fixture) else { throw PreferencesBackup.Failure.invalidJSON }
-                try prepareFavoritesRestore(bytes)
+                try prepareFavoritesRestore(bytes, filename: "intermed-test-backup.json")
             } catch { backupError = true }
             return
         }
@@ -442,8 +454,13 @@ private struct InterMEDHome: View {
         requestsBackupImport = true
     }
 
-    private func prepareFavoritesRestore(_ bytes: Data) throws {
-        restorePreview = try PreferencesBackup.preview(bytes, current: catalogue.preferences)
+    private func prepareFavoritesRestore(_ bytes: Data, filename: String) throws {
+        let preview = try PreferencesBackup.preview(bytes, current: catalogue.preferences)
+        if preview.newCount == 0 && preview.existingCount == 0 {
+            emptyBackup = true
+            return
+        }
+        pendingRestore = .init(filename: filename, preview: preview)
     }
 
     private var settingsTab: some View {
@@ -496,6 +513,10 @@ private struct InterMEDHome: View {
                         startFavoritesImport()
                     }
                     .accessibilityIdentifier("import-favorites-backup")
+                    if emptyBackup {
+                        Text("Copia nu conține favorite. Nu s-a modificat nimic.")
+                            .accessibilityIdentifier("favorites-restore-empty-backup")
+                    }
                     if let restoreResult {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Favorite adăugate: \(restoreResult.addedCount)")
@@ -554,7 +575,7 @@ private struct InterMEDHome: View {
                         }
                         bytes.append(chunk)
                     }
-                    try prepareFavoritesRestore(bytes)
+                    try prepareFavoritesRestore(bytes, filename: url.lastPathComponent)
                 } catch {
                     if !isUserCancellation(error) { backupError = true }
                 }
@@ -564,10 +585,23 @@ private struct InterMEDHome: View {
             } message: {
                 Text("Verifică dacă fișierul este un backup InterMED valid și are cel mult 1 MB.")
             }
-            .sheet(isPresented: Binding(get: { restorePreview != nil }, set: { if !$0 { restorePreview = nil } })) {
-                if let preview = restorePreview {
+            .sheet(isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } })) {
+                if let pendingRestore {
+                    let preview = pendingRestore.preview
                     NavigationStack {
                         Form {
+                            Section("Fișier de rezervă") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Fișier").font(.caption).foregroundStyle(.secondary)
+                                    Text(verbatim: pendingRestore.filename)
+                                        .accessibilityIdentifier("favorites-restore-filename")
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Exportat la").font(.caption).foregroundStyle(.secondary)
+                                    Text(preview.exportedAt, format: .dateTime.year().month().day().hour().minute())
+                                        .accessibilityIdentifier("favorites-restore-exported-date")
+                                }
+                            }
                             Section("Rezumat") {
                                 LabeledContent("Favorite noi", value: String(preview.newCount))
                                     .accessibilityIdentifier("favorites-restore-new-count")
@@ -577,7 +611,7 @@ private struct InterMEDHome: View {
                             }
                             Button("Adaugă favoritele") {
                                 restoreResult = catalogue.restoreFavorites(preview)
-                                restorePreview = nil
+                                self.pendingRestore = nil
                             }
                             .accessibilityIdentifier("confirm-favorites-restore")
                             .disabled(preview.newCount == 0)
@@ -585,7 +619,7 @@ private struct InterMEDHome: View {
                         .navigationTitle("Verifică importul")
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
-                                Button("Anulează") { restorePreview = nil }
+                                Button("Anulează") { self.pendingRestore = nil }
                                     .accessibilityIdentifier("cancel-favorites-restore")
                             }
                         }

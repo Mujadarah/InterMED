@@ -183,7 +183,7 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     func testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries() throws {
         continueAfterFailure = false
-        let date = "2026-01-01T00:00:00.000Z"
+        let date = "2026-01-02T12:00:00.000Z"
         let productID = "mp\u{1f}fictional\u{1f}backup-favorite"
         let row: [String: Any] = [
             "productId": productID, "createdAt": date,
@@ -214,6 +214,12 @@ final class InterMEDUITests: XCTestCase {
             open.tap()
             XCTAssertTrue(confirm.waitForExistence(timeout: 5))
             XCTAssertTrue(confirm.isEnabled)
+            let filename = app.staticTexts["favorites-restore-filename"]
+            let exported = app.staticTexts["favorites-restore-exported-date"]
+            XCTAssertTrue(filename.exists)
+            XCTAssertTrue(filename.label.contains("intermed-test-backup.json"), filename.label)
+            XCTAssertTrue(exported.exists)
+            XCTAssertTrue(exported.label.contains("2026"), exported.label)
             if shouldConfirm {
                 confirm.tap()
                 let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
@@ -245,6 +251,25 @@ final class InterMEDUITests: XCTestCase {
         open.tap()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         XCTAssertFalse(confirm.isEnabled, "An already saved favorite must not get added twice.")
+
+        let emptyData = try JSONSerialization.data(withJSONObject: [
+            "format": "intermed-preferences", "version": 1, "exportedAt": date,
+            "favorites": [], "recentSearches": [["query": "Still not imported"]]
+        ])
+        app.terminate()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = emptyData.base64EncodedString()
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        let noChange = app.staticTexts["favorites-restore-empty-backup"]
+        for _ in 0..<3 where !noChange.isHittable { app.swipeUp() }
+        XCTAssertTrue(noChange.exists)
+        XCTAssertFalse(confirm.exists, "An empty backup should not open a confirmation.")
+        favorites.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
     }
 
     @MainActor
