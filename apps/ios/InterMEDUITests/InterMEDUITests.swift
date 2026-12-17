@@ -522,6 +522,22 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(noDistinctPair.exists)
         XCTAssertFalse(report.exists)
 
+        let clear = app.buttons["interaction-clear-selection"]
+        revealInteractionControlAbove(clear, app: app)
+        clear.tap()
+        XCTAssertFalse(clear.exists)
+        XCTAssertFalse(noDistinctPair.exists)
+        XCTAssertFalse(check.isEnabled)
+
+        let search = app.textFields["interaction-product-search"]
+        revealInteractionControlAbove(search, app: app)
+        search.tap()
+        search.typeText("Placebex")
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+        second.tap()
+        assertInteractionSelection(second, selected: true)
+
     }
     @MainActor
     private func revealInteractionControlAbove(_ control: XCUIElement, app: XCUIApplication,

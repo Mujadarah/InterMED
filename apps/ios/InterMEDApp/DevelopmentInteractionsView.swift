@@ -8,6 +8,14 @@ struct DevelopmentInteractionsView: View {
     @State private var products: Set<Preview.Product> = []
     @State private var result: Preview.Result?
     @State private var optedIn = false
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
+
+    private var matchingProducts: [Preview.Product] {
+        let term = CatalogueSearchIndex.normalize(search)
+        return Preview.Product.allCases.filter { term.isEmpty || CatalogueSearchIndex.normalize($0.rawValue).contains(term) }
+    }
+
     @State private var includeComparison = false
     @State private var comparison: Preview.ComparisonScenario = .coveredNoRecord
 
@@ -19,8 +27,9 @@ struct DevelopmentInteractionsView: View {
                     .foregroundStyle(.secondary)
                 Button {
                     if optedIn {
-                        products.removeAll()
-                        result = nil
+                        clearSelection()
+                        search = ""
+                        searchFocused = false
                         includeComparison = false
                         comparison = .coveredNoRecord
                     }
@@ -34,10 +43,21 @@ struct DevelopmentInteractionsView: View {
             }
             if optedIn {
                 Section("Produse fictive") {
-                    ForEach(Preview.Product.allCases, id: \.self) { product in
+                    TextField("Caută în exemplele fictive", text: $search)
+                        .focused($searchFocused)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .onSubmit { searchFocused = false }
+                        .accessibilityIdentifier("interaction-product-search")
+                    if matchingProducts.isEmpty {
+                        Text("Niciun exemplu fictiv nu corespunde căutării.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(matchingProducts, id: \.self) { product in
                         Button {
                             if !products.insert(product).inserted { products.remove(product) }
                             result = nil
+                            searchFocused = false
                         } label: {
                             Label(product.rawValue, systemImage: products.contains(product) ? "checkmark.circle.fill" : "circle")
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,9 +105,30 @@ struct DevelopmentInteractionsView: View {
                     }
                 }
                 if let result { report(result) }
+                if !products.isEmpty {
+                    Section("Selecție curentă") {
+                        ForEach(Preview.Product.allCases.filter { products.contains($0) }, id: \.self) { product in
+                            Button(role: .destructive) {
+                                products.remove(product)
+                                result = nil
+                            } label: {
+                                Label(product.rawValue, systemImage: "minus.circle")
+                            }
+                            .accessibilityLabel("Elimină (product.rawValue) din selecție")
+                            .accessibilityIdentifier("interaction-remove-" + product.rawValue)
+                        }
+                        Button("Șterge selecția", role: .destructive, action: clearSelection)
+                            .accessibilityIdentifier("interaction-clear-selection")
+                    }
+                }
             }
         }
         .navigationTitle("Interacțiuni de test")
+    }
+
+    private func clearSelection() {
+        products.removeAll()
+        result = nil
     }
 
     private func replacementButton(from product: Preview.Product, to candidate: Preview.Product) -> some View {
