@@ -29,6 +29,20 @@ final class CatalogueSnapshotRecordsTests: XCTestCase {
         XCTAssertEqual(snapshot["medicationIngredients"]?.count, 4)
     }
 
+    func testRejectsCommercialNamesThatCannotBeIndexedBeforeActivation() throws {
+        for name in [" \t\u{00a0}", "\u{0326}"] {
+            var root = try fixtureRoot()
+            root["products"]?[0]["commercialName"] = name
+            XCTAssertThrowsError(try CatalogueSnapshotShape.verify(root)) { error in
+                XCTAssertEqual(error as? CatalogueSnapshotShape.InvalidRecord,
+                               .init(collection: "products", index: 0))
+            }
+        }
+        var root = try fixtureRoot()
+        root["products"]?[0]["commercialName"] = "Șirexină fictivă"
+        XCTAssertNoThrow(try CatalogueSnapshotShape.verify(root))
+    }
+
     func testRejectsWrongEnumUnknownFieldStateTypeAndImpossibleTimestamp() throws {
         for (field, wrong) in [
             ("status", "estimated" as Any), ("commercialName", 8),

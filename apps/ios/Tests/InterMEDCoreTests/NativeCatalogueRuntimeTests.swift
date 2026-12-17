@@ -111,7 +111,35 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         }
     }
 
-    private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z")
+    func testColdOpenRecoversPreviousWhenNewestProductNameCannotBeIndexed() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let previous = try identityFixture()
+        let invalid = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z",
+                                          overrideName: " \u{00a0}")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        // Emulate an older writer that accepted the signed-off but malformed candidate.
+        let legacy = OfflineCatalogueStore(directory: directory) { _ in }
+        for (fixture, date) in [(previous, instant.addingTimeInterval(-3600)), (invalid, instant)] {
+            let (manifest, data) = fixture
+            _ = try await legacy.activate(.init(stamp: .init(identity: manifest.identity, checksum: manifest.checksum,
+                                                           publishedAt: date, manifest: manifest), bytes: data))
+        }
+        let grants = [previous.0, invalid.0].map { manifest in
+            ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(100))
+        }
+        let reopened = NativeCatalogueRuntime(directory: directory, grants: grants, loader: .init(), clock: { instant })
+        let recovered = try await reopened.current()
+        XCTAssertEqual(recovered?.manifest.identity, previous.0.identity)
+        XCTAssertEqual(recovered?.recoveredPrevious, true)
+        XCTAssertEqual(recovered?.search("FICT-CIM-0001").matches.count, 1)
+    }
+
+    private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
+                                 overrideName: String? = nil)
         throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
@@ -129,6 +157,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
                 root["products"]?[index][field] = [String]()
             }
         }
+        if let overrideName { root["products"]?[0]["commercialName"] = overrideName }
         if generation != 1 {
             let original = try XCTUnwrap(root["datasetVersions"]?.first)
             let previousID = try XCTUnwrap(original["id"] as? String)

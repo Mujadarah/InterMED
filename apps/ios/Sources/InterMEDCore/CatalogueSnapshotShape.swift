@@ -10,12 +10,14 @@ struct CatalogueSnapshotShape {
     }
 
     private indirect enum Rule: Sendable {
-        case text, utc, count, trueOnly, unit
+        case text, searchableProductName, utc, count, trueOnly, unit
         case id(String), oneOf(Set<String>), list(Rule), field(Rule), object([String: Rule])
 
         func accepts(_ value: Any, clock: ISO8601DateFormatter) -> Bool {
             switch self {
             case .text: return (value as? String).map { !$0.isEmpty } == true
+            case .searchableProductName:
+                return (value as? String).map { !CatalogueSearchIndex.normalize($0).isEmpty } == true
             case .utc:
                 guard let raw = value as? String, raw.utf8.count == 20,
                       let date = clock.date(from: raw) else { return false }
@@ -90,7 +92,7 @@ struct CatalogueSnapshotShape {
     private static let schema: [String: Rule] = [
         "products": .object([
             "id": .id("mp"), "sourceId": .id("ds"), "sourceProductId": .text,
-            "cim": textField, "commercialName": .text, "originalDciText": textField,
+            "cim": textField, "commercialName": .searchableProductName, "originalDciText": textField,
             "strengthText": textField, "dosageFormId": .field(.id("df")), "route": textField,
             "atcCodeIds": .list(.id("atc")), "manufacturerIds": .list(.id("mf")),
             "marketingAuthorizationHolderId": .field(.id("mah")), "authorizationNumber": textField,
