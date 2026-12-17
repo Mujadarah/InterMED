@@ -63,7 +63,56 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertNil(expired)
     }
 
-    private func identityFixture() throws -> (NativeCatalogueManifest, Data) {
+    func testColdRecoveryRevalidatesThePreviousGenerationGrant() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let previousTime = instant.addingTimeInterval(-3600)
+        let activeTime = instant
+        let previous = try identityFixture()
+        let active = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        XCTAssertNotEqual(previous.0.identity, active.0.identity)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = OfflineCatalogueStore(directory: directory) { _ in }
+        for (fixture, date) in [(previous, previousTime), (active, activeTime)] {
+            let (manifest, data) = fixture
+            _ = try await staging.activate(.init(stamp: .init(identity: manifest.identity, checksum: manifest.checksum,
+                                                            publishedAt: date, manifest: manifest), bytes: data))
+        }
+
+        func grant(_ manifest: NativeCatalogueManifest) -> ShellTestCatalogueApproval {
+            .init(generationID: manifest.identity, checksum: manifest.checksum,
+                  rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                  validUntil: instant.addingTimeInterval(100))
+        }
+
+        let beforeCorruption = NativeCatalogueRuntime(directory: directory, grants: [grant(previous.0), grant(active.0)],
+                                                     loader: .init(), clock: { instant })
+        let latest = try await beforeCorruption.current()
+        XCTAssertEqual(latest?.manifest.identity, active.0.identity)
+        XCTAssertEqual(latest?.recoveredPrevious, false)
+
+        // Recover using local bytes alone; no network or trusted build grants.
+        try Data("corrupt synthetic generation".utf8)
+            .write(to: directory.appendingPathComponent("catalogue-v1-b.json"), options: .atomic)
+        let cold = NativeCatalogueRuntime(directory: directory, grants: [grant(previous.0), grant(active.0)],
+                                         loader: .init(), clock: { instant })
+        let recovered = try await cold.current()
+        XCTAssertEqual(recovered?.manifest.identity, previous.0.identity)
+        XCTAssertEqual(recovered?.recoveredPrevious, true)
+        XCTAssertEqual(recovered?.search("FICT-CIM-0001").matches.count, 1)
+
+        let afterRevocation = NativeCatalogueRuntime(directory: directory, grants: [grant(active.0)],
+                                                    loader: .init(), clock: { instant })
+        do {
+            _ = try await afterRevocation.current()
+            XCTFail("Recovery must not expose a generation after its grant was removed")
+        } catch {
+            XCTAssertEqual(error as? OfflineCatalogueStore.Failure, .cannotRecover)
+        }
+    }
+
+    private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z")
+        throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
@@ -78,6 +127,22 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
             }
             for field in ["atcCodeIds", "manufacturerIds", "regulatoryDocumentIds"] {
                 root["products"]?[index][field] = [String]()
+            }
+        }
+        if generation != 1 {
+            let original = try XCTUnwrap(root["datasetVersions"]?.first)
+            let previousID = try XCTUnwrap(original["id"] as? String)
+            let previousVersion = try XCTUnwrap(original["version"] as? String)
+            let nextVersion = previousVersion + "-generation-" + String(generation)
+            let nextID = previousID + "-generation-" + String(generation)
+            root["datasetVersions"]?[0]["id"] = nextID
+            root["datasetVersions"]?[0]["version"] = nextVersion
+            for key in Array(root.keys) {
+                for index in (root[key] ?? []).indices {
+                    if root[key]?[index]["datasetVersionId"] as? String == previousID {
+                        root[key]?[index]["datasetVersionId"] = nextID
+                    }
+                }
             }
         }
         let counts = root.mapValues(\.count)
@@ -101,11 +166,11 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let version = try XCTUnwrap(root["datasetVersions"]?.first)
         let encodedCounts = String(decoding: try JSONSerialization.data(withJSONObject: counts), as: UTF8.self)
         let row: [String: Any] = [
-            "$id": "public-v1", "datasetVersionId": try XCTUnwrap(version["id"]), "dataset": "anmdmr",
+            "$id": "public-v" + String(generation), "datasetVersionId": try XCTUnwrap(version["id"]), "dataset": "anmdmr",
             "version": try XCTUnwrap(version["version"]), "sourceIds": try XCTUnwrap(version["sourceIds"]),
             "schemaVersion": "medication-catalogue-1", "minimumClientVersion": "0.0.0",
             "checksum": appleCatalogueDigest(bytes), "recordCounts": encodedCounts,
-            "status": "published", "importedAt": "2026-01-01T00:00:00Z", "publishedAt": "2025-12-31T23:00:00Z",
+            "status": "published", "importedAt": "2026-01-01T00:00:00Z", "publishedAt": publication,
             "coverage": "Synthetic identity test", "rightsApprovalReference": rights, "clinicalReviewReference": review
         ]
         let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))
