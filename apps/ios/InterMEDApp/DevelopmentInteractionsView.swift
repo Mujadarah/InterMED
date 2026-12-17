@@ -123,6 +123,8 @@ struct DevelopmentInteractionsView: View {
                 }
             }
         }
+        // Give the final destructive action room to scroll clear of the floating tab bar.
+        .contentMargins(.bottom, 96, for: .scrollContent)
         .navigationTitle("Interacțiuni de test")
     }
 
