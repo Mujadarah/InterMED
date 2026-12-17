@@ -164,6 +164,17 @@ final class InterMEDUITests: XCTestCase {
                 XCTAssertTrue(composition.label.contains("1,000 mg"), composition.label)
                 XCTAssertTrue(composition.label.contains("Asociere neconfirmată"), composition.label)
                 XCTAssertFalse(composition.label.contains("DCI candidat nesigur"), composition.label)
+
+                let document = app.descendants(matching: .any)["regulatory-document-test-document-A"].firstMatch
+                for _ in 0..<5 where !document.exists { app.swipeUp() }
+                XCTAssertTrue(document.exists)
+                XCTAssertTrue(document.label.contains("Prospect fictiv"), document.label)
+                XCTAssertTrue(document.label.contains("Deschiderea linkului nu este activată"), document.label)
+                XCTAssertFalse(app.links["regulatory-document-test-document-A"].exists)
+            } else {
+                let noDocuments = app.staticTexts["regulatory-documents-empty"]
+                for _ in 0..<5 where !noDocuments.exists { app.swipeUp() }
+                XCTAssertTrue(noDocuments.exists)
             }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
             XCTAssertEqual(toggle.label, "Adaugă la Favorite")

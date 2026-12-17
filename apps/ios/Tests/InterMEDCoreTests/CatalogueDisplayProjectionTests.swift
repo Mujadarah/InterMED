@@ -79,6 +79,52 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         XCTAssertFalse(other.linkedIngredients.contains { $0.identity == row.identity })
     }
 
+    func testDocumentOrderAndUnavailableLinksFollowOnlyTheProductsDeclaredReferences() throws {
+        var root = try readWebFixture()
+        var documents = try XCTUnwrap(root["regulatoryDocuments"])
+        let first = try XCTUnwrap(documents.first)
+        let firstID = try XCTUnwrap(first["id"] as? String)
+        let otherID = try XCTUnwrap(documents[1]["id"] as? String)
+        let missingID = "rd\u{1f}source.synthetic\u{1f}RD-FICT-MISSING"
+        let invalidID = "rd\u{1f}source.synthetic\u{1f}RD-FICT-INVALID"
+        var missing = first
+        missing["id"] = missingID
+        missing["sourceRecordKey"] = "RD-FICT-MISSING"
+        missing["url"] = "  "
+        missing["title"] = ["status": "missing"]
+        var invalid = first
+        invalid["id"] = invalidID
+        invalid["sourceRecordKey"] = "RD-FICT-INVALID"
+        invalid["url"] = "file:///fictional.pdf"
+        invalid["title"] = ["status": "unknown", "reason": "source-marked-unknown"]
+        documents[0]["cacheRightsStatus"] = "permitted"
+        documents[0]["cachedContentReference"] = ["status": "present", "value": "fictional-opaque-reference"]
+        documents.append(contentsOf: [missing, invalid])
+        root["regulatoryDocuments"] = documents
+        root["products"]?[0]["regulatoryDocumentIds"] = [invalidID, firstID, missingID]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let otherProductID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+        let rows = try XCTUnwrap(projection.record(id: productID)).regulatoryDocuments
+        XCTAssertEqual(rows.map(\.id), [invalidID, firstID, missingID])
+        XCTAssertEqual(rows.map(\.linkState), [.invalid, .notEnabled, .missing])
+        XCTAssertEqual(rows.map(\.hasCachedReference), [false, true, false])
+        XCTAssertEqual(rows[0].title, .unknown(reason: "source-marked-unknown"))
+        XCTAssertEqual(rows[2].title, .missing)
+        XCTAssertEqual(projection.record(id: otherProductID)?.regulatoryDocuments.map(\.id), [otherID])
+
+        root["products"]?[0]["regulatoryDocumentIds"] = [String]()
+        let noLinks = try CatalogueDisplayProjection(validatedSnapshot: root)
+        XCTAssertEqual(noLinks.record(id: productID)?.regulatoryDocuments, [])
+        root["products"]?[0]["regulatoryDocumentIds"] = [otherID]
+        XCTAssertThrowsError(try CatalogueSnapshotReferences.verify(root)) {
+            XCTAssertEqual($0 as? CatalogueSnapshotReferences.Failure, .wrongDocumentOwner)
+        }
+    }
+
     private func readWebFixture() throws -> [String: [[String: Any]]] {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))

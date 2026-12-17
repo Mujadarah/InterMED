@@ -319,6 +319,17 @@ private struct InterMEDHome: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Section("Documente de reglementare") {
+                if medicine.regulatoryDocuments.isEmpty {
+                    Text("Catalogul nu oferă documente asociate acestui produs.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("regulatory-documents-empty")
+                } else {
+                    ForEach(medicine.regulatoryDocuments, id: \.identity) { document in
+                        regulatoryDocumentRow(document)
+                    }
+                }
+            }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
                 LabeledContent("Sursă", value: medicine.sourceLabel ?? "Date fictive InterMED")
@@ -343,6 +354,35 @@ private struct InterMEDHome: View {
                 .accessibilityIdentifier("toggle-medication-favorite")
             }
         }
+    }
+
+    private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            detailValue("Titlu", field: document.title)
+            detailValue("Tip", document.type)
+            detailValue("Limbă", field: document.language)
+            detailValue("Versiunea documentului", field: document.version)
+            detailValue("Publicat la sursă", field: document.publishedAt)
+            detailValue("Preluat la", field: document.retrievedAt)
+            detailValue("Verificat la", document.lastCheckedAt)
+            detailValue("Sursa documentului", document.sourceName)
+            detailValue("Versiunea sursei", document.sourceVersion)
+            switch document.cacheRightsStatus {
+            case "permitted": Text("Sursa indică permisiunea de stocare. Aplicația nu salvează documentul.")
+            case "prohibited": Text("Sursa indică faptul că stocarea locală nu este permisă.")
+            default: Text("Permisiunea de stocare locală nu a fost verificată.")
+            }
+            if document.hasCachedReference {
+                Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
+            }
+            switch document.linkState {
+            case .missing: Text("Sursa nu oferă un link.")
+            case .invalid: Text("Linkul furnizat de sursă nu este valid.")
+            case .notEnabled: Text("Deschiderea linkului nu este activată în această versiune.")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("regulatory-document-" + document.id)
     }
 
     private func compositionRow(_ ingredient: CatalogueIngredientDetail) -> some View {

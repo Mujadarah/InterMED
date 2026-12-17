@@ -214,6 +214,7 @@ struct NativeMedicine: Identifiable, Sendable {
     var fieldState: [String: CatalogueDisplayField] = [:]
     var status: String? = nil
     var linkedIngredients: [CatalogueIngredientDetail] = []
+    var regulatoryDocuments: [CatalogueRegulatoryDocumentDetail] = []
 
     var rowIdentity: CatalogueProductIdentity { .init(id) }
 
@@ -274,7 +275,8 @@ struct NativeCatalogueSnapshot: Sendable {
                 "authorizationDate": item.authorizationDate, "authorizationStatus": item.authorizationStatus,
                 "authorizationHolder": item.authorizationHolder
             ],
-            status: item.status, linkedIngredients: item.linkedIngredients
+            status: item.status, linkedIngredients: item.linkedIngredients,
+            regulatoryDocuments: item.regulatoryDocuments
         )
     }
 
@@ -290,6 +292,13 @@ struct NativeCatalogueSnapshot: Sendable {
                                   mapping: .unresolved, preferredName: "Denumire candidată fictivă",
                                   dci: .present("DCI candidat nesigur"), strength: .present("1,000 mg"),
                                   qualityNotes: [.ambiguousDecimal])
+                           ] : [],
+                           regulatoryDocuments: suffix == "A" ? [
+                            .init(id: "test-document-A", type: "PIL", title: .present("Prospect fictiv"),
+                                  language: .present("ro"), version: .missing, publishedAt: .missing,
+                                  retrievedAt: .missing, lastCheckedAt: "2026-01-02T12:00:00Z",
+                                  sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
                            ] : [])
         }
     )
