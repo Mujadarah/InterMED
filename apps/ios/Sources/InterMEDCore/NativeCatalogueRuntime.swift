@@ -152,11 +152,15 @@ public actor NativeCatalogueRuntime {
     }
 
     private static func publicationDate(_ raw: String?) -> Date? {
-        guard let raw, raw.utf8.count <= 30, raw.hasSuffix("Z") else { return nil }
+        guard let raw, raw.utf8.count <= 30 else { return nil }
+        // Appwrite datetime columns return UTC as +00:00 rather than Z.
+        // Normalize only that exact offset; keep the canonical round trip.
+        let canonical = raw.hasSuffix("+00:00") ? String(raw.dropLast(6)) + "Z" : raw
+        guard canonical.hasSuffix("Z") else { return nil }
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = raw.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+        formatter.formatOptions = canonical.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        guard let date = formatter.date(from: raw), formatter.string(from: date) == raw else { return nil }
+        guard let date = formatter.date(from: canonical), formatter.string(from: date) == canonical else { return nil }
         return date
     }
 }

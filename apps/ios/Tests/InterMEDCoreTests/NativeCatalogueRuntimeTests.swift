@@ -25,7 +25,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
 
     func testFirstLaunchDownloadsApprovedCatalogueAndColdReopenUsesOnlyCache() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
-        let (manifest, data) = try identityFixture()
+        let (manifest, data) = try identityFixture(publication: "2025-12-31T23:00:00.121+00:00")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
