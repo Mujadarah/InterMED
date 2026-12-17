@@ -523,10 +523,16 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertFalse(report.exists)
 
         let clear = app.buttons["interaction-clear-selection"]
+        // Selection is below the result, so reveal the lazy Form row by
+        // scrolling toward the bottom before making its whole target visible.
+        for _ in 0..<4 where !clear.exists { app.swipeUp() }
+        XCTAssertTrue(clear.exists)
         revealInteractionControlAbove(clear, app: app)
         clear.tap()
         XCTAssertFalse(clear.exists)
         XCTAssertFalse(noDistinctPair.exists)
+        for _ in 0..<4 where !check.exists { app.swipeDown() }
+        XCTAssertTrue(check.exists)
         XCTAssertFalse(check.isEnabled)
 
         let search = app.textFields["interaction-product-search"]
