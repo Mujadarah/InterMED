@@ -4,7 +4,7 @@ public struct NativeFavorite: Codable, Equatable, Identifiable, Sendable {
     public let productID: String
     public let commercialName: String
     public let createdAt: Date?
-    public var id: String { productID }
+    public var id: CatalogueProductIdentity { .init(productID) }
 }
 
 /// A snapshot's scope must be established before interpreting a missing ID.

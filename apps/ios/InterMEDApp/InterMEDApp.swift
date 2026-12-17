@@ -19,7 +19,7 @@ private struct InterMEDHome: View {
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
-    @State private var route: [String] = []
+    @State private var route: [CatalogueProductIdentity] = []
     @State private var removingFavorite: NativeFavorite?
     @State private var confirmsRecentClear = false
     @State private var confirmsLocalClear = false
@@ -131,7 +131,8 @@ private struct InterMEDHome: View {
             }
             .navigationTitle("Medicamente")
             .searchable(text: $query, prompt: "Denumire, substanță, CIM sau ATC")
-            .navigationDestination(for: String.self) { id in
+            .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
+                let id = routeID.rawValue
                 if let medicine = catalogue.snapshot?.medicine(id) {
                     detail(medicine)
                 } else {
@@ -197,11 +198,11 @@ private struct InterMEDHome: View {
                 ContentUnavailableView.search(text: query)
             } else {
                 Section {
-                    ForEach(results.matches, id: \.productID) { match in
+                    ForEach(results.matches, id: \.identity) { match in
                         if let medicine = snapshot.medicine(match.productID) {
                             Button {
                                 catalogue.recordOpenedSearch(query)
-                                route.append(medicine.id)
+                                route.append(.init(medicine.id))
                             } label: {
                                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                                     medicineRow(medicine)
@@ -336,7 +337,8 @@ private struct InterMEDHome: View {
                 }
             }
             .navigationTitle("Favorite")
-            .navigationDestination(for: String.self) { id in
+            .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
+                let id = routeID.rawValue
                 if let snapshot = catalogue.snapshot, snapshot.favoriteAvailability(id) == .available,
                    let medicine = snapshot.medicine(id) {
                     detail(medicine)
@@ -351,7 +353,7 @@ private struct InterMEDHome: View {
         let availability = catalogue.snapshot?.favoriteAvailability(favorite.productID) ?? .notCheckable
         return VStack(alignment: .leading, spacing: 8) {
             if availability == .available, let medicine = catalogue.snapshot?.medicine(favorite.productID) {
-                NavigationLink(value: favorite.productID) { medicineRow(medicine) }
+                NavigationLink(value: favorite.id) { medicineRow(medicine) }
                     .accessibilityIdentifier("favorite-" + favorite.productID)
             } else {
                 VStack(alignment: .leading, spacing: 4) {

@@ -4,6 +4,25 @@ import XCTest
 
 @MainActor
 final class CatalogueSearchScaleTests: XCTestCase {
+    func testSearchKeepsByteDistinctSourceKeysWhileFoldingRomanianNames() throws {
+        let composed = "fictional-\u{0219}"
+        let decomposed = "fictional-s\u{0326}"
+        let a = CatalogueSearchRecord(productID: composed, commercialName: "Șirexină")
+        let b = CatalogueSearchRecord(productID: decomposed, commercialName: "Sirexina")
+        let result = try CatalogueSearchIndex([a, b]).search("ȘIREXINA")
+        XCTAssertEqual(result.total, 2)
+        XCTAssertEqual(Set(result.matches.map(\.identity)).count, 2)
+        var preferences = LocalPreferences()
+        preferences.setFavorite(productID: composed, commercialName: "Șirexină", saved: true)
+        preferences.setFavorite(productID: decomposed, commercialName: "Sirexina", saved: true)
+        XCTAssertEqual(Set(preferences.favorites.map(\.id)).count, 2)
+        XCTAssertEqual(result.matches.map { Data($0.productID.utf8) }, [Data(decomposed.utf8), Data(composed.utf8)])
+        XCTAssertEqual(result.matches.map(\.rank), [.exact, .exact])
+        XCTAssertThrowsError(try CatalogueSearchIndex([a, a])) {
+            XCTAssertEqual($0 as? CatalogueSearchError, .duplicateIdentity)
+        }
+    }
+
     func testRepresentativeSyntheticCataloguePreservesCountAndBoundedOrdering() throws {
         let count = 32_873
         let records = (0..<count).map { index in

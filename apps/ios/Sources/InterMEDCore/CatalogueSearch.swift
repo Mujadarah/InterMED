@@ -1,5 +1,20 @@
 import Foundation
 
+/// Source identity is literal UTF-8, not Swift String's canonical equivalence.
+public struct CatalogueProductIdentity: Hashable, Sendable {
+    public let rawValue: String
+
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue.utf8.elementsEqual(rhs.rawValue.utf8)
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        for byte in rawValue.utf8 { hasher.combine(byte) }
+    }
+}
+
 /// A display-safe search projection. Never send queries or source records to a server.
 public struct CatalogueSearchRecord: Sendable {
     public let productID: String
@@ -23,6 +38,7 @@ public struct CatalogueSearchMatch: Sendable {
     public let productID: String
     public let commercialName: String
     public let rank: CatalogueMatchRank
+    public var identity: CatalogueProductIdentity { .init(productID) }
 }
 
 public struct CatalogueSearchResults: Sendable {
@@ -62,12 +78,12 @@ public struct CatalogueSearchIndex: Sendable {
     private let entries: [Entry]
 
     public init(_ records: [CatalogueSearchRecord]) throws {
-        var ids = Set<String>()
+        var ids = Set<CatalogueProductIdentity>()
         let records = try records.map { record in
             guard !record.productID.isEmpty, !Self.normalize(record.commercialName).isEmpty else {
                 throw CatalogueSearchError.invalidIdentity
             }
-            guard ids.insert(record.productID).inserted else { throw CatalogueSearchError.duplicateIdentity }
+            guard ids.insert(.init(record.productID)).inserted else { throw CatalogueSearchError.duplicateIdentity }
             return Entry(
                 id: record.productID,
                 name: record.commercialName,
