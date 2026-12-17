@@ -305,8 +305,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertFalse(discrepancy.exists)
 
         let replace = app.buttons["replace-fictional-Placebex-with-Mapare neconfirmată (exemplu fictiv)"]
-        for _ in 0..<6 where !replace.isHittable { app.swipeDown() }
-        XCTAssertTrue(replace.isHittable)
+        revealInteractionControlAbove(replace, app: app)
         replace.tap()
         let replacementSelected = app.buttons["interaction-product-Mapare neconfirmată (exemplu fictiv)"]
         for _ in 0..<4 where !replacementSelected.isHittable { app.swipeDown() }
@@ -343,7 +342,7 @@ final class InterMEDUITests: XCTestCase {
         let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.61))
         for _ in 0..<8 {
             if correctlyInView() { return }
-            if control.exists && control.frame.midY.isFinite && control.frame.midY > maxY {
+            if control.exists && control.frame.midY.isFinite && control.frame.maxY > maxY {
                 lower.press(forDuration: 0.08, thenDragTo: upper)
             } else {
                 upper.press(forDuration: 0.08, thenDragTo: lower)
