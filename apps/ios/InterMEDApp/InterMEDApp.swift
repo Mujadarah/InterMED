@@ -149,7 +149,7 @@ private struct InterMEDHome: View {
                 if let medicine = catalogue.snapshot?.medicine(id) {
                     detail(medicine)
                 } else {
-                    ContentUnavailableView("Produs indisponibil", systemImage: "doc.questionmark")
+                    unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
                 }
             }
             .onChange(of: query) { _, value in catalogue.search(value) }
@@ -278,6 +278,28 @@ private struct InterMEDHome: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+
+    private func unavailableCatalogueDetail(hasSnapshot: Bool) -> some View {
+        ContentUnavailableView {
+            Label("Produs indisponibil", systemImage: "doc.questionmark")
+        } description: {
+            if hasSnapshot {
+                Text("Produsul nu apare în catalogul local curent. Revino la căutare.")
+                    .accessibilityIdentifier("detail-product-not-in-catalogue")
+            } else {
+                Text("Nu există un catalog local disponibil pentru a deschide această fișă.")
+                    .accessibilityIdentifier("detail-no-local-catalogue")
+            }
+        } actions: {
+            if !hasSnapshot {
+                Button("Stare și setări") { selectedTab = .settings }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("open-settings-from-unavailable-detail")
+            }
+        }
+        .navigationTitle("Fișa medicamentului")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func detail(_ medicine: NativeMedicine) -> some View {
@@ -550,6 +572,7 @@ private struct InterMEDHome: View {
                     }
                     if catalogue.snapshot?.isDemo == true {
                         Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
+                            .accessibilityIdentifier("hide-demo-catalogue")
                     } else {
                         Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
                             .accessibilityIdentifier("open-demo-catalogue")

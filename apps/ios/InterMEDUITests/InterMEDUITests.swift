@@ -44,6 +44,29 @@ final class InterMEDUITests: XCTestCase {
         let title = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Șirex 40")
+
+        // A retained detail route should explain why it can't resolve and
+        // take the user to the right recovery screen without changing product.
+        settings.tap()
+        let hideDemo = app.buttons["hide-demo-catalogue"]
+        XCTAssertTrue(hideDemo.waitForExistence(timeout: 5))
+        hideDemo.tap()
+        catalogue.tap()
+        let unavailable = app.staticTexts["detail-no-local-catalogue"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertFalse(title.exists)
+        let recovery = app.buttons["open-settings-from-unavailable-detail"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        openDemo.tap()
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        catalogue.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+        XCTAssertFalse(unavailable.exists)
+
         let toggle = app.buttons["toggle-medication-favorite"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         XCTAssertEqual(toggle.label, "Adaugă la Favorite")
