@@ -23,6 +23,25 @@ final class PreferencesBackupTests: XCTestCase {
         XCTAssertEqual(preview.applying(to: merged), merged)
     }
 
+    func testRestoreCountsCurrentFavoritesRatherThanStalePreview() throws {
+        let bytes = try encoded(favorites: [row(first), row(second), row(second)])
+        let preview = try PreferencesBackup.preview(bytes, current: LocalPreferences())
+        XCTAssertEqual(preview.newCount, 2)
+        var current = LocalPreferences()
+        current.setFavorite(productID: second, commercialName: "Added after preview", saved: true, at: date)
+        current.recordOpenedSearch("keep this query", at: date)
+
+        let restore = preview.restore(into: current)
+        XCTAssertEqual(restore.addedCount, 1)
+        XCTAssertEqual(restore.existingCount, 1)
+        XCTAssertEqual(restore.preferences.favorites.map(\.commercialName), ["Added after preview", ""])
+        XCTAssertEqual(restore.preferences.visibleRecents(at: date).map(\.query), ["keep this query"])
+        let repeated = preview.restore(into: restore.preferences)
+        XCTAssertEqual(repeated.addedCount, 0)
+        XCTAssertEqual(repeated.existingCount, 2)
+        XCTAssertEqual(repeated.preferences, restore.preferences)
+    }
+
     func testExportRoundTripKeepsCanonicalIDsAndDoesNotExportDemoFavorites() throws {
         var local = LocalPreferences()
         local.setFavorite(productID: first, commercialName: "Fictiv", saved: true, at: date)

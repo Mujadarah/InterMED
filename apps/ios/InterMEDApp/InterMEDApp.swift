@@ -1,3 +1,4 @@
+import Foundation
 import InterMEDCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -29,6 +30,7 @@ private struct InterMEDHome: View {
     @State private var exportDocument: InterMEDBackupDocument?
     @State private var restorePreview: NativeFavoritesRestorePreview?
     @State private var backupError = false
+    @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -67,7 +69,7 @@ private struct InterMEDHome: View {
                         Button("Șterge datele de pe dispozitiv", role: .destructive) {
                             confirmsLocalClear = false
                             Task {
-                                if await catalogue.clearLocalData() { query = ""; route.removeAll() }
+                                if await catalogue.clearLocalData() { query = ""; route.removeAll(); restoreResult = nil }
                             }
                         }
                         .accessibilityIdentifier("confirm-local-data-reset")
@@ -425,6 +427,25 @@ private struct InterMEDHome: View {
         }
     }
 
+    private func startFavoritesImport() {
+        restoreResult = nil
+        #if DEBUG
+        // The simulator supplies its own fictional backup at the file picker boundary.
+        if let fixture = ProcessInfo.processInfo.environment["INTERMED_TEST_PREFERENCES_BACKUP"] {
+            do {
+                guard let bytes = Data(base64Encoded: fixture) else { throw PreferencesBackup.Failure.invalidJSON }
+                try prepareFavoritesRestore(bytes)
+            } catch { backupError = true }
+            return
+        }
+        #endif
+        requestsBackupImport = true
+    }
+
+    private func prepareFavoritesRestore(_ bytes: Data) throws {
+        restorePreview = try PreferencesBackup.preview(bytes, current: catalogue.preferences)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
@@ -472,7 +493,16 @@ private struct InterMEDHome: View {
                         } catch { backupError = true }
                     }
                     Button("Importă favoritele", systemImage: "square.and.arrow.down") {
-                        requestsBackupImport = true
+                        startFavoritesImport()
+                    }
+                    .accessibilityIdentifier("import-favorites-backup")
+                    if let restoreResult {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Favorite adăugate: \(restoreResult.addedCount)")
+                            Text("Favorite deja salvate, păstrate: \(restoreResult.existingCount)")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("favorites-restore-result")
                     }
                     Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente. Favoritele demonstrative nu sunt exportate.")
                         .font(.footnote)
@@ -524,7 +554,7 @@ private struct InterMEDHome: View {
                         }
                         bytes.append(chunk)
                     }
-                    restorePreview = try PreferencesBackup.preview(bytes, current: catalogue.preferences)
+                    try prepareFavoritesRestore(bytes)
                 } catch {
                     if !isUserCancellation(error) { backupError = true }
                 }
@@ -540,20 +570,23 @@ private struct InterMEDHome: View {
                         Form {
                             Section("Rezumat") {
                                 LabeledContent("Favorite noi", value: String(preview.newCount))
+                                    .accessibilityIdentifier("favorites-restore-new-count")
                                 LabeledContent("Deja salvate", value: String(preview.existingCount))
                                 LabeledContent("Duplicate în fișier", value: String(preview.duplicateCount))
                                 LabeledContent("Căutări neimportate", value: String(preview.ignoredRecentSearchCount))
                             }
                             Button("Adaugă favoritele") {
-                                catalogue.restoreFavorites(preview)
+                                restoreResult = catalogue.restoreFavorites(preview)
                                 restorePreview = nil
                             }
+                            .accessibilityIdentifier("confirm-favorites-restore")
                             .disabled(preview.newCount == 0)
                         }
                         .navigationTitle("Verifică importul")
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("Anulează") { restorePreview = nil }
+                                    .accessibilityIdentifier("cancel-favorites-restore")
                             }
                         }
                     }

@@ -181,6 +181,73 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries() throws {
+        continueAfterFailure = false
+        let date = "2026-01-01T00:00:00.000Z"
+        let productID = "mp\u{1f}fictional\u{1f}backup-favorite"
+        let row: [String: Any] = [
+            "productId": productID, "createdAt": date,
+            "lastKnownDisplayName": "Do not import this display name",
+            "lastKnownDatasetVersionId": NSNull(), "status": "available"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: [
+            "format": "intermed-preferences", "version": 1, "exportedAt": date,
+            "favorites": [row, row], "recentSearches": [["query": "Do not import this search"]]
+        ])
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = data.base64EncodedString()
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        let favorites = app.tabBars.buttons["Favorite"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let open = app.buttons["import-favorites-backup"]
+        let cancel = app.buttons["cancel-favorites-restore"]
+        let confirm = app.buttons["confirm-favorites-restore"]
+        let empty = app.staticTexts["Niciun favorit"]
+        let restored = app.descendants(matching: .any)["favorite-" + productID].firstMatch
+        for shouldConfirm in [false, true] {
+            settings.tap()
+            for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+            XCTAssertTrue(open.isHittable)
+            open.tap()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            XCTAssertTrue(confirm.isEnabled)
+            if shouldConfirm {
+                confirm.tap()
+                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
+                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
+                XCTAssertTrue(result.exists)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+            } else {
+                XCTAssertTrue(cancel.exists)
+                cancel.tap()
+            }
+            favorites.tap()
+            if shouldConfirm {
+                XCTAssertTrue(restored.waitForExistence(timeout: 5))
+                XCTAssertTrue(restored.label.contains("Medicament din backup"), restored.label)
+                XCTAssertFalse(restored.label.contains("Do not import this display name"))
+            } else {
+                XCTAssertTrue(empty.waitForExistence(timeout: 5))
+                XCTAssertFalse(restored.exists)
+            }
+        }
+
+        app.terminate()
+        app.launch()
+        favorites.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        settings.tap()
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.isEnabled, "An already saved favorite must not get added twice.")
+    }
+
+    @MainActor
     func testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI() {
         continueAfterFailure = false
         let app = XCUIApplication()

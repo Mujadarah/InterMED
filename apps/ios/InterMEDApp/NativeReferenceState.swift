@@ -147,8 +147,9 @@ final class NativeReferenceState {
         persist { $0.setFavorite(productID: favorite.productID, commercialName: favorite.commercialName, saved: false) }
     }
 
-    func restoreFavorites(_ preview: NativeFavoritesRestorePreview) {
-        persist { $0 = preview.applying(to: $0) }
+    func restoreFavorites(_ preview: NativeFavoritesRestorePreview) -> NativeFavoritesRestorePreview.RestoreResult? {
+        let result = preview.restore(into: preferences)
+        return persist { $0 = result.preferences } ? result : nil
     }
 
     func clearRecents() {
@@ -177,15 +178,18 @@ final class NativeReferenceState {
         }
     }
 
-    private func persist(_ mutate: (inout LocalPreferences) -> Void) {
-        guard canSavePreferences, !localDataIsClearing, let store else { return }
+    @discardableResult
+    private func persist(_ mutate: (inout LocalPreferences) -> Void) -> Bool {
+        guard canSavePreferences, !localDataIsClearing, let store else { return false }
         var candidate = preferences
         mutate(&candidate)
         do {
             try store.save(candidate)
             preferences = candidate
+            return true
         } catch {
             showsPreferencesError = true
+            return false
         }
     }
 }

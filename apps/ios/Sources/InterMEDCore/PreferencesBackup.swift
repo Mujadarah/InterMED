@@ -14,14 +14,28 @@ public struct NativeFavoritesRestorePreview: Equatable, Sendable {
         let createdAt: Date
     }
 
-    /// Recalculate against current preferences so a preview does not overwrite
-    /// a favorite added after the file was opened. Never import free text.
-    public func applying(to preferences: LocalPreferences) -> LocalPreferences {
+    public struct RestoreResult: Equatable, Sendable {
+        public let preferences: LocalPreferences
+        public let addedCount: Int
+        public let existingCount: Int
+    }
+
+    /// Recalculate at confirmation so the result describes the data actually saved.
+    public func restore(into preferences: LocalPreferences) -> RestoreResult {
         var next = preferences
+        var existing = 0
         for entry in entries {
-            next.setFavorite(productID: entry.productID, commercialName: "", saved: true, at: entry.createdAt)
+            if next.isFavorite(entry.productID) {
+                existing += 1
+            } else {
+                next.setFavorite(productID: entry.productID, commercialName: "", saved: true, at: entry.createdAt)
+            }
         }
-        return next
+        return .init(preferences: next, addedCount: entries.count - existing, existingCount: existing)
+    }
+
+    public func applying(to preferences: LocalPreferences) -> LocalPreferences {
+        restore(into: preferences).preferences
     }
 }
 
