@@ -300,6 +300,16 @@ private struct InterMEDHome: View {
                         .font(.footnote)
                 }
             }
+            Section("Compoziție") {
+                if medicine.linkedIngredients.isEmpty {
+                    Text("Catalogul nu oferă înregistrări de compoziție asociate acestui produs.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(medicine.linkedIngredients, id: \.identity) { ingredient in
+                        compositionRow(ingredient)
+                    }
+                }
+            }
             Section("Autorizație de punere pe piață") {
                 detailValue("Deținător", field: medicine.fieldState["authorizationHolder"])
                 detailValue("Număr", field: medicine.fieldState["authorizationNumber"])
@@ -333,6 +343,28 @@ private struct InterMEDHome: View {
                 .accessibilityIdentifier("toggle-medication-favorite")
             }
         }
+    }
+
+    private func compositionRow(_ ingredient: CatalogueIngredientDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: ingredient.sourceText).font(.headline)
+            detailValue("Concentrație conform sursei", field: ingredient.strength)
+            if ingredient.mapping == .confirmed {
+                if let name = ingredient.preferredName { detailValue("Denumire asociată", name) }
+                detailValue("DCI asociată", field: ingredient.dci)
+            } else {
+                Text("Asociere neconfirmată")
+                if let name = ingredient.preferredName { detailValue("Denumire candidată", name) }
+            }
+            if ingredient.qualityNotes.contains(.invalidUnit) {
+                Text("Unitatea din sursă nu a putut fi interpretată.").font(.footnote)
+            }
+            if ingredient.qualityNotes.contains(.ambiguousDecimal) {
+                Text("Separatorul zecimal este ambiguu. Valoarea nu a fost normalizată.").font(.footnote)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("composition-" + ingredient.id)
     }
 
     private func detailValue(_ title: LocalizedStringKey, field: CatalogueDisplayField?) -> some View {

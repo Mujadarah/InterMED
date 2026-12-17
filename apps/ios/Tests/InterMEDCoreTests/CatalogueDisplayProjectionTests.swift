@@ -53,6 +53,32 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         XCTAssertEqual(detail.authorizationStatus, .present("Statut de test"))
     }
 
+    func testCompositionRetainsVerbatimStrengthAndDoesNotConfirmAnUnresolvedCandidate() throws {
+        var root = try readWebFixture()
+        root["medicationIngredients"]?[0]["mappingStatus"] = "unresolved"
+        root["medicationIngredients"]?[0]["strengthOriginalText"] = ["status": "present", "value": "1,000 mg"]
+        root["medicationIngredients"]?[0]["strengthValueNormalized"] = ["status": "unknown", "reason": "ambiguous-decimal"]
+        root["medicationIngredients"]?[0]["denominatorUnit"] = [
+            "status": "invalid", "sourceText": "?", "reason": "unrecognized-unit"
+        ]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+        let products = try XCTUnwrap(root["products"])
+        let first = try XCTUnwrap(projection.record(id: XCTUnwrap(products[0]["id"] as? String)))
+        let other = try XCTUnwrap(projection.record(id: XCTUnwrap(products[1]["id"] as? String)))
+        XCTAssertEqual(first.linkedIngredients.count, 1)
+        let row = try XCTUnwrap(first.linkedIngredients.first)
+        XCTAssertEqual(row.mapping, .unresolved)
+        XCTAssertEqual(row.preferredName, "Fictivolinum iOS-Fixture-1")
+        XCTAssertEqual(row.dci, .missing)
+        XCTAssertEqual(row.strength, .present("1,000 mg"))
+        XCTAssertEqual(row.qualityNotes, [.invalidUnit, .ambiguousDecimal])
+        XCTAssertEqual(other.linkedIngredients.count, 3)
+        XCTAssertTrue(other.linkedIngredients.allSatisfy { $0.mapping == .confirmed && $0.dci.value != nil })
+        XCTAssertFalse(other.linkedIngredients.contains { $0.identity == row.identity })
+    }
+
     private func readWebFixture() throws -> [String: [[String: Any]]] {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))

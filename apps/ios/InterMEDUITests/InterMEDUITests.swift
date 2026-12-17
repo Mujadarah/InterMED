@@ -157,6 +157,14 @@ final class InterMEDUITests: XCTestCase {
             ).firstMatch
             for _ in 0..<3 where !manufacturer.exists { app.swipeUp() }
             XCTAssertTrue(manufacturer.exists, "The selected row must open its own product.")
+            if suffix == "A" {
+                let composition = app.descendants(matching: .any)["composition-test-composition-A"].firstMatch
+                for _ in 0..<4 where !composition.isHittable { app.swipeUp() }
+                XCTAssertTrue(composition.exists)
+                XCTAssertTrue(composition.label.contains("1,000 mg"), composition.label)
+                XCTAssertTrue(composition.label.contains("Asociere neconfirmată"), composition.label)
+                XCTAssertFalse(composition.label.contains("DCI candidat nesigur"), composition.label)
+            }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
             XCTAssertEqual(toggle.label, "Adaugă la Favorite")
             toggle.tap()

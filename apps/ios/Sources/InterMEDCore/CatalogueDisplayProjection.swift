@@ -13,6 +13,31 @@ public enum CatalogueDisplayField: Equatable, Sendable {
     }
 }
 
+public struct CatalogueIngredientDetail: Equatable, Sendable {
+    public enum Mapping: String, Equatable, Sendable { case confirmed, unresolved }
+    public enum QualityNote: Equatable, Sendable { case invalidUnit, ambiguousDecimal }
+    public let id: String
+    public let sourceText: String
+    public let mapping: Mapping
+    public let preferredName: String?
+    public let dci: CatalogueDisplayField
+    public let strength: CatalogueDisplayField
+    public let qualityNotes: [QualityNote]
+
+    public var identity: CatalogueProductIdentity { .init(id) }
+
+    public init(id: String, sourceText: String, mapping: Mapping, preferredName: String?,
+                dci: CatalogueDisplayField, strength: CatalogueDisplayField, qualityNotes: [QualityNote] = []) {
+        self.id = id
+        self.sourceText = sourceText
+        self.mapping = mapping
+        self.preferredName = preferredName
+        self.dci = mapping == .confirmed ? dci : .missing
+        self.strength = strength
+        self.qualityNotes = qualityNotes
+    }
+}
+
 public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     public let id: String
     public let name: String
@@ -27,6 +52,7 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     public let authorizationStatus: CatalogueDisplayField
     public let authorizationHolder: CatalogueDisplayField
     public let ingredientNames: [String]
+    public let linkedIngredients: [CatalogueIngredientDetail]
     public let atcCodes: [String]
     public let manufacturers: [String]
     public let sourceName: String
@@ -56,27 +82,45 @@ struct CatalogueDisplayProjection: Sendable {
         let manufacturers = Self.keyed(snapshot["manufacturers", default: []], "name")
         let holders = Self.keyed(snapshot["marketingAuthorizationHolders", default: []], "name")
         let ingredients = Self.keyed(snapshot["activeIngredients", default: []], "preferredName")
-        var ingredientDCI: [Data: String] = [:]
+        var ingredientDCI: [Data: CatalogueDisplayField] = [:]
         for ingredient in snapshot["activeIngredients", default: []] {
-            if let id = ingredient["id"] as? String, let name = try Self.field(ingredient["dci"]).value {
-                ingredientDCI[Data(id.utf8)] = name
+            if let id = ingredient["id"] as? String {
+                ingredientDCI[Data(id.utf8)] = try Self.field(ingredient["dci"])
             }
         }
         var productIngredients: [Data: [String]] = [:]
+        var linkedIngredients: [Data: [CatalogueIngredientDetail]] = [:]
         for link in snapshot["medicationIngredients", default: []] {
             guard let productID = link["productId"] as? String,
-                  let sourceText = link["sourceIngredientText"] as? String
+                  let sourceText = link["sourceIngredientText"] as? String,
+                  let id = link["id"] as? String,
+                  let mappingValue = link["mappingStatus"] as? String,
+                  let mapping = CatalogueIngredientDetail.Mapping(rawValue: mappingValue)
             else { throw CatalogueSnapshotReferences.Failure.missingReference }
             let productKey = Data(productID.utf8)
             if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 productIngredients[productKey, default: []].append(sourceText)
             }
+            var preferredName: String?
+            var dci: CatalogueDisplayField = .missing
             if let ingredientID = try Self.field(link["ingredientId"]).value {
                 let key = Data(ingredientID.utf8)
                 guard let preferred = ingredients[key] else { throw CatalogueSnapshotReferences.Failure.missingReference }
                 productIngredients[productKey, default: []].append(preferred)
-                if let name = ingredientDCI[key] { productIngredients[productKey, default: []].append(name) }
+                preferredName = preferred
+                dci = ingredientDCI[key] ?? .missing
+                if let name = dci.value { productIngredients[productKey, default: []].append(name) }
             }
+            var notes: [CatalogueIngredientDetail.QualityNote] = []
+            if ["strengthUnit", "denominatorUnit"].contains(where: {
+                (link[$0] as? [String: Any])?["status"] as? String == "invalid"
+            }) { notes.append(.invalidUnit) }
+            let normalizations = try ["strengthValueNormalized", "denominatorValueNormalized"].map { try Self.field(link[$0]) }
+            if normalizations.contains(.unknown(reason: "ambiguous-decimal")) { notes.append(.ambiguousDecimal) }
+            linkedIngredients[productKey, default: []].append(.init(
+                id: id, sourceText: sourceText, mapping: mapping, preferredName: preferredName,
+                dci: dci, strength: try Self.field(link["strengthOriginalText"]), qualityNotes: notes
+            ))
         }
         for record in snapshot["products", default: []] {
             guard let id = record["id"] as? String,
@@ -100,6 +144,7 @@ struct CatalogueDisplayProjection: Sendable {
                 authorizationDate: Self.field(record["authorizationDate"]),
                 authorizationStatus: Self.field(record["authorizationStatus"]), authorizationHolder: holder,
                 ingredientNames: productIngredients[Data(id.utf8), default: []],
+                linkedIngredients: linkedIngredients[Data(id.utf8), default: []],
                 atcCodes: Self.labels(record["atcCodeIds"], in: atc),
                 manufacturers: Self.labels(record["manufacturerIds"], in: manufacturers),
                 sourceName: sourceName, sourceVersion: sourceVersion, sourceRecordKey: sourceRecordKey,
