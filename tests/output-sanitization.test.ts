@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * M12 output-sanitization guard.
  *
- * Production source under apps/web/src and packages must never use HTML
+ * Production source under packages must never use HTML
  * sinks, script compilation, or document.write: all dataset text is rendered
  * through React JSX interpolation, which escapes it as inert text. The only
  * dynamic href in production (MedicationDetailPage DocumentRow) is gated by
@@ -99,7 +99,10 @@ describe('output-sanitization guard', () => {
       { path: 'packages/example/src/e.ts', source: 'globalThis.eval(value);' },
       { path: 'packages/example/src/f.ts', source: 'Function(value)();' },
       { path: 'packages/example/src/g.ts', source: 'new Function(value);' },
-      { path: 'packages/example/src/h.ts', source: 'medieval(value); isFunction(x);' },
+      {
+        path: 'packages/example/src/h.ts',
+        source: 'medieval(value); isFunction(x);',
+      },
     ];
     expect(findSinkViolations(files)).toEqual([
       'packages/example/src/b.tsx: forbidden sink dangerouslySetInnerHTML',

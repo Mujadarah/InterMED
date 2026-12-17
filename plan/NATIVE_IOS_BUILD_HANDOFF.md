@@ -1,8 +1,6 @@
 # InterMED iOS build handoff
 
-The SwiftUI app lives in `apps/ios` in the same repository as the web app.
-Development stays separate from the deployed web app. Always build a specific
-commit whose **Native iOS checks** and **Web checks** passed; a green check on
+Build the SwiftUI app in apps/ios from a specific commit whose native and data checks passed. A green check on
 an earlier commit does not cover the current draft. Do not select a signing
 team to run the simulator.
 

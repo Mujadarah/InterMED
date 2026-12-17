@@ -105,7 +105,9 @@ describe('post-build scan wiring', () => {
     const checkFast = manifest.scripts['check:fast'] ?? '';
     expect(checkFast).toContain('npm run scan:dist');
     expect(manifest.scripts.check).toContain('npm run check:fast');
-    const packager = await readTextFile('scripts/package-release-artifacts.mjs');
+    const packager = await readTextFile(
+      'scripts/package-release-artifacts.mjs',
+    );
     expect(packager).toContain('scanDirectory(importerStagingDir)');
   });
 

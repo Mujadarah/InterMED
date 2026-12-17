@@ -240,7 +240,9 @@ describe('pre-commit helpers', () => {
       'package.json',
       'eslint.config.mjs',
     ]);
-    expect(selectSnapshotPaths(tracked, ['apps/ios/scripts/example.ts'])).toEqual([
+    expect(
+      selectSnapshotPaths(tracked, ['apps/ios/scripts/example.ts']),
+    ).toEqual([
       'apps/ios/scripts/example.ts',
       '.prettierrc.json',
       '.prettierignore',

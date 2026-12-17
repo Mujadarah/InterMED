@@ -5,12 +5,7 @@ import globals from 'globals';
 
 export default defineConfig(
   {
-    ignores: [
-      '**/dist/**',
-      'artifacts/**',
-      '.tools/**',
-      'test-results/**',
-    ],
+    ignores: ['**/dist/**', 'artifacts/**', '.tools/**', 'test-results/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

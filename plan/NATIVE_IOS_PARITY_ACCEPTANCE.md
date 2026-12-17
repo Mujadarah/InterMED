@@ -1,4 +1,4 @@
-# Native iOS web parity acceptance
+# Native iOS feature acceptance
 
 This follow-up is stacked on the native foundation in #198. Compare equivalent
 user outcomes, not browser internals or pixel-for-pixel layouts. Record the
@@ -11,9 +11,9 @@ exact revision, fixture and result for each row before calling parity verified.
 | Detail | Exact product, separate missing and unknown fields and source provenance, verbatim composition, distinct product states, ordered documents, and recovery after the catalogue or product becomes unavailable. |
 | Status | Active and candidate versions distinguishable; exercise progress, interrupted update, prior version after cold reopen, expiry/revocation and no verified copy. No offline-ready claim when no copy is usable. |
 | Favorites and settings | Exact product persistence, checked missing versus unchecked, duplicate rows, recent searches, backup preview/cancel/confirm/idempotence, local reset, and actual Files import/export round trip. |
-| Calculators | All four tools agree against shared vectors for inputs, validation, units, rounding and warnings; Debug-only where the web flow is gated. |
+| Calculators | All four tools agree against shared vectors for inputs, validation, units, rounding and warnings; Debug-only until separately approved. |
 | Interaction preview | Same fictional scenarios, handoff, selections/duplicate handling, per-source evidence and no-record versus uncovered states, replacement and reset. No clinical activation. |
-| Platform checks | Unsigned Debug and Release, exact native and web CI, iPhone offline cold reopen, VoiceOver, Dynamic Type and system Files checks. Signing and distribution are separate. |
+| Platform checks | Unsigned Debug and Release, exact native and data CI, iPhone offline cold reopen, VoiceOver, Dynamic Type and system Files checks. Signing and distribution are separate. |
 
 The existing identity-only data approval does not grant live composition,
 document links or document caching. Test behavior with fictional fixtures

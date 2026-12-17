@@ -145,7 +145,6 @@ describe('release packaging script', () => {
 
   it('packages real import-anmdmr artifact reproducibly with SHA256SUMS.txt', () => {
     withTempDir('intermed-release-pkg-', (root) => {
-
       const out1 = join(root, 'out-1');
       const out2 = join(root, 'out-2');
       const first = packageReleaseArtifacts({

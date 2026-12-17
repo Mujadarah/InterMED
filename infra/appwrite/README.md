@@ -40,11 +40,11 @@ support) are listed in
 
 ## Layout
 
-| Path                               | Purpose                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------- |
-| `appwrite.config.development.json` | Development environment: placeholder project `intermed-dev`                     |
-| `appwrite.config.production.json`  | Production environment: placeholder project `intermed-prod` (separate project)  |
-| `functions/import-anmdmr/`         | Admin runner stub (Milestone 3): no ingestion, no writes, no credentials        |
+| Path                               | Purpose                                                                        |
+| ---------------------------------- | ------------------------------------------------------------------------------ |
+| `appwrite.config.development.json` | Development environment: placeholder project `intermed-dev`                    |
+| `appwrite.config.production.json`  | Production environment: placeholder project `intermed-prod` (separate project) |
+| `functions/import-anmdmr/`         | Admin runner stub (Milestone 3): no ingestion, no writes, no credentials       |
 
 Both config files declare the **same resource identifiers** in **different
 projects** (see [decision record 0002](../../docs/decisions/0002-environment-strategy.md)),

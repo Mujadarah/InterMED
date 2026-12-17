@@ -10,7 +10,7 @@ Initial reference users include physicians across specialties, including surgery
 
 > Find a Romanian medication locally, inspect what it contains and where the information comes from, check selected active ingredients against licensed structured interaction data, and keep useful references offline without creating an account.
 
-React + TypeScript + Vite provides the PWA; IndexedDB/Dexie provides local datasets. Appwrite Cloud infrastructure starts immediately, preferably Frankfurt/EU, with Sites/GitHub deployment, Functions, normalized database services and Storage. No mandatory Auth or anonymous session is needed for public reference reads.
+SwiftUI presents data from validated local generations. Appwrite Functions, databases and Storage support data publication. Public reference reads require no account or anonymous session.
 
 ## Medication and interaction workflows
 

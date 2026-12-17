@@ -9,7 +9,10 @@ import {
   serializeCatalogue,
   MEDICATION_CATALOGUE_SCHEMA_VERSION,
 } from '@intermed/domain';
-import { checkBundle, checkManifest } from '../tests/importer/support/validate.ts';
+import {
+  checkBundle,
+  checkManifest,
+} from '../tests/importer/support/validate.ts';
 
 if (process.env.CI) throw Error('Local generation only');
 const rows = JSON.parse(readFileSync(0, 'utf8'));

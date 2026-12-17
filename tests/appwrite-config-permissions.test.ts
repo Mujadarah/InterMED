@@ -361,9 +361,7 @@ it('isolates development and production projects from each other', () => {
   expect(production.projectId).toBe('intermed-prod');
 });
 
-const ENVIRONMENT_PARITY_ALLOWLIST = new Set([
-  'projectId',
-]);
+const ENVIRONMENT_PARITY_ALLOWLIST = new Set(['projectId']);
 
 function collectParityMismatches(
   devValue: unknown,

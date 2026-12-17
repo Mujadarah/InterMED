@@ -1,10 +1,6 @@
-# InterMED native web-parity implementation plan
+# InterMED native feature acceptance
 
-**Acceptance:** Cover the behavior of every implemented web route in the native
-app. Preserve existing source and clinical gates. UI can be idiomatic SwiftUI;
-browser-specific controls have a native equivalent, not a literal port. Keep
-the web client unchanged. Denis will involve Brandon after parity, not at a
-simulator checkpoint.
+Use the following historical routes as requirement identifiers. Verify the associated workflows directly on iOS. Preserve all clinical and source gates.
 
 ## Route-by-route acceptance
 

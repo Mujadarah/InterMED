@@ -1,6 +1,6 @@
 # InterMED iOS test gates
 
-A green web run does not cover iOS. The native job runs Swift package tests,
+The native job runs Swift package tests,
 compiles unsigned Debug and Release simulator apps, and runs an XCTest smoke
 flow in the shared Xcode scheme. The smoke uses fictional data only, with an isolated
 preferences directory. It does not sign, deploy, or test a physical iPhone.
@@ -15,8 +15,8 @@ preferences directory. It does not sign, deploy, or test a physical iPhone.
 | Automated accessibility on the simulator | Audit search, detail, settings and results for clipped or unlabeled content, short touch targets and contrast. Test large text and dark mode. Keep deterministic fixture state, stable accessibility identifiers and explicit assertions; never rely on live Appwrite in PR UI tests. |
 
 Start with one specific available iPhone simulator, an unsigned build and
-a short UI suite. Preserve the Swift tests and independent web CI. Run the
-native and web checks for the exact current commit after every push;
+a short UI suite. Preserve the Swift tests and independent data CI. Run the
+native and data checks for the exact current commit after every push;
 a prior green run is not evidence for a new commit. Capture the Xcode
 result bundle on failures when it can be kept free of private data.
 
