@@ -143,38 +143,23 @@ describe('release packaging script', () => {
     });
   });
 
-  it('packages web dist and real import-anmdmr artifact reproducibly with SHA256SUMS.txt', () => {
+  it('packages real import-anmdmr artifact reproducibly with SHA256SUMS.txt', () => {
     withTempDir('intermed-release-pkg-', (root) => {
-      const fakeWebDist = join(root, 'web-dist');
-      mkdirSync(join(fakeWebDist, 'assets'), { recursive: true });
-      writeFileSync(
-        join(fakeWebDist, 'index.html'),
-        '<!doctype html><title>InterMED</title>\n',
-      );
-      writeFileSync(join(fakeWebDist, 'assets', 'app.js'), 'export {};\n');
 
       const out1 = join(root, 'out-1');
       const out2 = join(root, 'out-2');
       const first = packageReleaseArtifacts({
-        webDistDir: fakeWebDist,
         outputDir: out1,
         label: 'v0.0.0-test',
       });
       const second = packageReleaseArtifacts({
-        webDistDir: fakeWebDist,
         outputDir: out2,
         label: 'v0.0.0-test',
       });
 
-      expect(first.webArchive).toBe('intermed-web-v0.0.0-test.tar.gz');
       expect(first.importerArchive).toBe(
         'intermed-import-anmdmr-v0.0.0-test.tar.gz',
       );
-      expect(
-        readFileSync(first.webArchivePath).equals(
-          readFileSync(second.webArchivePath),
-        ),
-      ).toBe(true);
       expect(
         readFileSync(first.importerArchivePath).equals(
           readFileSync(second.importerArchivePath),
@@ -188,7 +173,7 @@ describe('release packaging script', () => {
       const checksumLines = readFileSync(first.checksumsPath, 'utf8')
         .trimEnd()
         .split('\n');
-      expect(checksumLines).toHaveLength(2);
+      expect(checksumLines).toHaveLength(1);
       for (const line of checksumLines) {
         const match = /^([0-9a-f]{64}) {2}([A-Za-z0-9._-]+\.tar\.gz)$/.exec(
           line,
@@ -232,20 +217,12 @@ describe('release packaging script', () => {
 
   it('rejects credential-shaped strings in staged import-anmdmr files without writing archives', () => {
     withTempDir('intermed-release-secret-reject-', (root) => {
-      const fakeWebDist = join(root, 'web-dist');
-      mkdirSync(fakeWebDist, { recursive: true });
-      writeFileSync(
-        join(fakeWebDist, 'index.html'),
-        '<!doctype html><title>InterMED</title>\n',
-      );
-
       const outputDir = join(root, 'out');
       const syntheticKey = ['standard', '_', 'f'.repeat(32)].join('');
 
       let caughtError: Error | undefined;
       try {
         packageReleaseArtifacts({
-          webDistDir: fakeWebDist,
           outputDir,
           label: 'v0.0.0-secret-test',
           buildImporterArtifact: ({ outputParent } = {}) => {
@@ -271,28 +248,17 @@ describe('release packaging script', () => {
           join(outputDir, 'intermed-import-anmdmr-v0.0.0-secret-test.tar.gz'),
         ),
       ).toBe(false);
-      expect(
-        existsSync(join(outputDir, 'intermed-web-v0.0.0-secret-test.tar.gz')),
-      ).toBe(false);
       expect(existsSync(join(outputDir, 'SHA256SUMS.txt'))).toBe(false);
     });
   });
 
   it('still rejects credential-shaped strings inside staged importer package-lock.json', () => {
     withTempDir('intermed-release-lock-secret-', (root) => {
-      const fakeWebDist = join(root, 'web-dist');
-      mkdirSync(fakeWebDist, { recursive: true });
-      writeFileSync(
-        join(fakeWebDist, 'index.html'),
-        '<!doctype html><title>InterMED</title>\n',
-      );
-
       const outputDir = join(root, 'out');
       const syntheticKey = ['standard', '_', 'a'.repeat(32)].join('');
 
       expect(() =>
         packageReleaseArtifacts({
-          webDistDir: fakeWebDist,
           outputDir,
           label: 'v0.0.0-lock-secret',
           buildImporterArtifact: ({ outputParent } = {}) => {
@@ -336,20 +302,15 @@ describe('release-artifacts workflow contract', () => {
     expect(header).not.toMatch(/write/);
 
     const buildJobStart = workflowText.indexOf('\n  build-and-package:\n');
-    const browserJobStart = workflowText.indexOf('\n  browser-tests:\n');
     const attestJobStart = workflowText.indexOf('\n  attest-and-publish:\n');
     expect(buildJobStart).toBeGreaterThan(jobsIndex);
-    expect(browserJobStart).toBeGreaterThan(buildJobStart);
-    expect(attestJobStart).toBeGreaterThan(browserJobStart);
+    expect(attestJobStart).toBeGreaterThan(buildJobStart);
 
-    const buildJob = workflowText.slice(buildJobStart, browserJobStart);
-    const browserJob = workflowText.slice(browserJobStart, attestJobStart);
+    const buildJob = workflowText.slice(buildJobStart, attestJobStart);
     const attestJob = workflowText.slice(attestJobStart);
 
     expect(buildJob).not.toMatch(/permissions:/);
     expect(buildJob).not.toMatch(/:\s*write\b/);
-    expect(browserJob).not.toMatch(/permissions:/);
-    expect(browserJob).not.toMatch(/:\s*write\b/);
     expect(attestJob).toMatch(/contents:\s+write/);
     expect(attestJob).toMatch(/id-token:\s+write/);
     expect(attestJob).toMatch(/attestations:\s+write/);
@@ -376,12 +337,10 @@ describe('release-artifacts workflow contract', () => {
     );
   });
 
-  it('runs check:fast and Ubuntu browser-tests before attest-and-publish and holds zero Appwrite secrets', () => {
+  it('runs check:fast before attest-and-publish and holds zero Appwrite secrets', () => {
     const buildJobStart = workflowText.indexOf('\n  build-and-package:\n');
-    const browserJobStart = workflowText.indexOf('\n  browser-tests:\n');
     const attestJobStart = workflowText.indexOf('\n  attest-and-publish:\n');
-    const buildJob = workflowText.slice(buildJobStart, browserJobStart);
-    const browserJob = workflowText.slice(browserJobStart, attestJobStart);
+    const buildJob = workflowText.slice(buildJobStart, attestJobStart);
     const attestJob = workflowText.slice(attestJobStart);
 
     expect(buildJob).toContain('node-version: 22.23.2');
@@ -394,38 +353,8 @@ describe('release-artifacts workflow contract', () => {
     expect(packageReleaseIdx).toBeGreaterThan(checkFastIdx);
     expect(buildJob).toContain('SHA256SUMS.txt');
 
-    expect(browserJob).toContain('runs-on: ubuntu-24.04');
-    expect(browserJob).toContain('node-version-file: .node-version');
-    expect(browserJob).toContain('11.19.0');
-    expect(browserJob).toContain('npm ci --no-fund');
-    const webChecks = readFileSync(
-      join(repositoryRoot, '.github', 'workflows', 'web-checks.yml'),
-      'utf8',
-    );
-    const ubuntuJob = webChecks.slice(
-      webChecks.indexOf('\n  browser-tests-ubuntu:\n'),
-      webChecks.indexOf('\n  verify:\n'),
-    );
-    const imagePin =
-      /^\s+image: mcr\.microsoft\.com\/playwright:v([\d.]+)-noble@sha256:[0-9a-f]{64}$/m;
-    const image = imagePin.exec(browserJob);
-    expect(image).not.toBeNull();
-    expect(image?.[0].trim()).toBe(imagePin.exec(ubuntuJob)?.[0].trim());
-    expect(browserJob).toContain(`if [ "$version" != "${image?.[1]}" ]; then`);
-    expect(browserJob).not.toMatch(/npx playwright install|actions\/cache@/);
-    const versionCheckIdx = browserJob.indexOf(
-      'Verify Playwright image version',
-    );
-    expect(versionCheckIdx).toBeGreaterThan(
-      browserJob.indexOf('npm ci --no-fund'),
-    );
-    const browserBuildIdx = browserJob.indexOf('npm run build');
-    const browserTestIdx = browserJob.indexOf('npm run test:browser');
-    expect(browserBuildIdx).toBeGreaterThan(versionCheckIdx);
-    expect(browserTestIdx).toBeGreaterThan(browserBuildIdx);
-
     expect(attestJob).toMatch(
-      /needs:\s*\[\s*build-and-package\s*,\s*browser-tests\s*\]/,
+      /needs:\s*\[\s*build-and-package\s*\s*\]/,
     );
 
     // Guard against Appwrite secrets or live Appwrite calls in CI.

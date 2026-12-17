@@ -2,15 +2,9 @@ name: Native iOS checks
 
 on:
   pull_request:
-    paths:
-      - 'apps/ios/**'
-      - '.github/workflows/ios-checks.yml'
   push:
     branches:
       - main
-    paths:
-      - 'apps/ios/**'
-      - '.github/workflows/ios-checks.yml'
 
 permissions:
   contents: read

@@ -33,7 +33,7 @@ Work is isolated at `<worktree>`. This document records the PWA revision and the
 | plan/TESTING.md | Web/importer/interaction/Dexie/PWA/Appwrite/device evidence; future clinical tests |
 | plan/MEDICATION_DATA.md | Source parsing, normalization, provenance, quarantine and safe publication |
 | plan/INTERACTIONS.md | Vendor-neutral contracts, ingredient pairs, source-preserving outcomes |
-| plan/PWA_OFFLINE.md | Installation, browser storage limits, shell/dataset updates and multitab recovery |
+| plan/OFFLINE.md | Installation, browser storage limits, shell/dataset updates and multitab recovery |
 | plan/APPWRITE.md | Sites/Functions/database/Storage, permissions, environments and operations |
 | plan/DATA_SOURCES.md | Authority/rights registry and separate distribution/cache/license gates |
 | plan/InterMED_SOURCES_AND_SDKS.md | Current primary web/SDK and useful clinical/interoperability references; native SDKs removed |

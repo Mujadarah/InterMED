@@ -11,7 +11,9 @@
   "tables": [
     {
       "$id": "dataset-versions",
-      "$permissions": ["read(\"any\")"],
+      "$permissions": [
+        "read(\"any\")"
+      ],
       "databaseId": "intermed-datasets",
       "name": "Dataset version manifest (public read)",
       "enabled": true,
@@ -143,24 +145,39 @@
         {
           "key": "dataset_status_publishedAt",
           "type": "key",
-          "columns": ["dataset", "status", "publishedAt"],
-          "orders": ["ASC", "ASC", "DESC"]
+          "columns": [
+            "dataset",
+            "status",
+            "publishedAt"
+          ],
+          "orders": [
+            "ASC",
+            "ASC",
+            "DESC"
+          ]
         },
         {
           "key": "dataset_version_unique",
           "type": "unique",
-          "columns": ["dataset", "version"]
+          "columns": [
+            "dataset",
+            "version"
+          ]
         },
         {
           "key": "datasetVersionId_unique",
           "type": "unique",
-          "columns": ["datasetVersionId"]
+          "columns": [
+            "datasetVersionId"
+          ]
         }
       ]
     },
     {
       "$id": "dataset-bundles",
-      "$permissions": ["read(\"any\")"],
+      "$permissions": [
+        "read(\"any\")"
+      ],
       "databaseId": "intermed-datasets",
       "name": "Dataset bundle descriptors (public read)",
       "enabled": true,
@@ -213,7 +230,9 @@
         {
           "key": "datasetVersionId_unique",
           "type": "unique",
-          "columns": ["datasetVersionId"]
+          "columns": [
+            "datasetVersionId"
+          ]
         }
       ]
     },
@@ -302,8 +321,14 @@
         {
           "key": "sourceId_startedAt",
           "type": "key",
-          "columns": ["sourceId", "startedAt"],
-          "orders": ["ASC", "DESC"]
+          "columns": [
+            "sourceId",
+            "startedAt"
+          ],
+          "orders": [
+            "ASC",
+            "DESC"
+          ]
         }
       ]
     }
@@ -347,7 +372,9 @@
     },
     {
       "$id": "published-datasets",
-      "$permissions": ["read(\"any\")"],
+      "$permissions": [
+        "read(\"any\")"
+      ],
       "fileSecurity": false,
       "name": "Published dataset bundles (public read)",
       "enabled": true,
@@ -372,58 +399,12 @@
       "events": [],
       "schedule": "",
       "timeout": 60,
-      "ignore": ["node_modules", ".git"],
+      "ignore": [
+        "node_modules",
+        ".git"
+      ],
       "scopes": [],
       "vars": []
-    }
-  ],
-  "sites": [
-    {
-      "$id": "intermed-web-dev",
-      "name": "InterMED web (development)",
-      "enabled": true,
-      "logging": true,
-      "framework": "other",
-      "adapter": "static",
-      "timeout": 30,
-      "installCommand": "node infra/appwrite/pinned-toolchain.mjs install",
-      "buildCommand": "node infra/appwrite/pinned-toolchain.mjs build",
-      "outputDirectory": "./apps/web/dist",
-      "buildRuntime": "node-22",
-      "fallbackFile": "index.html",
-      "path": "../..",
-      "ignore": [
-        ".git",
-        "**/.git",
-        "node_modules",
-        "**/node_modules",
-        ".tools",
-        "**/.tools",
-        "artifacts",
-        "**/artifacts",
-        ".env*",
-        "**/.env*",
-        "!.env.example",
-        "!**/.env.example",
-        "dist",
-        "**/dist",
-        "coverage",
-        "**/coverage",
-        "playwright-report",
-        "**/playwright-report",
-        "test-results",
-        "**/test-results",
-        ".aws",
-        "**/.aws",
-        ".codex",
-        "**/.codex",
-        ".agents",
-        "**/.agents",
-        ".claude",
-        "**/.claude",
-        ".worktrees",
-        "**/.worktrees"
-      ]
     }
   ]
 }

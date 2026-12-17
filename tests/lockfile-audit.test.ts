@@ -213,7 +213,7 @@ describe('dynamic lockfile discovery and Dependabot coverage', () => {
     );
   });
 
-  it('wires audit:lockfiles into package.json and web-checks.yml', async () => {
+  it('wires audit:lockfiles into package.json and data-checks.yml', async () => {
     const manifest = JSON.parse(await readTextFile('package.json')) as {
       scripts: Record<string, string>;
     };
@@ -224,7 +224,7 @@ describe('dynamic lockfile discovery and Dependabot coverage', () => {
       'npm run audit:lockfiles -- --audit-level=low',
     );
 
-    const workflow = await readTextFile('.github/workflows/web-checks.yml');
+    const workflow = await readTextFile('.github/workflows/data-checks.yml');
     expect(workflow).toContain(
       'run: npm run audit:lockfiles -- --audit-level=high',
     );

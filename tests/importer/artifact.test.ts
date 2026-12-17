@@ -1283,7 +1283,7 @@ describe('manifest-derived runtime dependency pins', () => {
             zod: '4.9.1',
           },
         },
-        webManifest: {
+        rootManifest: {
           dependencies: {
             '@intermed/data-access': '0.0.0',
             react: '19.3.0',
@@ -1304,7 +1304,7 @@ describe('manifest-derived runtime dependency pins', () => {
             'unlisted-dependency-canary': '1.0.0',
           },
         },
-        webManifest: {
+        rootManifest: {
           dependencies: {
             zod: expectedZodVersion,
           },
@@ -1327,7 +1327,7 @@ describe('manifest-derived runtime dependency pins', () => {
           dataAccessManifest: {
             dependencies: { zod: invalidSpec },
           },
-          webManifest: {
+          rootManifest: {
             dependencies: { zod: expectedZodVersion },
           },
         }),
@@ -1338,7 +1338,7 @@ describe('manifest-derived runtime dependency pins', () => {
           dataAccessManifest: {
             dependencies: { zod: expectedZodVersion },
           },
-          webManifest: {
+          rootManifest: {
             dependencies: { zod: invalidSpec },
           },
         }),
@@ -1346,13 +1346,13 @@ describe('manifest-derived runtime dependency pins', () => {
     }
   });
 
-  it('fails closed when packages/data-access and apps/web pins diverge', () => {
+  it('fails closed when packages/data-access and root pins diverge', () => {
     expect(() =>
       resolveRuntimeDependencyPins({
         dataAccessManifest: {
           dependencies: { zod: expectedZodVersion },
         },
-        webManifest: {
+        rootManifest: {
           dependencies: { zod: '4.0.0' },
         },
       }),
@@ -1365,7 +1365,7 @@ describe('manifest-derived runtime dependency pins', () => {
         dataAccessManifest: {
           dependencies: { '@intermed/domain': '0.0.0' },
         },
-        webManifest: {
+        rootManifest: {
           dependencies: { zod: expectedZodVersion },
         },
       }),

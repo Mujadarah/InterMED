@@ -20,7 +20,7 @@ import {
   checkBundle,
   checkManifest,
   decodeBundleBytes,
-} from '../packages/local-store/src/validate';
+} from './importer/support/validate';
 import { publish } from '../packages/importer/src/publisher';
 import { FakeStore } from './importer/support/fake-ports';
 import { stageGeneration } from './importer/support/harness';

@@ -12,9 +12,9 @@ Describe the problem, scope and revised requirement IDs/phase.
 
 ## Architecture, data and safety
 
-- [ ] Domain/clinical logic stays independent of React, browser persistence and Appwrite/provider SDKs.
+- [ ] Domain/clinical logic stays independent of SwiftUI, local persistence and Appwrite/provider SDKs.
 - [ ] Anonymous medication MVP remains useful without accounts; patient functionality stays later/privacy-gated.
-- [ ] Failed dataset/SW updates preserve usable data, with tested schema/version compatibility where applicable.
+- [ ] Failed dataset updates preserve usable data, with tested schema/version compatibility where applicable.
 - [ ] Clinical content/formulas/mappings are permitted, sourced, reviewed, versioned and tested.
 - [ ] Commercial/combination products resolve to ingredients before interaction analysis; coverage/source states are honest.
 - [ ] No dose, interaction, contraindication or surgical indication is invented by an LLM.
@@ -23,4 +23,4 @@ Describe the problem, scope and revised requirement IDs/phase.
 
 ## Screenshots and limits
 
-Use synthetic/sanitized screenshots only. Record browser/device/data versions and any unverified scope or release gates.
+Use synthetic/sanitized screenshots only. Record iOS/device/data versions and any unverified scope or release gates.

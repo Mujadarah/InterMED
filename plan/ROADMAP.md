@@ -2,13 +2,13 @@
 
 ## Ordering and release boundaries
 
-The medication/reference and interaction PWA comes first. No patient notebook, OCR or AI prerequisite is allowed to delay that foundation. All phases remain subject to clinical safety, rights, privacy/security and intended-use review.
+The medication/reference and interaction iOS app comes first. No patient notebook, OCR or AI prerequisite is allowed to delay that foundation. All phases remain subject to clinical safety, rights, privacy/security and intended-use review.
 
 Milestones 1–10 build the medication/interaction core sequentially. Applicable hardening checks listed in milestone 12 are also progressive release gates throughout those milestones, not permission to skip milestones. A first clinical reference/interaction release needs those checks and approved sources; calculators follow in milestone 11, then milestone 12 repeats/completes hardening for the expanded rollout. A mock-provider demo is not the clinically usable MVP.
 
 | Phase | Focus | Build relation / exit gate |
 | --- | --- | --- |
-| 0 | Web/PWA foundation | Milestones 1–3; build, offline shell and safe Appwrite infrastructure |
+| 0 | native iOS foundation | Milestones 1–3; build, offline shell and safe Appwrite infrastructure |
 | 1 | Romanian medication reference | Milestones 4–8; permitted source, validated importer/local datasets/search/favorites |
 | 2 | Structured drug interactions | Milestones 9–10; approved provider, coverage/provenance and clinical validation |
 | 3 | Clinical calculators shortly afterward | Milestone 11; per-formula source/version/units/tests/review |
@@ -23,17 +23,17 @@ Milestones 1–10 build the medication/interaction core sequentially. Applicable
 | 11+ | Specialties, organizations, interoperability | Separate validated module/organization specifications |
 | Production/regulatory evolution | Intended-use and operational maturity | Review before every public clinical expansion, not only at the end |
 
-## Phase 0 — Web/PWA foundation
+## Phase 0 — native iOS foundation
 
-React + TypeScript + Vite; small bundle; modules/injected providers; Vitest/component/browser test foundations; CI; design/accessibility foundations. Add manifest/icons/standalone shell, HTTPS/service worker, offline fallback and safe-area/tablet/desktop layout.
+Use SwiftUI, a local Swift package, XCTest, simulator checks and native accessibility. Verify offline startup and safe-area layout.
 
-Provision Appwrite Cloud preferably Frankfurt/EU, Sites/GitHub deployment, environments, least-privilege Functions/database/Storage and Dexie persistence foundation. Record the database/configuration and service-worker choices. Backend infrastructure is now; no mandatory account.
+Keep Appwrite environments and least-privilege Functions, database and Storage separate from the native client. Do not require an account.
 
 ## Phase 1 — Romanian medication reference
 
 ANMDMR source strategy and rights review; normalized commercial products/ingredients/combination joins, CIM/ATC/form/manufacturer/holder, regulatory documents and source versions. Build validated ingestion with quarantine/diff/completeness checks and rollback.
 
-Download compatible versioned compact datasets into IndexedDB/Dexie; search locally, view details/unavailable fields/RCP/prospect links, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation.
+Download compatible versioned compact datasets into protected device storage; search locally, view details/unavailable fields/RCP/prospect links, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation.
 
 ## Phase 2 — Drug interactions
 

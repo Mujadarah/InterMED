@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deterministic release packager for InterMED web PWA (`apps/web/dist`) and
+ * Deterministic release packager for
  * the `import-anmdmr` Appwrite Function artifact.
  *
  * Produces byte-for-byte reproducible `.tar.gz` archives (POSIX ustar with PAX
@@ -12,7 +12,6 @@
  *   node scripts/package-release-artifacts.mjs \
  *     [--out-dir artifacts/release] \
  *     [--label <release-label>] \
- *     [--web-dist apps/web/dist]
  */
 import { createHash } from 'node:crypto';
 import {
@@ -332,11 +331,10 @@ export function sha256File(filePath) {
 }
 
 /**
- * Package `apps/web/dist` and the staged `import-anmdmr` Appwrite Function into
+ * Package the staged `import-anmdmr` Appwrite Function into
  * deterministic `.tar.gz` archives and write `SHA256SUMS.txt`.
  *
  * @param {{
- *   webDistDir?: string,
  *   outputDir?: string,
  *   label?: string,
  *   buildImporterArtifact?: (options?: { outputParent?: string }) => string,
@@ -346,9 +344,6 @@ export function packageReleaseArtifacts(options = {}) {
   const label = sanitizeReleaseLabel(
     options.label ?? process.env.RELEASE_LABEL ?? 'local',
   );
-  const webDistDir = resolve(
-    options.webDistDir ?? join(repositoryRoot, 'apps/web/dist'),
-  );
   const outputDir = resolve(
     options.outputDir ?? join(repositoryRoot, 'artifacts/release'),
   );
@@ -357,9 +352,7 @@ export function packageReleaseArtifacts(options = {}) {
 
   mkdirSync(outputDir, { recursive: true });
 
-  const webArchiveName = `intermed-web-${label}.tar.gz`;
   const importerArchiveName = `intermed-import-anmdmr-${label}.tar.gz`;
-  const webArchivePath = join(outputDir, webArchiveName);
   const importerArchivePath = join(outputDir, importerArchiveName);
   const checksumsPath = join(outputDir, 'SHA256SUMS.txt');
 
@@ -374,7 +367,6 @@ export function packageReleaseArtifacts(options = {}) {
         `Refusing to archive import-anmdmr: detected ${importerScan.findings.length} credential-shaped file(s) (values not shown): ${importerScan.findings.join(', ')}`,
       );
     }
-    createDeterministicTarGz(webDistDir, webArchivePath);
     createDeterministicTarGz(importerStagingDir, importerArchivePath);
   } finally {
     rmSync(stagingParent, { recursive: true, force: true });
@@ -382,7 +374,6 @@ export function packageReleaseArtifacts(options = {}) {
 
   const archiveEntries = [
     { filename: importerArchiveName, path: importerArchivePath },
-    { filename: webArchiveName, path: webArchivePath },
   ]
     .sort((a, b) => compareDeterministic(a.filename, b.filename))
     .map((item) => ({
@@ -399,8 +390,6 @@ export function packageReleaseArtifacts(options = {}) {
   return {
     label,
     outputDir,
-    webArchive: webArchiveName,
-    webArchivePath,
     importerArchive: importerArchiveName,
     importerArchivePath,
     checksumsFile: 'SHA256SUMS.txt',
@@ -410,12 +399,12 @@ export function packageReleaseArtifacts(options = {}) {
 }
 
 /**
- * Parse CLI flags (`--out-dir`, `--label`, `--web-dist`).
+ * Parse CLI flags (`--out-dir`, `--label`).
  *
  * @param {string[]} argv
  */
 function parseCliArgs(argv) {
-  /** @type {{ outputDir?: string, label?: string, webDistDir?: string }} */
+  /** @type {{ outputDir?: string, label?: string }} */
   const parsed = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -427,10 +416,6 @@ function parseCliArgs(argv) {
     } else if (arg === '--label') {
       if (!next) throw new Error('--label requires a value.');
       parsed.label = next;
-      i += 1;
-    } else if (arg === '--web-dist') {
-      if (!next) throw new Error('--web-dist requires a value.');
-      parsed.webDistDir = next;
       i += 1;
     } else {
       throw new Error(`Unknown argument: ${arg}`);

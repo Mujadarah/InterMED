@@ -1,9 +1,7 @@
 node_modules/
 dist/
 coverage/
-playwright-report/
 test-results/
-.playwright-mcp/
 artifacts/
 .tools/
 .claude/
@@ -15,6 +13,3 @@ greptile.json
 .github/ISSUE_TEMPLATE/
 .github/pull_request_template.md
 SECURITY.md
-
-apps/web/dist-reference/
-apps/web/dist-clinical-preview/

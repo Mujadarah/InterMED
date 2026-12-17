@@ -1,10 +1,6 @@
 # InterMED native iOS: full feature parity
 
-**Maintainer decision, 2026-12-16:** Build a durable, native Swift and SwiftUI
-InterMED app in the existing public repository under `apps/ios/` alongside
-the web/PWA client. The December decision supersedes the earlier PWA-only
-restriction. It does not retire Safari support or revive unapproved patient,
-AI, account, commercial-provider or clinical-release workflows.
+**17 December 2026** — Swift and SwiftUI under apps/ios are the only client. Prior comparisons describe expected behavior. Patient, AI, account, commercial-provider and clinical-release workflows remain gated.
 
 ## Product scope and acceptance
 

@@ -2,24 +2,24 @@
 
 ## Status and reading rules
 
-These are intended requirements, not implemented capabilities. MVP means the Romanian medication-reference and structured interaction PWA; calculators follow shortly afterward. Appwrite infrastructure starts in MVP; accounts and patient cases do not.
+These are intended requirements, not implemented capabilities. MVP means the Romanian medication-reference and structured interaction iOS app; calculators follow shortly afterward. Appwrite infrastructure starts in MVP; accounts and patient cases do not.
 
 Numbering is continuous. [REQUIREMENTS_TRACEABILITY.md](REQUIREMENTS_TRACEABILITY.md) maps all 300 original IDs, including platform adaptations and later clinical scope. The maintainer explicitly retired ten native-only requirements on 2026-10-01; their original IDs remain documented in the traceability record, not active requirements. No non-native clinical requirement was discarded. Later sections are expressly deferred, not an expansion of the medication MVP.
 
 [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md) is mandatory. [CODEX_BUILD_PLAN.md](CODEX_BUILD_PLAN.md) defines sequential gates; a reference/interaction clinical release requires milestone-12 hardening applicable to milestones 1–10, licensed sources and intended-use review. Milestone 11 then extends calculators and milestone 12 repeats/completes hardening.
 
-## Platform and PWA
+## Native platform
 
 Scope: MVP, milestones 1–2.
 
-1. The canonical first-party client shall be a responsive installable PWA built with React, TypeScript and Vite; Next.js shall not be required without an architectural decision.
-2. The PWA shall target iPhone/iPad Safari, Android and Windows/macOS/Linux browsers in installed and tab modes; platform limitations shall be documented.
-3. The PWA shall remain supported alongside the [native iOS companion](NATIVE_IOS.md). Native acceptance and release gates are separate; App Store submission is not implied.
-4. The application shall provide manifest.webmanifest, scoped start URL, standalone display, installable metadata, normal/maskable icons and HTTPS service-worker registration.
-5. The service worker shall cache a versioned application shell, provide offline startup/fallback and expose safe update/reload handling.
-6. Layouts shall support phone touch targets, iPhone safe areas, tablet and desktop navigation, keyboard use and accessible error/status presentation.
-7. Installation help shall explain Safari Share → Add to Home Screen and browser-specific desktop/Android installation without promising identical prompts.
-8. React Router, TanStack Query, Dexie, Zod and React Hook Form are preferred supporting tools; optional Tailwind and service-worker tooling shall be selected through explicit implementation decisions.
+1. Build the client exclusively in Swift and SwiftUI.
+2. Test supported iPhone sizes and iOS versions.
+3. Follow [native acceptance gates](NATIVE_IOS.md) before release.
+4. Provide native app icons, bundle metadata and a launch experience.
+5. Support cold offline startup and safe update recovery.
+6. Respect safe areas, Dynamic Type, VoiceOver and accessible error states.
+7. Document approved installation and update channels.
+8. Use native navigation, local persistence and injected data providers.
 9. The app shall support normal keyboard text input.
 
 ## Appwrite infrastructure

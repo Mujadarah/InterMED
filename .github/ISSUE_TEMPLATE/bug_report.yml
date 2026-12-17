@@ -41,7 +41,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      placeholder: Device/OS, browser/version, installed PWA or tab, online/offline state
+      placeholder: iPhone model, iOS version, app build, online/offline state
   - type: textarea
     id: logs
     attributes:

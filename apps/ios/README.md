@@ -1,6 +1,6 @@
 # InterMED for iOS
 
-The native Swift/SwiftUI client lives alongside the PWA. See the [native scope
+The native Swift/SwiftUI client is the sole application. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
 revision implements native navigation and a clearly marked, optional fictional
 catalogue with local search, details, Favorites, recent searches and JSON
@@ -14,7 +14,7 @@ The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and
 verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
-fingerprint as the web app, validates each record and checks that its links
+fingerprint as the published dataset contract, validates each record and checks that its links
 resolve. The offline store keeps a previous validated generation when a write
 fails or a newer download is corrupt. The iOS runtime binds storage and display
 to a separate, unexpired permission for the exact identity-only generation.

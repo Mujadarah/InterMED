@@ -2,9 +2,9 @@
 
 ## Product and users
 
-InterMED is an open-source, offline-first clinical reference and decision-support platform. The first useful release is a fast, installable Romanian medication reference and structured drug-interaction PWA for clinicians. It is not a hospital EHR/HIS/PACS, autonomous prescriber or validated clinical product today.
+InterMED is an open-source, offline-first clinical reference and decision-support platform. The first useful release is a fast, installable Romanian medication reference and structured drug-interaction iOS app for clinicians. It is not a hospital EHR/HIS/PACS, autonomous prescriber or validated clinical product today.
 
-Initial reference users include physicians across specialties, including surgery/perioperative care. iPhone/iPad, Android and desktop browser use remain supported. A [native iOS companion](NATIVE_IOS.md) is in scope alongside the PWA; this does not authorize App Store submission or clinical use.
+Initial reference users include physicians across specialties, including surgery/perioperative care. The sole client is [native iOS](NATIVE_IOS.md). App Store submission and clinical use remain gated.
 
 ## First-release promise
 

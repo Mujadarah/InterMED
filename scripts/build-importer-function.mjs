@@ -50,17 +50,17 @@ const exactSemverPattern =
  * Rejects unlisted external packages in `packages/data-access/package.json`,
  * semver range prefixes (`^`, `~`, `*`, `>=`, etc.), missing allow-listed
  * packages, and version mismatches between `packages/data-access/package.json`
- * and `apps/web/package.json`.
+ * and `package.json`.
  *
  * @param {{
  *   dataAccessManifest: { dependencies?: Record<string, unknown> },
- *   webManifest: { dependencies?: Record<string, unknown> },
+ *   rootManifest: { dependencies?: Record<string, unknown> },
  * }} input
  * @returns {Record<string, string>}
  */
 export function resolveRuntimeDependencyPins({
   dataAccessManifest,
-  webManifest,
+  rootManifest,
 }) {
   const dataAccessDeps = dataAccessManifest?.dependencies;
   if (!dataAccessDeps || typeof dataAccessDeps !== 'object') {
@@ -68,9 +68,9 @@ export function resolveRuntimeDependencyPins({
       'packages/data-access/package.json must declare a dependencies object',
     );
   }
-  const webDeps = webManifest?.dependencies;
-  if (!webDeps || typeof webDeps !== 'object') {
-    throw new Error('apps/web/package.json must declare a dependencies object');
+  const rootDeps = rootManifest?.dependencies;
+  if (!rootDeps || typeof rootDeps !== 'object') {
+    throw new Error('package.json must declare a dependencies object');
   }
 
   for (const name of Object.keys(dataAccessDeps)) {
@@ -96,20 +96,20 @@ export function resolveRuntimeDependencyPins({
         `External runtime dependency '${name}' in packages/data-access/package.json must use an exact version pin without range prefixes (got '${dataAccessVersion}')`,
       );
     }
-    const webVersion = webDeps[name];
-    if (typeof webVersion !== 'string') {
+    const rootVersion = rootDeps[name];
+    if (typeof rootVersion !== 'string') {
       throw new Error(
-        `Missing exact runtime pin for '${name}' in apps/web/package.json`,
+        `Missing exact runtime pin for '${name}' in package.json`,
       );
     }
-    if (!exactSemverPattern.test(webVersion)) {
+    if (!exactSemverPattern.test(rootVersion)) {
       throw new Error(
-        `External runtime dependency '${name}' in apps/web/package.json must use an exact version pin without range prefixes (got '${webVersion}')`,
+        `External runtime dependency '${name}' in package.json must use an exact version pin without range prefixes (got '${rootVersion}')`,
       );
     }
-    if (webVersion !== dataAccessVersion) {
+    if (rootVersion !== dataAccessVersion) {
       throw new Error(
-        `Runtime pin mismatch for '${name}': packages/data-access/package.json has '${dataAccessVersion}' but apps/web/package.json has '${webVersion}'`,
+        `Runtime pin mismatch for '${name}': packages/data-access/package.json has '${dataAccessVersion}' but package.json has '${rootVersion}'`,
       );
     }
     pins[name] = dataAccessVersion;
@@ -131,10 +131,10 @@ export function loadRuntimeDependencyPins(repoRoot = rootDir) {
       'utf8',
     ),
   );
-  const webManifest = JSON.parse(
-    readFileSync(join(repoRoot, 'apps', 'web', 'package.json'), 'utf8'),
+  const rootManifest = JSON.parse(
+    readFileSync(join(repoRoot, 'package.json'), 'utf8'),
   );
-  return resolveRuntimeDependencyPins({ dataAccessManifest, webManifest });
+  return resolveRuntimeDependencyPins({ dataAccessManifest, rootManifest });
 }
 
 const compileOptions = {
