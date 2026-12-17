@@ -11,7 +11,7 @@
 | Favorites and recent searches | Preserve stable product IDs across catalogue changes, clearly indicate removed records, and keep preferences on the device. | Local persistence, duplicate/tombstone behavior, click/open-only history, retention, accessible clear confirmations and JSON backup/restore preview. |
 | Calculators | Native counterparts to BMI, Mosteller BSA, CKD-EPI 2021 creatinine eGFR and Cockcroft–Gault clearance within their existing development/release gates. | Port exact named and versioned formulas, input rules, units, rounding and warnings; share golden vectors; obtain explicit calculator and version sign-off before clinical use. Never persist input or silently choose a substitute formula. |
 | Interaction preview | Opt-in synthetic interaction selection, resolution and evidence UI against frozen synthetic cases. No live clinical provider. | Use shared synthetic scenario vectors. Distinguish unresolved mappings, provider availability, source disagreement and no record; keep per-source evidence and explicit nonclinical labels. |
-| Settings and about | Dataset/update status, on-device privacy controls, accessibility and status information. Platform-specific guidance replaces PWA installation and service-worker controls. | Dynamic Type, VoiceOver, Reduce Motion, contrast, native light/dark appearance and native back navigation on a physical supported iPhone. |
+| Settings and about | Dataset/update status, on-device privacy controls, accessibility and status information. | Dynamic Type, VoiceOver, Reduce Motion, contrast, native light/dark appearance and native back navigation on a physical supported iPhone. |
 
 Evaluate completeness against requirements and approved fixtures. Keep existing data and clinical gates in force.
 

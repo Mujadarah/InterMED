@@ -15,7 +15,7 @@
 
 [APPWRITE.md](../../plan/APPWRITE.md) requires development/preview infrastructure
 to be separated from production privileges and data, prefers a Frankfurt/EU
-region, and confines browser configuration to nonsecret identifiers. Milestone 2
+region, and confines native client configuration to nonsecret identifiers. Milestone 2
 already created an isolated static test site (project `6ac4b25b0012379cf3d0`,
 site `6ac4b3550003a26eea02`) for the development shell; it must stay untouched.
 On 2026-10-07 the owner approved a **separate** new development project rather
@@ -38,8 +38,8 @@ than sharing or falling back to that shell project.
 
 2. **Identical resource identifiers in both projects** (database `intermed-datasets`,
    the three tables, the four buckets, function `import-anmdmr`), so application
-   code and documentation use one constant set per environment. Only `projectId`
-   and the site identifier differ between the two files; an offline test asserts
+   code and documentation use one constant set per environment. The `projectId`
+   differs between the two files; an offline test asserts
    the two projects are isolated.
 3. **Explicit config-file selection.** There is no `appwrite.config.json`, so the
    CLI can never discover an environment by accident. Every command names
@@ -51,19 +51,20 @@ than sharing or falling back to that shell project.
    placeholders and nonsecret public identifiers; API keys are supplied to the
    CLI from the shell environment and to Functions at execution time. A Vitest
    secret scan asserts that no key-shaped value appears in the configuration,
-   `apps/web/.env.example` or the built frontend bundle. Keys are rotated when
-   staff changes or on suspected exposure.
-5. **Browser configuration is public-only:** optional endpoint, project ID and
-   public bucket ID in `apps/web/.env.example`, validated at startup, with mock
-   mode remaining the only runtime mode (see
-   [Milestone 3 evidence](../MILESTONE_3_EVIDENCE.md#deliverable-3---injected-backend-client)).
+   importer artifact or native distribution. Keys are rotated when staff
+   changes or on suspected exposure.
+5. **Native read configuration is public-only.** Any distribution endpoint and
+   identifiers are nonsecret. Access to a real catalogue also requires a
+   separately approved, unexpired dataset grant. Keep the synthetic catalogue
+   available without credentials or network access.
 6. **Deployment pipeline (future):** reviewed merge into `main` → authorized
    deployment of that revision → verification checklist in
    [the runbook](../APPWRITE_RUNBOOK.md) → recorded evidence. Production
    deployments need an explicit maintainer instruction; previews from other
    branches stay synthetic and nonclinical and never carry production write
-   access. Rollback switches the active site deployment back to the retained
-   healthy deployment and is rehearsed before it is needed.
+   access. Data rollback
+   restores the last approved publication or last-valid on-device generation
+   without weakening access or compatibility checks.
 7. **No GitHub Actions deploy workflow is added.** It is optional in this
    milestone, and a manual, approved step is the stricter control. If one is
    added later it must be `workflow_dispatch`-only and depend on environment

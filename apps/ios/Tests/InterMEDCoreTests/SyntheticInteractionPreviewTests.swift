@@ -5,7 +5,7 @@ import XCTest
 final class SyntheticInteractionPreviewTests: XCTestCase {
     private typealias Preview = SyntheticInteractionPreview
 
-    func testWebFixtureReportsOnePairWithoutTreatingUncoveredAsNoRecord() throws {
+    func testSyntheticFixtureReportsOnePairWithoutTreatingUncoveredAsNoRecord() throws {
         let result = Preview.evaluate([.fictivol, .placebex])
         XCTAssertEqual(result.rows.count, 6)
         XCTAssertEqual(result.rows.filter { $0.coverage == .notEvaluated }.count, 3)

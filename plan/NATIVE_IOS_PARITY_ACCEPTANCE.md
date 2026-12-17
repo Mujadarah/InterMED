@@ -1,8 +1,8 @@
 # Native iOS feature acceptance
 
-This follow-up is stacked on the native foundation in #198. Compare equivalent
-user outcomes, not browser internals or pixel-for-pixel layouts. Record the
-exact revision, fixture and result for each row before calling parity verified.
+Verify native user outcomes against approved requirements and shared fixtures.
+Record the exact revision, fixture and result for each row before calling a
+workflow verified.
 
 | Area | Acceptance evidence |
 | --- | --- |
@@ -20,3 +20,5 @@ document links or document caching. Test behavior with fictional fixtures
 under explicit test scope. Do not equate synthetic UI or simulator success
 with live data approval or physical-device verification. Record each limit
 in the PR rather than marking it verified.
+
+Carry forward these additional native regressions: same-name pack/CIM disambiguation; unknown authorization, missing route and broken regulatory links; unavailable and removed product recovery without substituting a different identity; and confirmed Favorites removal without an active catalogue.

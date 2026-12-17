@@ -25,8 +25,8 @@ final class CalculatorDevelopmentCoreTests: XCTestCase {
         let unit: String?
     }
 
-    func testMatchesPinnedWebDevelopmentVectors() throws {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "web-calculator-vectors",
+    func testMatchesPinnedDevelopmentVectors() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "calculator-development-vectors",
                                                  withExtension: "fixture", subdirectory: "Fixtures"))
         let vectors = try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
         XCTAssertEqual(vectors.count, 21)

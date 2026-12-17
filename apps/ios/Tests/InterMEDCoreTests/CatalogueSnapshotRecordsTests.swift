@@ -5,7 +5,7 @@ import XCTest
 final class CatalogueSnapshotRecordsTests: XCTestCase {
     // Canonical output of buildSyntheticCatalogueBundle({label: "iOS-Fixture-1",
     // dataset: "anmdmr"}); no real product, source or patient records.
-    func testNativeReaderAcceptsCanonicalWebSyntheticBundle() throws {
+    func testNativeReaderAcceptsCanonicalSyntheticBundle() throws {
         let data = try fixtureData()
         let raw = try fixtureRoot()
         let version = try XCTUnwrap(raw["datasetVersions"]?.first)
@@ -113,7 +113,7 @@ final class CatalogueSnapshotRecordsTests: XCTestCase {
     }
 
     private func fixtureData() throws -> Data {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue",
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue",
                                                  withExtension: "fixture", subdirectory: "Fixtures"))
         return try Data(contentsOf: url)
     }

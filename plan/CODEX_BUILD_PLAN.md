@@ -66,13 +66,7 @@ Tasks: local full/partial commercial/DCI/ATC/manufacturer search, diacritics and
 
 Acceptance: no query request per keystroke when local data exist; synthetic representative large-catalogue performance budget documented/measured; safe candidate selection; unavailable fields never look official; offline links honestly unavailable; touch/keyboard/screen-reader paths tested.
 
-### Historical search evidence (former web client)
-
-The previous web client was tested at its historical revision; that result does not verify the native app.
-
-Part A adds offline search against one pinned active browser-storage generation, ranked local matching for commercial/DCI/ATC/manufacturer fields, disambiguating candidate rows, accessible keyboard navigation, `/search`, and the Part B detail placeholder route. The pinned reader exposes `searchRecords()` and this extension requires no schema migration; the published dataset contract is unchanged. Red/green and final validation logs are checked in under [`npm-run-check.log`](../docs/evidence/milestone-7a-2026-10-08/npm-run-check.log). Scope decisions and performance/browser measurements are recorded in [`MILESTONE_7_EVIDENCE.md`](../docs/MILESTONE_7_EVIDENCE.md).
-
-Verify native search, detail, source links and provenance against [the native acceptance criteria](NATIVE_IOS.md), not browser routes or reports.
+Verify native search, detail, source links and provenance against [the native acceptance criteria](NATIVE_IOS.md) on the candidate commit.
 
 ## Milestone 8 — Favorites and recent searches
 

@@ -178,7 +178,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
                                  overrideName: String? = nil)
         throws -> (NativeCatalogueManifest, Data) {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
         let removed = ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",

@@ -4,7 +4,7 @@ import XCTest
 
 final class CatalogueDisplayProjectionTests: XCTestCase {
     func testProjectsVerbatimIdentityAndSearchesLeafFields() throws {
-        let root = try readWebFixture()
+        let root = try readCatalogueFixture()
         let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
         let brand = projection.catalogueIndex.search("fictivol").matches.first
         let code = projection.catalogueIndex.search("FICT-CIM-0001").matches.first
@@ -23,7 +23,7 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     }
 
     func testUnknownAndMissingRemainSeparate() throws {
-        var root = try readWebFixture()
+        var root = try readCatalogueFixture()
         root["products"]?[0]["strengthText"] = ["status": "unknown", "reason": "conflicting-values"]
         root["products"]?[0]["dosageFormId"] = ["status": "missing"]
         try CatalogueSnapshotShape.verify(root)
@@ -37,7 +37,7 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     }
 
     func testProjectsPackRouteAndRegulatoryIdentityWithoutInferringMissingFields() throws {
-        var root = try readWebFixture()
+        var root = try readCatalogueFixture()
         root["products"]?[0]["presentationOrPackDescription"] = ["status": "present", "value": "Cutie fictivă × 20"]
         root["products"]?[0]["route"] = ["status": "unknown", "reason": "source-marked-unknown"]
         root["products"]?[0]["authorizationNumber"] = ["status": "missing"]
@@ -54,7 +54,7 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     }
 
     func testCompositionRetainsVerbatimStrengthAndDoesNotConfirmAnUnresolvedCandidate() throws {
-        var root = try readWebFixture()
+        var root = try readCatalogueFixture()
         root["medicationIngredients"]?[0]["mappingStatus"] = "unresolved"
         root["medicationIngredients"]?[0]["strengthOriginalText"] = ["status": "present", "value": "1,000 mg"]
         root["medicationIngredients"]?[0]["strengthValueNormalized"] = ["status": "unknown", "reason": "ambiguous-decimal"]
@@ -80,7 +80,7 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     }
 
     func testDocumentOrderAndUnavailableLinksFollowOnlyTheProductsDeclaredReferences() throws {
-        var root = try readWebFixture()
+        var root = try readCatalogueFixture()
         var documents = try XCTUnwrap(root["regulatoryDocuments"])
         let first = try XCTUnwrap(documents.first)
         let firstID = try XCTUnwrap(first["id"] as? String)
@@ -125,8 +125,8 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         }
     }
 
-    private func readWebFixture() throws -> [String: [[String: Any]]] {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "web-synthetic-catalogue", withExtension: "fixture",
+    private func readCatalogueFixture() throws -> [String: [[String: Any]]] {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
     }

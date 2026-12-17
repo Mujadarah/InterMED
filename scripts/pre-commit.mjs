@@ -4,7 +4,7 @@
  * and `npm run hooks:pre-commit`.
  *
  * Runs strict, check-only local gates on exact staged Git index contents without
- * requiring `INTERMED_NODE22_RUNTIME` or Playwright browser binaries:
+ * requiring `INTERMED_NODE22_RUNTIME`:
  *   1. Prettier (`--check --ignore-unknown`) on staged files using staged config
  *   2. ESLint (`--max-warnings 0 --no-warn-ignored`) on staged JS/TS/MJS/TSX
  *      files using staged `eslint.config.mjs` (when tracked)
