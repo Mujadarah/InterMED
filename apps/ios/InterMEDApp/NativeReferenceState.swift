@@ -58,13 +58,20 @@ final class NativeReferenceState {
     }
 
     func openOfficial(query: String) async {
-        guard !didOpenOfficial, let runtime else { return }
+        guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else { return }
         didOpenOfficial = true
+        catalogueIsUpdating = true
+        defer { catalogueIsUpdating = false }
         hasCatalogueGrant = await runtime.hasCurrentGrant
         do {
-            officialSnapshot = try await runtime.current().map(NativeCatalogueSnapshot.init)
+            officialSnapshot = try await runtime.openOrDownload().map(NativeCatalogueSnapshot.init)
             if !isDemoSelected { snapshot = officialSnapshot; search(query) }
-        } catch { catalogueProblem = true }
+        } catch is CancellationError {
+            didOpenOfficial = false
+        } catch {
+            catalogueProblem = true
+        }
+        hasCatalogueGrant = await runtime.hasCurrentGrant
     }
 
     func refreshOfficial(query: String) async {

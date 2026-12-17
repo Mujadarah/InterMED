@@ -23,6 +23,31 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testFirstLaunchDownloadsApprovedCatalogueAndColdReopenUsesOnlyCache() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                          loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                          clock: { instant })
+        let initial = try await first.openOrDownload()
+        XCTAssertEqual(initial?.manifest.identity, manifest.identity)
+        XCTAssertEqual(initial?.search("FICT-CIM-0001").matches.count, 1)
+        let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                            clock: { instant })
+        let reopened = try await offline.openOrDownload()
+        XCTAssertEqual(reopened?.manifest.identity, manifest.identity)
+        XCTAssertEqual(reopened?.search("FICT-CIM-0001").matches.count, 1)
+        let disabled = NativeCatalogueRuntime(directory: directory, grants: [], loader: NoDownloadExpected(),
+                                             clock: { instant })
+        let disabledCatalogue = try await disabled.openOrDownload()
+        XCTAssertNil(disabledCatalogue)
+    }
+
     func testColdOpenNeedsIndependentExactGrantAndKeepsSourceFields() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture()
@@ -243,6 +268,26 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         return (manifest, bytes)
     }
 }
+private struct FirstDownload: NativeCatalogueLoading {
+    let candidate: NativeCatalogueCandidate
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTAssertNil(currentIdentity)
+        XCTAssertNil(currentChecksum)
+        guard permits(candidate.manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
+        return candidate
+    }
+}
+
+private struct NoDownloadExpected: NativeCatalogueLoading {
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTFail("Opening a cached or unauthorized catalogue must not reach the network")
+        throw URLError(.notConnectedToInternet)
+    }
+}
+
 private struct InterruptedDownload: NativeCatalogueLoading {
     let current: NativeCatalogueManifest
     let candidate: NativeCatalogueManifest

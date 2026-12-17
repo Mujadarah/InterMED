@@ -87,6 +87,17 @@ public actor NativeCatalogueRuntime {
                      validUntil: validated.validUntil, clock: clock, display: view)
     }
 
+    /// Reopen a verified local catalogue without using the network. Only a
+    /// first launch with an active grant and no local copy downloads a candidate.
+    public func openOrDownload() async throws -> NativeApprovedCatalogue? {
+        guard hasCurrentGrant else { return nil }
+        let started = revision
+        if let cached = try await current() { return cached }
+        try Task.checkCancellation()
+        guard revision == started, hasCurrentGrant else { return nil }
+        return try await update()
+    }
+
     public func clearLocalCatalogue() async throws {
         revision &+= 1
         try await store.clear()

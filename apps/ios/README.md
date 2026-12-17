@@ -17,7 +17,9 @@ fingerprint as the published dataset contract, validates each record and checks 
 resolve. The offline store keeps a previous validated generation when a write
 fails or a newer download is corrupt. The iOS runtime binds storage and display
 to a separate, unexpired permission for the exact identity-only generation.
-Without a configured grant, it neither opens cached data nor makes a request.
+On first launch with a grant, the app uses the verified local catalogue if available;
+otherwise it downloads the matching Appwrite publication. Later launches use the
+verified cache offline. Without a grant, it neither opens the cache nor makes a request.
 
 ## Build and test
 

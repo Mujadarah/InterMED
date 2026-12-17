@@ -132,12 +132,15 @@ private struct InterMEDHome: View {
                 statusSection
                 if let snapshot = catalogue.snapshot {
                     resultsSection(snapshot)
+                } else if catalogue.catalogueIsUpdating && catalogue.hasCatalogueGrant {
+                    ProgressView("Se pregătește catalogul ANMDMR")
+                        .accessibilityIdentifier("official-catalogue-loading")
                 } else {
                     ContentUnavailableView(
                         "Niciun catalog disponibil",
                         systemImage: "books.vertical",
                         description: Text(catalogue.hasCatalogueGrant
-                            ? "Deschide Stare și setări pentru a verifica actualizările."
+                            ? "Deschide Stare și setări pentru a reîncerca descărcarea."
                             : "Catalogul oficial nu este disponibil în această versiune.")
                     )
                 }
