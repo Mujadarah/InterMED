@@ -10,7 +10,12 @@ public struct NativeCatalogueCandidate: Sendable {
     public let payload: Data
 }
 
-public struct AppleCatalogueLoader: Sendable {
+protocol NativeCatalogueLoading: Sendable {
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate?
+}
+
+public struct AppleCatalogueLoader: NativeCatalogueLoading {
     private let transport = ShellTestCatalogueTransport()
     private let verify = CataloguePayloadVerifier(sha256: appleCatalogueDigest)
 

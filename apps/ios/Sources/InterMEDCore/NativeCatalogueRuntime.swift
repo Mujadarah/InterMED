@@ -52,16 +52,16 @@ public actor NativeCatalogueRuntime {
     private static let trustedShellTestGrants: [ShellTestCatalogueApproval] = []
     private let grants: [ShellTestCatalogueApproval]
     private let store: OfflineCatalogueStore
-    private let loader: AppleCatalogueLoader
+    private let loader: any NativeCatalogueLoading
     private let clock: @Sendable () -> Date
     private var revision: UInt64 = 0
 
     public init(directory: URL) {
         self.init(directory: directory, grants: Self.trustedShellTestGrants,
-                  loader: .init(), clock: { Date() })
+                  loader: AppleCatalogueLoader(), clock: { Date() })
     }
 
-    init(directory: URL, grants: [ShellTestCatalogueApproval], loader: AppleCatalogueLoader,
+    init(directory: URL, grants: [ShellTestCatalogueApproval], loader: any NativeCatalogueLoading,
          clock: @escaping @Sendable () -> Date) {
         self.grants = grants
         self.loader = loader

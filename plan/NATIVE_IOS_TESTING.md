@@ -47,6 +47,34 @@ Record pass/fail per step and omit patient data, credentials, or identifiers
 from screenshots and logs. A Release build should not show the Debug-only
 calculators or fictional interaction tool.
 
+## Apple Files round trip (physical iPhone, not yet verified)
+
+Simulator CI injects fictional backup bytes before the system picker. It
+covers preview and restore behavior, not the Files UI, security-scoped URL,
+or export write. Run this separately on a fresh, disposable beta install
+without picker fixture injection. Record build, iOS version, Files location,
+and pass/fail for each step. Use no real data.
+
+1. Place a fictional InterMED v1 JSON backup in a writable Files location.
+   Include one stable product ID, such as `mp\u001ffictional\u001fbackup-favorite`
+   in JSON. The app deliberately omits built-in demo Favorites from export,
+   so saving only a demo Favorite cannot verify a round trip.
+2. In **Stare și setări → Importă favoritele**, cancel at the system picker;
+   verify no preview appears and nothing changes. Reopen, select the JSON,
+   check its basename, export date, and one new Favorite, then cancel from
+   the app preview and confirm Favorites is unchanged. Reopen and confirm;
+   verify exactly one Favorite was added.
+3. Open a fictional catalogue result to create one recent search. Choose
+   **Exportă preferințele**, cancel at the system save panel, and verify no
+   file appeared. Reopen, save a uniquely named `.json`, and confirm it is
+   visible in Files. Inspect the JSON and confirm it contains one Favorite
+   and the fictional recent search.
+4. Confirm a local reset only in this disposable beta. Verify the saved JSON
+   is still present in Files. Reimport that exact file and confirm the preview
+   reports one new Favorite and one ignored recent search. Verify exactly one
+   Favorite, no restored recents, and no duplicates when opening the same file
+   again. Force-quit and relaunch; verify the Favorite persists.
+
 ## Before a beta is distributed
 
 - Run clean install and in-place update on a physical iPhone. Download the

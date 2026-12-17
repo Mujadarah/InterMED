@@ -16,6 +16,8 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
 
         settings.tap()
+        XCTAssertTrue(app.staticTexts["official-catalogue-not-authorized"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["official-catalogue-offline-ready"].firstMatch.exists)
         let openDemo = app.buttons["open-demo-catalogue"]
         XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
         openDemo.tap()

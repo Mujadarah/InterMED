@@ -493,10 +493,23 @@ private struct InterMEDHome: View {
                         if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
                     } else {
                         Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
+                            .accessibilityIdentifier("official-catalogue-not-authorized")
                             .foregroundStyle(.secondary)
                     }
-                    if catalogue.catalogueProblem {
-                        Text("Actualizarea nu a putut fi verificată. Datele locale nu au fost șterse.")
+                    if let active = catalogue.activeOfficialCatalogue {
+                        Label("Catalog salvat și disponibil offline", systemImage: "internaldrive")
+                            .accessibilityIdentifier("official-catalogue-offline-ready")
+                        if active.recoveredPrevious {
+                            Label("Versiunea anterioară verificată a fost recuperată.", systemImage: "arrow.counterclockwise")
+                                .accessibilityIdentifier("official-catalogue-recovered")
+                        }
+                        if catalogue.catalogueProblem {
+                            Text("Actualizarea nu a putut fi verificată. Catalogul salvat rămâne disponibil offline.")
+                                .accessibilityIdentifier("official-catalogue-update-failed")
+                        }
+                    } else if catalogue.catalogueProblem {
+                        Text("Nu s-a putut deschide un catalog oficial verificat. Căutarea în catalogul oficial nu este disponibilă.")
+                            .accessibilityIdentifier("official-catalogue-unavailable")
                     }
                     Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
                 }

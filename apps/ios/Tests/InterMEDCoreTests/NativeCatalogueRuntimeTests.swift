@@ -38,7 +38,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
                                               rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
                                               validUntil: instant.addingTimeInterval(100))
         let clock = TestClock(instant)
-        let allowed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: .init(), clock: { clock.now })
+        let allowed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: AppleCatalogueLoader(), clock: { clock.now })
         let opened = try await allowed.current()
         let catalogue = try XCTUnwrap(opened)
         let result = try XCTUnwrap(catalogue.search("FICT-CIM-0001").matches.first)
@@ -57,7 +57,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let readWithoutGrant = NativeCatalogueRuntime(directory: directory)
         let unavailable = try await readWithoutGrant.current()
         XCTAssertNil(unavailable)
-        let elapsed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: .init(),
+        let elapsed = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: AppleCatalogueLoader(),
                                             clock: { instant.addingTimeInterval(100) })
         let expired = try await elapsed.current()
         XCTAssertNil(expired)
@@ -86,7 +86,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         }
 
         let beforeCorruption = NativeCatalogueRuntime(directory: directory, grants: [grant(previous.0), grant(active.0)],
-                                                     loader: .init(), clock: { instant })
+                                                     loader: AppleCatalogueLoader(), clock: { instant })
         let latest = try await beforeCorruption.current()
         XCTAssertEqual(latest?.manifest.identity, active.0.identity)
         XCTAssertEqual(latest?.recoveredPrevious, false)
@@ -95,14 +95,14 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         try Data("corrupt synthetic generation".utf8)
             .write(to: directory.appendingPathComponent("catalogue-v1-b.json"), options: .atomic)
         let cold = NativeCatalogueRuntime(directory: directory, grants: [grant(previous.0), grant(active.0)],
-                                         loader: .init(), clock: { instant })
+                                         loader: AppleCatalogueLoader(), clock: { instant })
         let recovered = try await cold.current()
         XCTAssertEqual(recovered?.manifest.identity, previous.0.identity)
         XCTAssertEqual(recovered?.recoveredPrevious, true)
         XCTAssertEqual(recovered?.search("FICT-CIM-0001").matches.count, 1)
 
         let afterRevocation = NativeCatalogueRuntime(directory: directory, grants: [grant(active.0)],
-                                                    loader: .init(), clock: { instant })
+                                                    loader: AppleCatalogueLoader(), clock: { instant })
         do {
             _ = try await afterRevocation.current()
             XCTFail("Recovery must not expose a generation after its grant was removed")
@@ -131,11 +131,48 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
                                        rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
                                        validUntil: instant.addingTimeInterval(100))
         }
-        let reopened = NativeCatalogueRuntime(directory: directory, grants: grants, loader: .init(), clock: { instant })
+        let reopened = NativeCatalogueRuntime(directory: directory, grants: grants, loader: AppleCatalogueLoader(), clock: { instant })
         let recovered = try await reopened.current()
         XCTAssertEqual(recovered?.manifest.identity, previous.0.identity)
         XCTAssertEqual(recovered?.recoveredPrevious, true)
         XCTAssertEqual(recovered?.search("FICT-CIM-0001").matches.count, 1)
+    }
+
+    func testInterruptedUpdateKeepsValidatedSavedCatalogueAcrossColdReopen() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let previous = try identityFixture()
+        let next = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = OfflineCatalogueStore(directory: directory) { _ in }
+        _ = try await staging.activate(.init(stamp: .init(identity: previous.0.identity,
+                                                          checksum: previous.0.checksum,
+                                                          publishedAt: instant.addingTimeInterval(-3600),
+                                                          manifest: previous.0), bytes: previous.1))
+        let grants = [previous.0, next.0].map { manifest in
+            ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(100))
+        }
+        let runtime = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                              loader: InterruptedDownload(current: previous.0, candidate: next.0),
+                                              clock: { instant })
+        let before = try await runtime.current()
+        XCTAssertEqual(before?.manifest.identity, previous.0.identity)
+
+        do {
+            _ = try await runtime.update()
+            XCTFail("An interrupted candidate download must fail, not activate.")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .networkConnectionLost)
+        }
+
+        let cold = NativeCatalogueRuntime(directory: directory, grants: grants, loader: AppleCatalogueLoader(),
+                                           clock: { instant })
+        let after = try await cold.current()
+        XCTAssertEqual(after?.manifest.identity, previous.0.identity)
+        XCTAssertEqual(after?.recoveredPrevious, false, "The interrupted candidate never became active.")
+        XCTAssertEqual(after?.search("FICT-CIM-0001").matches.count, 1)
     }
 
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
@@ -206,6 +243,19 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         return (manifest, bytes)
     }
 }
+private struct InterruptedDownload: NativeCatalogueLoading {
+    let current: NativeCatalogueManifest
+    let candidate: NativeCatalogueManifest
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTAssertEqual(currentIdentity, current.identity)
+        XCTAssertEqual(currentChecksum, current.checksum)
+        XCTAssertTrue(permits(candidate), "Exercise an eligible update, not a permission denial.")
+        throw URLError(.networkConnectionLost)
+    }
+}
+
 private final class TestClock: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Date

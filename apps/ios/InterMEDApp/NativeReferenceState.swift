@@ -83,6 +83,11 @@ final class NativeReferenceState {
         }
     }
 
+    var activeOfficialCatalogue: NativeApprovedCatalogue? {
+        guard let approved = officialSnapshot?.approved, approved.validUntil > .now else { return nil }
+        return approved
+    }
+
     var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
 
     func clearExpiredCatalogue() async {
