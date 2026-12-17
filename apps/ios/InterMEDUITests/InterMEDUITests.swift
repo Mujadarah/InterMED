@@ -271,16 +271,16 @@ final class InterMEDUITests: XCTestCase {
         optIn.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         first.tap()
-        XCTAssertTrue(first.isSelected)
+        assertInteractionSelection(first, selected: true)
         let second = app.buttons["interaction-product-Placebex"]
         XCTAssertTrue(second.exists)
         second.tap()
-        XCTAssertTrue(second.isSelected)
+        assertInteractionSelection(second, selected: true)
         let comparison = app.buttons["interaction-preview-comparison"]
         for _ in 0..<4 where !comparison.isHittable { app.swipeUp() }
         XCTAssertTrue(comparison.isHittable)
         comparison.tap()
-        XCTAssertTrue(comparison.isSelected)
+        assertInteractionSelection(comparison, selected: true)
         let check = app.buttons["check-fictional-interactions"]
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)
@@ -296,7 +296,7 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<5 where !differingMode.isHittable { app.swipeDown() }
         XCTAssertTrue(differingMode.isHittable)
         differingMode.tap()
-        XCTAssertTrue(differingMode.isSelected)
+        assertInteractionSelection(differingMode, selected: true)
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
         XCTAssertTrue(check.isHittable)
         check.tap()
@@ -312,13 +312,10 @@ final class InterMEDUITests: XCTestCase {
         let replacementSelected = app.buttons["interaction-product-Mapare neconfirmată (exemplu fictiv)"]
         for _ in 0..<4 where !replacementSelected.isHittable { app.swipeDown() }
         XCTAssertTrue(replacementSelected.isHittable)
-        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Selectat"),
-                                                  object: replacementSelected)
-        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed,
-                       "Replacement must expose the new selection; current value: \(String(describing: replacementSelected.value))")
+        assertInteractionSelection(replacementSelected, selected: true)
         for _ in 0..<4 where !second.isHittable { app.swipeDown() }
         XCTAssertTrue(second.isHittable)
-        XCTAssertEqual(second.value as? String, "Neselectat")
+        assertInteractionSelection(second, selected: false)
         // The previous two-source evidence must disappear before any re-check.
         XCTAssertFalse(differingBands.exists)
         for _ in 0..<4 where !check.isHittable { app.swipeUp() }
@@ -330,4 +327,14 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertFalse(report.exists)
 
     }
+    @MainActor
+    private func assertInteractionSelection(_ element: XCUIElement, selected: Bool,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        let expected = selected ? "Selectat" : "Neselectat"
+        let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
+                       "Expected selection \(expected) on \(element.identifier), got \(String(describing: element.value))",
+                       file: file, line: line)
+    }
+
 }

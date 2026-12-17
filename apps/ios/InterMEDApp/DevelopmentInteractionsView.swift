@@ -55,6 +55,7 @@ struct DevelopmentInteractionsView: View {
                               systemImage: includeComparison ? "checkmark.circle.fill" : "circle")
                     }
                     .accessibilityAddTraits(includeComparison ? .isSelected : [])
+                    .accessibilityValue(includeComparison ? Text("Selectat") : Text("Neselectat"))
                     .accessibilityIdentifier("interaction-preview-comparison")
                     if includeComparison {
                         comparisonOption(
@@ -129,6 +130,7 @@ struct DevelopmentInteractionsView: View {
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(comparison == scenario ? .isSelected : [])
+        .accessibilityValue(comparison == scenario ? Text("Selectat") : Text("Neselectat"))
         .accessibilityIdentifier(id)
     }
 
