@@ -170,6 +170,86 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testDevelopmentBSAUsesMostellerFixture() {
+        let app = openDevelopmentCalculator("bsa-mosteller")
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("height", "175")], app: app)
+        assertCalculatorResult(["1.84 m²", "1,84 m²"], app: app)
+    }
+
+    @MainActor
+    func testDevelopmentEGFRUsesSelectedCoefficientAndIndexedUnit() {
+        let app = openDevelopmentCalculator("egfr-ckd-epi-2021-cr")
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-female", app: app)
+        for _ in 0..<4 { app.swipeDown() }
+        enterCalculatorFields([("age", "52"), ("creatinine", "1.2")], app: app)
+        assertCalculatorResult(["54 mL/min/1.73 m²"], app: app)
+    }
+
+    @MainActor
+    func testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit() {
+        let app = openDevelopmentCalculator("crcl-cockcroft-gault")
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app)
+        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app)
+        for _ in 0..<4 { app.swipeDown() }
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app)
+        assertCalculatorResult(["71 mL/min"], app: app)
+    }
+
+    @MainActor
+    private func openDevelopmentCalculator(_ formula: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app)
+        return app
+    }
+
+    @MainActor
+    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication) {
+        let element = app.descendants(matching: .any)[picker].firstMatch
+        for _ in 0..<4 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, "Missing calculator picker: " + picker)
+        element.tap()
+        let choice = app.descendants(matching: .any)[option].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "Missing calculator option: " + option)
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication) {
+        for (field, sample) in values {
+            let input = app.textFields["calculator-input-" + field]
+            for _ in 0..<4 where !input.isHittable { app.swipeUp() }
+            XCTAssertTrue(input.isHittable, "Missing calculator input: " + field)
+            input.tap()
+            input.typeText(sample)
+        }
+    }
+
+    @MainActor
+    private func assertCalculatorResult(_ expected: [String], app: XCUIApplication) {
+        let submit = app.buttons["calculator-submit"]
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        let value = app.staticTexts["calculator-result-value"]
+        for _ in 0..<4 where !value.isHittable { app.swipeUp() }
+        XCTAssertTrue(value.exists)
+        XCTAssertTrue(expected.contains(value.label), "Unexpected calculator result: " + value.label)
+        XCTAssertFalse(app.staticTexts["calculator-validation"].exists)
+    }
+
+    @MainActor
     func testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord() {
         continueAfterFailure = false
         let app = XCUIApplication()

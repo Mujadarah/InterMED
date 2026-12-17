@@ -33,9 +33,13 @@ struct DevelopmentCalculatorsView: View {
             Section("Formulă și date") {
                 Picker("Formulă", selection: $draft.formula) {
                     ForEach(Engine.Formula.allCases, id: \.self) { formula in
-                        Text(formulaTitle(formula)).tag(formula)
+                        Text(formulaTitle(formula))
+                            .accessibilityIdentifier("calculator-formula-" + formula.rawValue)
+                            .tag(formula)
                     }
                 }
+                .pickerStyle(.navigationLink)
+                .accessibilityIdentifier("calculator-formula-picker")
                 numberField("Vârsta (ani)", text: $draft.age).accessibilityIdentifier("calculator-input-age")
                 if draft.formula != .egfr {
                     numberField("Greutate", text: $draft.weight).accessibilityIdentifier("calculator-input-weight")
@@ -49,17 +53,21 @@ struct DevelopmentCalculatorsView: View {
                     unitPicker("Unitatea creatininei", options: ["mg/dL", "µmol/L"], selection: $draft.creatinineUnit)
                     Picker("Coeficientul folosit de formulă", selection: $draft.sex) {
                         Text("Alege").tag("")
-                        Text("Feminin").tag("female")
-                        Text("Masculin").tag("male")
+                        Text("Feminin").accessibilityIdentifier("calculator-coefficient-female").tag("female")
+                        Text("Masculin").accessibilityIdentifier("calculator-coefficient-male").tag("male")
                     }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("calculator-coefficient-picker")
                 }
                 if draft.formula == .clearance {
                     Picker("Tipul greutății introduse", selection: $draft.weightType) {
                         Text("Alege").tag("")
-                        Text("Actuală").tag("actual")
+                        Text("Actuală").accessibilityIdentifier("calculator-weight-actual").tag("actual")
                         Text("Ideală").tag("ideal")
                         Text("Ajustată").tag("adjusted")
                     }
+                    .pickerStyle(.navigationLink)
+                    .accessibilityIdentifier("calculator-weight-convention-picker")
                 }
                 Button("Calculează") { calculate() }
                     .accessibilityIdentifier("calculator-submit")
