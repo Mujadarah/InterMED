@@ -10,16 +10,16 @@ Never include patient data, medication-query histories, credentials, access toke
 
 InterMED is planning/pre-release software with no clinically supported release. Security fixes target the latest development line until a versioned support policy exists. The documentation specifies intended controls, not an implemented secure deployment.
 
-## Planned PWA and infrastructure controls
+## Native iOS and infrastructure controls
 
-HTTPS, reviewed CSP/security headers, untrusted-content sanitization, input/schema validation, dependency/secret scanning, reproducible dependencies, rate limits, least-privilege Appwrite permissions and server-only API keys are release requirements.
+HTTPS, App Transport Security, untrusted-content sanitization, input/schema validation, dependency/secret scanning, reproducible dependencies, rate limits, least-privilege Appwrite permissions and server-only API keys are release requirements.
 
-Public datasets may be read without Auth, but readers cannot write, inspect raw imports/quarantine or execute administrative Functions. Server key scopes do not replace application authorization. Never put server/provider secrets into frontend environment variables or service-worker caches.
+Public datasets may be read without Auth, but readers cannot write, inspect raw imports/quarantine or execute administrative Functions. Server key scopes do not replace application authorization. Never put server/provider secrets into client configuration or device caches.
 
-IndexedDB/Cache Storage are browser-managed and are not inherently encrypted or permanently retained. UI locking is not database encryption. Dataset validation/atomic activation/rollback must prevent corrupt updates from replacing usable data.
+Verify iOS file protection, Keychain use and backup policy. UI locking is not database encryption. Dataset validation/atomic activation/rollback must prevent corrupt updates from replacing usable data.
 
 ## Privacy and clinical-data boundaries
 
 Medication MVP collects no patient data or mandatory identity. Avoid sensitive query analytics/identity linkage and console/server query logs. Future patient storage/upload requires separate encryption/key recovery, access control, retention/delete/export, hosting/compliance and incident-response approval. No raw identifiable data go to generic AI by default.
 
-Source/license and clinical-content review gates are security/safety boundaries as well as legal concerns. Missing interaction data cannot produce a universal “safe” verdict. See [CLINICAL_SAFETY.md](plan/CLINICAL_SAFETY.md), [APPWRITE.md](plan/APPWRITE.md) and [PWA_OFFLINE.md](plan/PWA_OFFLINE.md).
+Source/license and clinical-content review gates are security/safety boundaries as well as legal concerns. Missing interaction data cannot produce a universal “safe” verdict. See [CLINICAL_SAFETY.md](plan/CLINICAL_SAFETY.md), [APPWRITE.md](plan/APPWRITE.md) and [OFFLINE.md](plan/OFFLINE.md).

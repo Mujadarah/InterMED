@@ -1,0 +1,585 @@
+import Foundation
+import XCTest
+
+final class InterMEDUITests: XCTestCase {
+    @MainActor
+    func testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let isolationID = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = isolationID
+        app.launch()
+
+        let catalogue = app.tabBars.buttons["Catalog"]
+        let favorites = app.tabBars.buttons["Favorite"]
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
+
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["official-catalogue-not-authorized"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["official-catalogue-offline-ready"].firstMatch.exists)
+        let openDemo = app.buttons["open-demo-catalogue"]
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        catalogue.tap()
+
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("fictivol")
+        let firstResult = app.buttons["catalogue-product-demo-fictivol-50"]
+        XCTAssertTrue(firstResult.waitForExistence(timeout: 5))
+        // Replacing a query must not leave the old catalogue rows visible.
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "fictivol".count) + "sirex")
+        let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
+        let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
+        XCTAssertTrue(smallProduct.waitForExistence(timeout: 5))
+        XCTAssertTrue(largeProduct.exists)
+        XCTAssertFalse(firstResult.exists)
+        largeProduct.tap()
+
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+
+        // A retained detail route should explain why it can't resolve and
+        // take the user to the right recovery screen without changing product.
+        settings.tap()
+        let hideDemo = app.buttons["hide-demo-catalogue"]
+        XCTAssertTrue(hideDemo.waitForExistence(timeout: 5))
+        hideDemo.tap()
+        catalogue.tap()
+        let unavailable = app.staticTexts["detail-no-local-catalogue"]
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertFalse(title.exists)
+        let recovery = app.buttons["open-settings-from-unavailable-detail"]
+        XCTAssertTrue(recovery.waitForExistence(timeout: 5))
+        recovery.tap()
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        openDemo.tap()
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        catalogue.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+        XCTAssertFalse(unavailable.exists)
+
+        let toggle = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.label, "Adaugă la Favorite")
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Elimină din Favorite")
+
+        let back = app.navigationBars.buttons.matching(NSPredicate(format: "identifier != %@", "toggle-medication-favorite")).firstMatch
+        XCTAssertTrue(back.exists)
+        back.tap()
+        XCTAssertTrue(largeProduct.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "sirex")
+        smallProduct.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Elimină din Favorite")
+        back.tap()
+
+        if !favorites.isHittable {
+            // Search presentation may cover the tab bar. Exiting it here
+            // comes after verifying the original query survived Back.
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Anulați", "Anulează"])).firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            cancel.tap()
+        }
+        favorites.tap()
+        let persistedFavorite = app.descendants(matching: .any)["favorite-demo-sirex-40"].firstMatch
+        XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launch()
+
+        // Relaunch deliberately starts without the fictional catalogue. A
+        // locally persisted Favorite remains visible even without a match.
+        favorites.tap()
+        XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+
+        // A saved product must be removable even when details are unavailable.
+        let removeOther = app.buttons["remove-favorite-demo-sirex-20"]
+        XCTAssertTrue(removeOther.waitForExistence(timeout: 5))
+        removeOther.tap()
+        let cancelRemoval = app.buttons["cancel-favorite-removal"]
+        XCTAssertTrue(cancelRemoval.waitForExistence(timeout: 5))
+        cancelRemoval.tap()
+        XCTAssertTrue(removeOther.waitForExistence(timeout: 5))
+        removeOther.tap()
+        let confirmRemoval = app.buttons["confirm-favorite-removal"]
+        XCTAssertTrue(confirmRemoval.waitForExistence(timeout: 5))
+        confirmRemoval.tap()
+        let disappears = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: removeOther)
+        XCTAssertEqual(XCTWaiter.wait(for: [disappears], timeout: 5), .completed)
+        XCTAssertTrue(persistedFavorite.exists)
+
+        settings.tap()
+        let reset = app.buttons["open-local-data-reset"]
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        XCTAssertTrue(reset.isHittable)
+        reset.tap()
+        let cancelReset = app.buttons["cancel-local-data-reset"]
+        XCTAssertTrue(cancelReset.waitForExistence(timeout: 5))
+        cancelReset.tap()
+        favorites.tap()
+        XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
+
+        settings.tap()
+        for _ in 0..<4 where !reset.isHittable { app.swipeUp() }
+        XCTAssertTrue(reset.isHittable)
+        reset.tap()
+        let confirmReset = app.buttons["confirm-local-data-reset"]
+        XCTAssertTrue(confirmReset.waitForExistence(timeout: 5))
+        confirmReset.tap()
+        let favoritesEnabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: favorites)
+        XCTAssertEqual(XCTWaiter.wait(for: [favoritesEnabled], timeout: 5), .completed)
+        favorites.tap()
+        XCTAssertTrue(app.staticTexts["Niciun favorit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(persistedFavorite.exists)
+    }
+
+    @MainActor
+    func testIdenticalCatalogueRowsOpenAndSaveDistinctProducts() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let openDemo = app.buttons["open-demo-catalogue"]
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        app.tabBars.buttons["Catalog"].tap()
+
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("dublivol")
+        let toggle = app.buttons["toggle-medication-favorite"]
+        for suffix in ["A", "B"] {
+            let row = app.buttons["catalogue-product-test-twin-" + suffix]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+            row.tap()
+            let detail = app.staticTexts["medication-detail-name"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            XCTAssertEqual(detail.label, "Dublivol")
+            let manufacturer = app.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "Producător fictiv " + suffix)
+            ).firstMatch
+            for _ in 0..<3 where !manufacturer.exists { app.swipeUp() }
+            XCTAssertTrue(manufacturer.exists, "The selected row must open its own product.")
+            if suffix == "A" {
+                let composition = app.descendants(matching: .any)["composition-test-composition-A"].firstMatch
+                for _ in 0..<4 where !composition.isHittable { app.swipeUp() }
+                XCTAssertTrue(composition.exists)
+                XCTAssertTrue(composition.label.contains("1,000 mg"), composition.label)
+                XCTAssertTrue(composition.label.contains("Asociere neconfirmată"), composition.label)
+                XCTAssertFalse(composition.label.contains("DCI candidat nesigur"), composition.label)
+
+                let document = app.descendants(matching: .any)["regulatory-document-test-document-A"].firstMatch
+                for _ in 0..<5 where !document.exists { app.swipeUp() }
+                XCTAssertTrue(document.exists)
+                XCTAssertTrue(document.label.contains("Prospect fictiv"), document.label)
+                XCTAssertTrue(document.label.contains("Deschiderea linkului nu este activată"), document.label)
+                XCTAssertFalse(app.links["regulatory-document-test-document-A"].exists)
+            } else {
+                let noDocuments = app.staticTexts["regulatory-documents-empty"]
+                for _ in 0..<5 where !noDocuments.exists { app.swipeUp() }
+                XCTAssertTrue(noDocuments.exists)
+            }
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertEqual(toggle.label, "Adaugă la Favorite")
+            toggle.tap()
+            XCTAssertEqual(toggle.label, "Elimină din Favorite")
+            let back = app.navigationBars.buttons.matching(
+                NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+            ).firstMatch
+            XCTAssertTrue(back.exists)
+            back.tap()
+        }
+
+        let favorites = app.tabBars.buttons["Favorite"]
+        if !favorites.isHittable {
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Anulați", "Anulează"])).firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            cancel.tap()
+        }
+        favorites.tap()
+        for suffix in ["A", "B"] {
+            let row = app.descendants(matching: .any)["favorite-test-twin-" + suffix].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+        }
+    }
+
+    @MainActor
+    func testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries() throws {
+        continueAfterFailure = false
+        let date = "2026-01-02T12:00:00.000Z"
+        let productID = "mp\u{1f}fictional\u{1f}backup-favorite"
+        let row: [String: Any] = [
+            "productId": productID, "createdAt": date,
+            "lastKnownDisplayName": "Do not import this display name",
+            "lastKnownDatasetVersionId": NSNull(), "status": "available"
+        ]
+        let data = try JSONSerialization.data(withJSONObject: [
+            "format": "intermed-preferences", "version": 1, "exportedAt": date,
+            "favorites": [row, row], "recentSearches": [["query": "Do not import this search"]]
+        ])
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = data.base64EncodedString()
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        let favorites = app.tabBars.buttons["Favorite"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        let open = app.buttons["import-favorites-backup"]
+        let cancel = app.buttons["cancel-favorites-restore"]
+        let confirm = app.buttons["confirm-favorites-restore"]
+        let empty = app.staticTexts["Niciun favorit"]
+        let restored = app.descendants(matching: .any)["favorite-" + productID].firstMatch
+        for shouldConfirm in [false, true] {
+            settings.tap()
+            for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+            XCTAssertTrue(open.isHittable)
+            open.tap()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            XCTAssertTrue(confirm.isEnabled)
+            let filename = app.staticTexts["favorites-restore-filename"]
+            let exported = app.staticTexts["favorites-restore-exported-date"]
+            XCTAssertTrue(filename.exists)
+            XCTAssertTrue(filename.label.contains("intermed-test-backup.json"), filename.label)
+            XCTAssertTrue(exported.exists)
+            XCTAssertTrue(exported.label.contains("2026"), exported.label)
+            if shouldConfirm {
+                confirm.tap()
+                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
+                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
+                XCTAssertTrue(result.exists)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+            } else {
+                XCTAssertTrue(cancel.exists)
+                cancel.tap()
+            }
+            favorites.tap()
+            if shouldConfirm {
+                XCTAssertTrue(restored.waitForExistence(timeout: 5))
+                XCTAssertTrue(restored.label.contains("Medicament din backup"), restored.label)
+                XCTAssertFalse(restored.label.contains("Do not import this display name"))
+            } else {
+                XCTAssertTrue(empty.waitForExistence(timeout: 5))
+                XCTAssertFalse(restored.exists)
+            }
+        }
+
+        app.terminate()
+        app.launch()
+        favorites.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+        settings.tap()
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.isEnabled, "An already saved favorite must not get added twice.")
+
+        let emptyData = try JSONSerialization.data(withJSONObject: [
+            "format": "intermed-preferences", "version": 1, "exportedAt": date,
+            "favorites": [], "recentSearches": [["query": "Still not imported"]]
+        ])
+        app.terminate()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = emptyData.base64EncodedString()
+        app.launch()
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        let noChange = app.staticTexts["favorites-restore-empty-backup"]
+        for _ in 0..<3 where !noChange.isHittable { app.swipeUp() }
+        XCTAssertTrue(noChange.exists)
+        XCTAssertFalse(confirm.exists, "An empty backup should not open a confirmation.")
+        favorites.tap()
+        XCTAssertTrue(restored.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+
+        let submit = app.buttons["calculator-submit"]
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        let error = app.staticTexts["calculator-validation"]
+        let value = app.staticTexts["calculator-result-value"]
+        for _ in 0..<2 where !error.isHittable { app.swipeUp() }
+        XCTAssertTrue(error.exists)
+        XCTAssertTrue(error.label.contains("vârsta"))
+        XCTAssertFalse(value.exists)
+
+        for (field, sample) in [("age", "45"), ("weight", "70"), ("height", "175")] {
+            let input = app.textFields["calculator-input-" + field]
+            for _ in 0..<3 where !input.isHittable { app.swipeDown() }
+            XCTAssertTrue(input.isHittable)
+            input.tap()
+            input.typeText(sample)
+        }
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        for _ in 0..<4 where !value.isHittable { app.swipeUp() }
+        XCTAssertTrue(value.exists)
+        XCTAssertTrue(value.label.contains("22.9") || value.label.contains("22,9"))
+        XCTAssertTrue(value.label.contains("kg/m²"))
+        XCTAssertFalse(error.exists)
+
+        let height = app.textFields["calculator-input-height"]
+        for _ in 0..<4 where !height.isHittable { app.swipeDown() }
+        XCTAssertTrue(height.isHittable)
+        height.tap()
+        height.typeText(XCUIKeyboardKey.delete.rawValue)
+        for _ in 0..<3 { app.swipeUp() }
+        XCTAssertFalse(value.exists)
+    }
+
+    @MainActor
+    func testDevelopmentBSAUsesMostellerFixture() {
+        let app = openDevelopmentCalculator("bsa-mosteller")
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("height", "175")], app: app)
+        assertCalculatorResult(["1.84 m²", "1,84 m²"], app: app)
+    }
+
+    @MainActor
+    func testDevelopmentEGFRUsesSelectedCoefficientAndIndexedUnit() {
+        let app = openDevelopmentCalculator("egfr-ckd-epi-2021-cr")
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-female", app: app)
+        for _ in 0..<4 { app.swipeDown() }
+        enterCalculatorFields([("age", "52"), ("creatinine", "1.2")], app: app)
+        assertCalculatorResult(["54 mL/min/1.73 m²"], app: app)
+    }
+
+    @MainActor
+    func testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit() {
+        let app = openDevelopmentCalculator("crcl-cockcroft-gault")
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app)
+        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app)
+        for _ in 0..<4 { app.swipeDown() }
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app)
+        assertCalculatorResult(["71 mL/min"], app: app)
+    }
+
+    @MainActor
+    private func openDevelopmentCalculator(_ formula: String) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
+        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app)
+        return app
+    }
+
+    @MainActor
+    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication) {
+        let element = app.descendants(matching: .any)[picker].firstMatch
+        for _ in 0..<4 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, "Missing calculator picker: " + picker)
+        element.tap()
+        let choice = app.descendants(matching: .any)[option].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), "Missing calculator option: " + option)
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+        XCTAssertTrue(element.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication) {
+        for (field, sample) in values {
+            let input = app.textFields["calculator-input-" + field]
+            for _ in 0..<4 where !input.isHittable { app.swipeUp() }
+            XCTAssertTrue(input.isHittable, "Missing calculator input: " + field)
+            input.tap()
+            input.typeText(sample)
+        }
+    }
+
+    @MainActor
+    private func assertCalculatorResult(_ expected: [String], app: XCUIApplication) {
+        let submit = app.buttons["calculator-submit"]
+        for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.isHittable)
+        submit.tap()
+        let value = app.staticTexts["calculator-result-value"]
+        for _ in 0..<4 where !value.isHittable { app.swipeUp() }
+        XCTAssertTrue(value.exists)
+        XCTAssertTrue(expected.contains(value.label), "Unexpected calculator result: " + value.label)
+        XCTAssertFalse(app.staticTexts["calculator-validation"].exists)
+    }
+
+    @MainActor
+    func testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let open = app.descendants(matching: .any)["open-interaction-preview"].firstMatch
+        for _ in 0..<3 where !open.isHittable { app.swipeUp() }
+        XCTAssertTrue(open.isHittable)
+        open.tap()
+
+        let optIn = app.buttons["interaction-preview-opt-in"]
+        XCTAssertTrue(optIn.waitForExistence(timeout: 5))
+        let first = app.buttons["interaction-product-Fictivol"]
+        XCTAssertFalse(first.exists)
+        optIn.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap()
+        assertInteractionSelection(first, selected: true)
+        let second = app.buttons["interaction-product-Placebex"]
+        XCTAssertTrue(second.exists)
+        second.tap()
+        assertInteractionSelection(second, selected: true)
+        let comparison = app.buttons["interaction-preview-comparison"]
+        for _ in 0..<4 where !comparison.isHittable { app.swipeUp() }
+        XCTAssertTrue(comparison.isHittable)
+        comparison.tap()
+        assertInteractionSelection(comparison, selected: true)
+        let check = app.buttons["check-fictional-interactions"]
+        for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let report = app.descendants(matching: .any)["synthetic-interaction-reported"].firstMatch
+        for _ in 0..<6 where !report.exists { app.swipeUp() }
+        XCTAssertTrue(report.exists)
+        let discrepancy = app.descendants(matching: .any)["synthetic-interaction-comparison"].firstMatch
+        for _ in 0..<2 where !discrepancy.exists { app.swipeUp() }
+        XCTAssertTrue(discrepancy.exists)
+
+        let differingMode = app.buttons["interaction-scenario-differing-bands"]
+        revealInteractionControlAbove(differingMode, app: app)
+        differingMode.tap()
+        assertInteractionSelection(differingMode, selected: true)
+        for _ in 0..<3 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let differingBands = app.descendants(matching: .any)["synthetic-interaction-differing-bands"].firstMatch
+        for _ in 0..<6 where !differingBands.exists { app.swipeUp() }
+        XCTAssertTrue(differingBands.exists)
+        XCTAssertFalse(discrepancy.exists)
+
+        let replace = app.buttons["replace-fictional-Placebex-with-Mapare neconfirmată (exemplu fictiv)"]
+        revealInteractionControlAbove(replace, app: app)
+        replace.tap()
+        let replacementSelected = app.buttons["interaction-product-Mapare neconfirmată (exemplu fictiv)"]
+        for _ in 0..<4 where !replacementSelected.isHittable { app.swipeDown() }
+        XCTAssertTrue(replacementSelected.isHittable)
+        assertInteractionSelection(replacementSelected, selected: true)
+        for _ in 0..<4 where !second.isHittable { app.swipeDown() }
+        XCTAssertTrue(second.isHittable)
+        assertInteractionSelection(second, selected: false)
+        // The previous two-source evidence must disappear before any re-check.
+        XCTAssertFalse(differingBands.exists)
+        for _ in 0..<4 where !check.isHittable { app.swipeUp() }
+        XCTAssertTrue(check.isHittable)
+        check.tap()
+        let noDistinctPair = app.staticTexts["Nu există nicio pereche distinctă de substanțe care să poată fi evaluată."]
+        for _ in 0..<6 where !noDistinctPair.exists { app.swipeUp() }
+        XCTAssertTrue(noDistinctPair.exists)
+        XCTAssertFalse(report.exists)
+
+        let clear = app.buttons["interaction-clear-selection"]
+        // Selection is below the result, so reveal the lazy Form row by
+        // scrolling toward the bottom before making its whole target visible.
+        for _ in 0..<4 where !clear.exists { app.swipeUp() }
+        XCTAssertTrue(clear.exists)
+        revealInteractionControlAbove(clear, app: app)
+        clear.tap()
+        XCTAssertFalse(clear.exists)
+        XCTAssertFalse(noDistinctPair.exists)
+        for _ in 0..<4 where !check.exists { app.swipeDown() }
+        XCTAssertTrue(check.exists)
+        XCTAssertFalse(check.isEnabled)
+
+        let search = app.textFields["interaction-product-search"]
+        revealInteractionControlAbove(search, app: app)
+        search.tap()
+        search.typeText("Placebex")
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+        second.tap()
+        assertInteractionSelection(second, selected: true)
+
+    }
+    @MainActor
+    private func revealInteractionControlAbove(_ control: XCUIElement, app: XCUIApplication,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let view = app.frame
+        let minY = view.minY + view.height * 0.18
+        let maxY = view.minY + view.height * 0.81
+        func correctlyInView() -> Bool {
+            guard control.exists else { return false }
+            let frame = control.frame
+            return frame.minY >= minY && frame.maxY <= maxY && control.isHittable
+        }
+        // XCUI can report a partially clipped Form row hittable through the
+        // navigation overlay. Reveal the entire row before tapping its center.
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.61))
+        for _ in 0..<8 {
+            if correctlyInView() { return }
+            if control.exists && control.frame.midY.isFinite && control.frame.maxY > maxY {
+                lower.press(forDuration: 0.08, thenDragTo: upper)
+            } else {
+                upper.press(forDuration: 0.08, thenDragTo: lower)
+            }
+        }
+        XCTAssertTrue(correctlyInView(), "Control not fully in the scroll viewport: \(control.identifier), \(control.frame)",
+                      file: file, line: line)
+    }
+
+    @MainActor
+    private func assertInteractionSelection(_ element: XCUIElement, selected: Bool,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        let expected = selected ? "Selectat" : "Neselectat"
+        let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed,
+                       "Expected selection \(expected) on \(element.identifier), got \(String(describing: element.value))",
+                       file: file, line: line)
+    }
+
+}

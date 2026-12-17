@@ -95,7 +95,7 @@ describe('post-build bundle secret scan', () => {
 });
 
 describe('post-build scan wiring', () => {
-  it('runs the scan after the build and before the browser tests in check', async () => {
+  it('scans native sources and the staged importer before release', async () => {
     const manifest = JSON.parse(await readTextFile('package.json')) as {
       scripts: Record<string, string>;
     };
@@ -103,18 +103,12 @@ describe('post-build scan wiring', () => {
       'node scripts/scan-dist-secrets.mjs',
     );
     const checkFast = manifest.scripts['check:fast'] ?? '';
-    const build = checkFast.indexOf('npm run build');
-    const scan = checkFast.indexOf('npm run scan:dist');
-    expect(build, 'check:fast must run npm run build').toBeGreaterThan(-1);
-    expect(scan, 'check:fast must run npm run scan:dist').toBeGreaterThan(-1);
-    expect(build).toBeLessThan(scan);
-
-    const check = manifest.scripts.check ?? '';
-    const fast = check.indexOf('npm run check:fast');
-    const browser = check.indexOf('npm run test:browser');
-    expect(fast, 'check must run npm run check:fast').toBeGreaterThan(-1);
-    expect(browser, 'check must run npm run test:browser').toBeGreaterThan(-1);
-    expect(fast).toBeLessThan(browser);
+    expect(checkFast).toContain('npm run scan:dist');
+    expect(manifest.scripts.check).toContain('npm run check:fast');
+    const packager = await readTextFile(
+      'scripts/package-release-artifacts.mjs',
+    );
+    expect(packager).toContain('scanDirectory(importerStagingDir)');
   });
 
   it('keeps CI on the full check script', async () => {

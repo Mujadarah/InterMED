@@ -41,8 +41,7 @@ const publicValueWindow = 64;
 
 /**
  * Checksum labels that legitimately carry high-entropy values: checksum and
- * integrity fields, including the `hash` field names of the shell build
- * manifest (`SHELL.assets[].hash` in `apps/web/dist/sw.js`). The exemption is
+ * integrity fields and explicit hash values. The exemption is
  * bound to the label of the value itself (plain, quoted or backslash-escaped
  * JSON/JS syntax), never to a word that merely appears nearby: generic words
  * such as `version`, `revision`, `id` or `name` must not hide a secret behind

@@ -1,8 +1,10 @@
 # InterMED requirement traceability
 
+> Historical ID mapping for the October 2026 platform revision. For current implementation and release scope, use [requirements](REQUIREMENTS.md) and the [native product plan](NATIVE_IOS.md).
+
 Baseline: main fdcb56f3f2b93289887780026d7a717962ba5e31, original requirements 1–300. All 300 original IDs are accounted for: 290 map to current requirements and ten native-only requirements were explicitly retired by the maintainer on 2026-10-01. Current total: 372; new requirements: 82.
 
-This table describes planning changes, not implementation completion. “Retained” preserves the original normative text apart from product naming and requirement numbering; section scope controls its release. “Adapted” changes an obsolete platform/scope promise while preserving its useful intent. Native application development is cancelled; retired IDs have no active revised requirement. See [REQUIREMENTS.md](REQUIREMENTS.md) for normative text.
+This table describes planning changes, not implementation completion. “Retained” preserves the original normative text apart from product naming and requirement numbering; section scope controls its release. “Adapted” changes an obsolete platform/scope promise while preserving its useful intent. Historically retired IDs remain retired; the maintainer’s December decision establishes the sole [native iOS product track](NATIVE_IOS.md) with new acceptance criteria. See [REQUIREMENTS.md](REQUIREMENTS.md) for normative text.
 
 | Original ID | Revised ID | Disposition | Phase/scope |
 | --- | --- | --- | --- |

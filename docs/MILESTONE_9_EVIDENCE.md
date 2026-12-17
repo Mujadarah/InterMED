@@ -47,10 +47,6 @@ the existing confirmed/unresolved join model, persisted downloaded interaction r
 (with a Dexie migration), the M10 UI, a clinically reviewed severity mapping and
 real-provider validation sets all remain open (see section 8).
 
-Style note: `docs/MILESTONE_8_EVIDENCE.md` named in the brief is not present in this
-worktree at this commit; this document follows the factual tone of
-`docs/MILESTONE_7_EVIDENCE.md` instead. No marketing language is used.
-
 ## 2. Exported API
 
 From `packages/domain/src/index.ts` re-exporting `packages/domain/src/interactions.ts`.

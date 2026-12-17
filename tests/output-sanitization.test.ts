@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * M12 output-sanitization guard.
  *
- * Production source under apps/web/src and packages must never use HTML
+ * Production source under packages must never use HTML
  * sinks, script compilation, or document.write: all dataset text is rendered
  * through React JSX interpolation, which escapes it as inert text. The only
  * dynamic href in production (MedicationDetailPage DocumentRow) is gated by
@@ -14,11 +14,11 @@ import { describe, expect, it } from 'vitest';
  * constants; both are covered by the manual href/src audit in
  * docs/evidence/m12-supply-chain-2026-10-20/README.md and by the
  * inert-render test in
- * apps/web/src/presentation/MedicationDetailSanitization.test.tsx, not by a
+ * packages/example/src/presentation/MedicationDetailSanitization.test.tsx, not by a
  * string ban (every safe dynamic href would trip one).
  *
  * Allow-list format when a sink is ever truly needed:
- *   { path: 'apps/web/src/...', pattern: 'innerHTML', reason: '...' }
+ *   { path: 'packages/example/src/...', pattern: 'innerHTML', reason: '...' }
  * Keep it empty: no production sink is approved.
  */
 interface SanitizationAllowEntry {
@@ -56,7 +56,7 @@ function productionSources(): Array<{ path: string; source: string }> {
     .filter(Boolean)
     .filter(
       (path) =>
-        (path.startsWith('apps/web/src/') || path.startsWith('packages/')) &&
+        path.startsWith('packages/') &&
         /\.(?:[cm]?[jt]s|[jt]sx)$/.test(path) &&
         !/\.test\.[cm]?[jt]sx?$/.test(path) &&
         !/\.spec\.[cm]?[jt]sx?$/.test(path),
@@ -86,28 +86,31 @@ function findSinkViolations(
 describe('output-sanitization guard', () => {
   it('finds sink violations in fixture sources, honoring the allow-list', () => {
     const files = [
-      { path: 'apps/web/src/a.tsx', source: '<div />' },
+      { path: 'packages/example/src/a.tsx', source: '<div />' },
       {
-        path: 'apps/web/src/b.tsx',
+        path: 'packages/example/src/b.tsx',
         source: '<div dangerouslySetInnerHTML={{ __html: x }} />',
       },
       {
-        path: 'apps/web/src/c.ts',
+        path: 'packages/example/src/c.ts',
         source: 'element.innerHTML = value;',
       },
-      { path: 'apps/web/src/d.ts', source: 'window.eval(value);' },
-      { path: 'apps/web/src/e.ts', source: 'globalThis.eval(value);' },
-      { path: 'apps/web/src/f.ts', source: 'Function(value)();' },
-      { path: 'apps/web/src/g.ts', source: 'new Function(value);' },
-      { path: 'apps/web/src/h.ts', source: 'medieval(value); isFunction(x);' },
+      { path: 'packages/example/src/d.ts', source: 'window.eval(value);' },
+      { path: 'packages/example/src/e.ts', source: 'globalThis.eval(value);' },
+      { path: 'packages/example/src/f.ts', source: 'Function(value)();' },
+      { path: 'packages/example/src/g.ts', source: 'new Function(value);' },
+      {
+        path: 'packages/example/src/h.ts',
+        source: 'medieval(value); isFunction(x);',
+      },
     ];
     expect(findSinkViolations(files)).toEqual([
-      'apps/web/src/b.tsx: forbidden sink dangerouslySetInnerHTML',
-      'apps/web/src/c.ts: forbidden sink innerHTML',
-      'apps/web/src/d.ts: forbidden sink eval(',
-      'apps/web/src/e.ts: forbidden sink eval(',
-      'apps/web/src/f.ts: forbidden sink Function constructor',
-      'apps/web/src/g.ts: forbidden sink Function constructor',
+      'packages/example/src/b.tsx: forbidden sink dangerouslySetInnerHTML',
+      'packages/example/src/c.ts: forbidden sink innerHTML',
+      'packages/example/src/d.ts: forbidden sink eval(',
+      'packages/example/src/e.ts: forbidden sink eval(',
+      'packages/example/src/f.ts: forbidden sink Function constructor',
+      'packages/example/src/g.ts: forbidden sink Function constructor',
     ]);
   });
 

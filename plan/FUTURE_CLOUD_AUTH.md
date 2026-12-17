@@ -2,7 +2,7 @@
 
 ## Infrastructure now, authentication later
 
-Appwrite Sites, Functions, database services and Storage are initial MVP infrastructure; [APPWRITE.md](APPWRITE.md) defines their boundaries. User accounts remain optional and can be deferred. Anonymous/local-first use means no account and no mandatory anonymous authentication session merely for public datasets.
+Appwrite Functions, database services and Storage are initial MVP infrastructure; [APPWRITE.md](APPWRITE.md) defines their boundaries. User accounts remain optional and can be deferred. Anonymous/local-first use means no account and no mandatory anonymous authentication session merely for public datasets.
 
 Local medication search, favorites and recent searches remain useful without identity. Backend hosting and reference updates do not authorize collection of patient data or identity-linked medication-query analytics.
 
@@ -24,7 +24,7 @@ Sync status and last success are visible. Conflicts cannot silently overwrite ne
 
 Preserve BackupProvider adapters for Google Drive, OneDrive and Dropbox. They are optional future encrypted backup destinations, not primary reference-data sources and not automatically real-time sync engines. Use versioned portable InterMED envelopes, attachments/manifests, integrity validation, resumable transfer, restore previews and provider revocation.
 
-Encryption before data leave the device requires an explicit browser-compatible key-management/recovery threat model. Do not present UI locking or provider-at-rest encryption as equivalent to end-to-end backup encryption. Define what happens when a key is lost, an upload fails, storage is unavailable or data must be deleted. No health-data backup integration before the patient privacy/security review.
+Encryption before data leave the device requires an explicit an iOS key-management and recovery threat model. Do not present UI locking or provider-at-rest encryption as equivalent to end-to-end backup encryption. Define what happens when a key is lost, an upload fails, storage is unavailable or data must be deleted. No health-data backup integration before the patient privacy/security review.
 
 ## Patient data gate
 

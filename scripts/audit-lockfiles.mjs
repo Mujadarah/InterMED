@@ -35,10 +35,7 @@ const IGNORED_DIRECTORY_NAMES = new Set([
   'artifacts',
   'coverage',
   'dist',
-  'dist-clinical-preview',
-  'dist-reference',
   'node_modules',
-  'playwright-report',
   'test-results',
 ]);
 

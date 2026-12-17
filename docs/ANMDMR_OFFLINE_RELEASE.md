@@ -60,27 +60,23 @@ the manifest, under its publication lease. This entry point needs Shell Test
 publication ports; the deployed, synthetic-only Development function is not
 that adapter. Never bypass it by directly replacing public files or rows.
 
-## Shell Test verification
+## Native iOS verification
 
-Build `npm --workspace @intermed/web run build:shell-test-anmdmr` with all six
-public `INTERMED_SHELL_TEST_*` settings defined: endpoint, project ID, database
-ID, versions table ID, bundles table ID and bucket ID. The endpoint must be a
-same-origin path or the exact Frankfurt Appwrite regional API for the
-isolated Shell Test project. Only that explicit hosted build may add the
-regional API to its connection policy. Normal builds retain the same-origin
-policy. Never include Appwrite credentials in the browser. Any anonymous
-release should grant read access only to the selected bundle, descriptor and
-manifest, never to the bucket or tables. Verify that staged records remain
-private and the app can download the intended immutable version.
+The checked-in build has no real-data grant. Verify the native reader with
+synthetic fixtures and the approved publication contract first. A future
+real-data build needs a separate, unexpired grant for the exact identity-only
+generation and an approved Appwrite read path. Do not embed API keys in the app.
+Grant anonymous reads only to the selected bundle, descriptor, and manifest,
+never to the bucket or tables. Verify that staged records remain private.
 
-For Storage objects served as application/gzip, the descriptor records the
-compressed byte size and SHA-256, while the manifest records the SHA-256 of
-the exact UTF-8 catalogue after decompression. The client bounds both sizes
-and verifies both hashes before replacing an installed catalogue.
+For objects served as `application/gzip`, the descriptor records compressed
+size and SHA-256, while the manifest records the SHA-256 of the exact UTF-8
+catalogue after decompression. The client bounds both sizes and verifies both
+hashes before activating a catalogue.
 
-Browser CI uses the exact build mode against a fictional same-origin contract.
-For live acceptance, open the deployed Shell Test build on an iPhone while
-online, wait for the catalogue and its download date, enable airplane mode,
-close/reopen, then find a known medication and open its details. After going
-online again, simulate an unavailable update and ensure the old catalogue and
-download date still work. Do not consider browser CI a physical-device test.
+With an explicitly permitted evaluation dataset, verify downloaded catalogue
+version and date on a physical iPhone, switch on airplane mode, cold-reopen the
+app, and open a known product. Exercise an interrupted or invalid update and
+confirm the last valid generation remains usable within its grant. Follow the
+[native test plan](../plan/NATIVE_IOS_TESTING.md). Simulator evidence does not
+replace physical-device verification.

@@ -6,7 +6,7 @@ import {
   type PublishedDatasetManifest,
   type SourcePermissionRecord,
 } from '@intermed/domain';
-import { checkBundle, checkManifest } from '@intermed/local-store';
+import { checkBundle, checkManifest } from './support/validate';
 import {
   adaptAnmdmrXlsx,
   buildDryRunCatalogueSnapshot,

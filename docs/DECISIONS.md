@@ -12,18 +12,10 @@ stays pending until the relevant owner records approval and scope.
 - 2026-10-07 — [Synthetic importer boundaries](decisions/0003-synthetic-importer-boundaries.md)
   limit importer verification to synthetic inputs. Real sources require a
   rights decision and clinical review.
-- 2026-10-14 — The [precache budget](decisions/0004-precache-asset-budget.md)
-  applies to the whole offline shell, including route chunks.
-- 2026-10-20 — [Performance budgets](decisions/0005-performance-budgets.md)
-  apply to the production build and synthetic search measurements.
+- 2026-12-17 — [Native iOS is the sole product](../plan/NATIVE_IOS.md). Native launch, search, memory, energy and offline recovery are verified against native baselines.
 
 ## Pending review as of 2026-12-12
 
-- **Reference build:** [PR #118](https://github.com/Mujadarah/InterMED/pull/118)
-  tracks an opt-in build that excludes the clinical preview from its
-  distribution and offline cache. The existing build and release commands
-  stay unchanged unless the project owner approves a separate change to the
-  public default after reviewing the isolation evidence.
 - **Calculator input:** [PR #122](https://github.com/Mujadarah/InterMED/pull/122)
   tracks unambiguous comma decimals and explicit handling of ambiguous
   separators. The clinical reviewer owns the numeric interpretation decision;

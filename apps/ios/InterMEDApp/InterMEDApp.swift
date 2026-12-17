@@ -1,0 +1,769 @@
+import Foundation
+import InterMEDCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct InterMEDApp: App {
+    var body: some Scene {
+        WindowGroup {
+            InterMEDHome()
+        }
+    }
+}
+
+@MainActor
+private struct InterMEDHome: View {
+    private enum AppTab: Hashable { case catalogue, favorites, settings }
+
+    private struct PendingBackupRestore {
+        let filename: String
+        let preview: NativeFavoritesRestorePreview
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: AppTab = .catalogue
+    @State private var catalogue = NativeReferenceState()
+    @State private var query = ""
+    @State private var route: [CatalogueProductIdentity] = []
+    @State private var removingFavorite: NativeFavorite?
+    @State private var confirmsRecentClear = false
+    @State private var confirmsLocalClear = false
+    @State private var confirmsDemoChange = false
+    @State private var requestsBackupImport = false
+    @State private var requestsBackupExport = false
+    @State private var exportDocument: InterMEDBackupDocument?
+    @State private var pendingRestore: PendingBackupRestore?
+    @State private var emptyBackup = false
+    @State private var backupError = false
+    @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
+
+    var body: some View {
+        TabView(selection: $selectedTab) {
+            catalogueTab
+                .tag(AppTab.catalogue)
+                .tabItem { Label("Catalog", systemImage: "magnifyingglass") }
+            favoritesTab
+                .tag(AppTab.favorites)
+                .tabItem { Label("Favorite", systemImage: "star") }
+            settingsTab
+                .tag(AppTab.settings)
+                .tabItem { Label("Stare și setări", systemImage: "gearshape") }
+        }
+        .disabled(catalogue.localDataIsClearing)
+        .task {
+            catalogue.openPreferences()
+            await catalogue.openOfficial(query: query)
+            catalogue.search(query)
+        }
+        .task(id: catalogue.catalogueDeadline) {
+            guard let deadline = catalogue.catalogueDeadline else { return }
+            do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
+            catch { return }
+            await catalogue.clearExpiredCatalogue()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await catalogue.clearExpiredCatalogue() } }
+        }
+        .sheet(isPresented: $confirmsLocalClear) {
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Se șterg catalogul descărcat, favoritele și căutările recente de pe acest dispozitiv. Fișierele exportate nu sunt afectate.")
+                    }
+                    Section {
+                        Button("Șterge datele de pe dispozitiv", role: .destructive) {
+                            confirmsLocalClear = false
+                            Task {
+                                if await catalogue.clearLocalData() {
+                                    query = ""
+                                    route.removeAll()
+                                    restoreResult = nil
+                                    emptyBackup = false
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("confirm-local-data-reset")
+                    }
+                }
+                .navigationTitle("Ștergi datele locale?")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Anulează") { confirmsLocalClear = false }
+                            .accessibilityIdentifier("cancel-local-data-reset")
+                    }
+                }
+            }
+        }
+        .sheet(item: $removingFavorite) { favorite in
+            NavigationStack {
+                Form {
+                    Section {
+                        Text("Se elimină doar din lista de pe acest dispozitiv.")
+                        if !favorite.commercialName.isEmpty { Text(verbatim: favorite.commercialName) }
+                    }
+                    Section {
+                        Button("Elimină din Favorite", role: .destructive) {
+                            removingFavorite = nil
+                            catalogue.removeFavorite(favorite)
+                        }
+                        .accessibilityIdentifier("confirm-favorite-removal")
+                    }
+                }
+                .navigationTitle("Elimini favoritul?")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Anulează") { removingFavorite = nil }
+                            .accessibilityIdentifier("cancel-favorite-removal")
+                    }
+                }
+            }
+        }
+        .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Modificarea nu a fost salvată. Încearcă din nou după ce deblochezi dispozitivul sau verifici spațiul disponibil.")
+        }
+    }
+
+    private var catalogueTab: some View {
+        NavigationStack(path: $route) {
+            List {
+                statusSection
+                if let snapshot = catalogue.snapshot {
+                    resultsSection(snapshot)
+                } else {
+                    ContentUnavailableView(
+                        "Niciun catalog disponibil",
+                        systemImage: "books.vertical",
+                        description: Text(catalogue.hasCatalogueGrant
+                            ? "Deschide Stare și setări pentru a verifica actualizările."
+                            : "Deschide Stare și setări pentru a încerca datele demonstrative din această versiune.")
+                    )
+                }
+            }
+            .navigationTitle("Medicamente")
+            .searchable(text: $query, prompt: "Denumire, substanță, CIM sau ATC")
+            .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
+                let id = routeID.rawValue
+                if let medicine = catalogue.snapshot?.medicine(id) {
+                    detail(medicine)
+                } else {
+                    unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
+                }
+            }
+            .onChange(of: query) { _, value in catalogue.search(value) }
+        }
+    }
+
+    private var statusSection: some View {
+        Section {
+            Label("Versiune de dezvoltare. Nu pentru uz clinic.", systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if let snapshot = catalogue.snapshot {
+                LabeledContent("Catalog", value: snapshot.version)
+                if snapshot.isDemo {
+                    Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if let approved = snapshot.approved {
+                    Label("Catalog local verificat", systemImage: "internaldrive")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if approved.recoveredPrevious {
+                        Label("Se folosește ultima versiune disponibilă.", systemImage: "clock.arrow.circlepath")
+                            .font(.footnote)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultsSection(_ snapshot: NativeCatalogueSnapshot) -> some View {
+        if CatalogueSearchIndex.normalize(query).isEmpty {
+            let recent = catalogue.preferences.visibleRecents(at: .now)
+            if recent.isEmpty {
+                Section {
+                    Text("Caută după denumire sau substanță activă. Niciun produs nu este selectat automat.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Căutări recente") {
+                    ForEach(recent) { item in
+                        Button {
+                            query = item.query
+                        } label: {
+                            Label {
+                                Text(verbatim: item.query)
+                            } icon: {
+                                Image(systemName: "clock")
+                            }
+                        }
+                    }
+                }
+            }
+        } else if catalogue.isSearching {
+            ProgressView("Se caută în catalog")
+        } else if let results = catalogue.results {
+            if results.matches.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                let medicines = results.matches.compactMap { snapshot.medicine($0.productID) }
+                let references = rowReferences(for: medicines)
+                Section {
+                    ForEach(medicines, id: \.rowIdentity) { medicine in
+                        Button {
+                            catalogue.recordOpenedSearch(query)
+                            route.append(.init(medicine.id))
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                medicineRow(medicine, reference: references[medicine.rowIdentity])
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("catalogue-product-" + medicine.id)
+                    }
+                } header: {
+                    if results.truncated {
+                        Text("Se afișează \(results.matches.count) din \(results.total). Restrânge căutarea.")
+                    } else {
+                        Text("Rezultate (\(results.total))")
+                    }
+                }
+            }
+        }
+    }
+
+    private func rowReferences(for medicines: [NativeMedicine]) -> [CatalogueProductIdentity: CatalogueRowReferences.Label] {
+        let labels = CatalogueRowReferences.labels(medicines.map { medicine in
+            .init(productID: medicine.id,
+                  visibleText: [medicine.name, medicine.rowDescription ?? "",
+                                medicine.fieldState["pack"]?.value ?? "", medicine.cim ?? ""],
+                  sourceReference: medicine.sourceRecord)
+        })
+        return Dictionary(uniqueKeysWithValues: zip(medicines.map(\.rowIdentity), labels))
+    }
+
+    private func medicineRow(_ medicine: NativeMedicine, reference: CatalogueRowReferences.Label?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: medicine.name)
+                .font(.headline)
+                .foregroundStyle(.primary)
+            if let details = medicine.rowDescription {
+                Text(verbatim: details)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let pack = medicine.fieldState["pack"]?.value {
+                Text(verbatim: pack).font(.caption).foregroundStyle(.secondary)
+            }
+            if let cim = medicine.cim {
+                Text("CIM: \(cim)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let source = reference?.source {
+                Text("Referință sursă: \(source)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let exact = reference?.exact {
+                Text("ID produs: \(exact)").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func unavailableCatalogueDetail(hasSnapshot: Bool) -> some View {
+        ContentUnavailableView {
+            Label("Produs indisponibil", systemImage: "doc.questionmark")
+        } description: {
+            if hasSnapshot {
+                Text("Produsul nu apare în catalogul local curent. Revino la căutare.")
+                    .accessibilityIdentifier("detail-product-not-in-catalogue")
+            } else {
+                Text("Nu există un catalog local disponibil pentru a deschide această fișă.")
+                    .accessibilityIdentifier("detail-no-local-catalogue")
+            }
+        } actions: {
+            if !hasSnapshot {
+                Button("Stare și setări") { selectedTab = .settings }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("open-settings-from-unavailable-detail")
+            }
+        }
+        .navigationTitle("Fișa medicamentului")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func detail(_ medicine: NativeMedicine) -> some View {
+        List {
+            Section("Identitate") {
+                Text(verbatim: medicine.name)
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("medication-detail-name")
+                detailValue("Substanță activă", medicine.ingredient, state: medicine.fieldState["ingredient"])
+                detailValue("Concentrație", medicine.strength, state: medicine.fieldState["strength"])
+                detailValue("Formă farmaceutică", medicine.form, state: medicine.fieldState["form"])
+                detailValue("CIM", medicine.cim, state: medicine.fieldState["cim"])
+                detailValue("ATC", medicine.atc)
+                detailValue("Producător", medicine.manufacturer)
+                detailValue("Cale de administrare", field: medicine.fieldState["route"])
+                detailValue("Ambalaj", field: medicine.fieldState["pack"])
+                if let status = medicine.status, status != "active" {
+                    Text("Statutul produsului nu este activ în catalogul local.")
+                        .font(.footnote)
+                }
+            }
+            Section("Compoziție") {
+                if medicine.linkedIngredients.isEmpty {
+                    Text("Catalogul nu oferă înregistrări de compoziție asociate acestui produs.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(medicine.linkedIngredients, id: \.identity) { ingredient in
+                        compositionRow(ingredient)
+                    }
+                }
+            }
+            Section("Autorizație de punere pe piață") {
+                detailValue("Deținător", field: medicine.fieldState["authorizationHolder"])
+                detailValue("Număr", field: medicine.fieldState["authorizationNumber"])
+                detailValue("Dată", field: medicine.fieldState["authorizationDate"])
+                detailValue("Statut conform sursei", field: medicine.fieldState["authorizationStatus"])
+                Text("Date de referință din catalog, nu o verificare a autorizației curente.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section("Documente de reglementare") {
+                if medicine.regulatoryDocuments.isEmpty {
+                    Text("Catalogul nu oferă documente asociate acestui produs.")
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("regulatory-documents-empty")
+                } else {
+                    ForEach(medicine.regulatoryDocuments, id: \.identity) { document in
+                        regulatoryDocumentRow(document)
+                    }
+                }
+            }
+            Section("Sursă") {
+                detailValue("Catalog", catalogue.snapshot?.version)
+                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Date fictive InterMED")
+                if let version = medicine.sourceVersion { detailValue("Versiunea sursei", version) }
+                if let record = medicine.sourceRecord { detailValue("Referința din sursă", record) }
+                Label("Nu pentru uz clinic", systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Fișa medicamentului")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                let saved = catalogue.preferences.isFavorite(medicine.id)
+                Button {
+                    catalogue.setFavorite(medicine, saved: !saved)
+                } label: {
+                    Label(saved ? "Elimină din Favorite" : "Adaugă la Favorite", systemImage: saved ? "star.fill" : "star")
+                }
+                .disabled(!catalogue.canSavePreferences)
+                .accessibilityIdentifier("toggle-medication-favorite")
+            }
+        }
+    }
+
+    private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            detailValue("Titlu", field: document.title)
+            detailValue("Tip", document.type)
+            detailValue("Limbă", field: document.language)
+            detailValue("Versiunea documentului", field: document.version)
+            detailValue("Publicat la sursă", field: document.publishedAt)
+            detailValue("Preluat la", field: document.retrievedAt)
+            detailValue("Verificat la", document.lastCheckedAt)
+            detailValue("Sursa documentului", document.sourceName)
+            detailValue("Versiunea sursei", document.sourceVersion)
+            switch document.cacheRightsStatus {
+            case "permitted": Text("Sursa indică permisiunea de stocare. Aplicația nu salvează documentul.")
+            case "prohibited": Text("Sursa indică faptul că stocarea locală nu este permisă.")
+            default: Text("Permisiunea de stocare locală nu a fost verificată.")
+            }
+            if document.hasCachedReference {
+                Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
+            }
+            switch document.linkState {
+            case .missing: Text("Sursa nu oferă un link.")
+            case .invalid: Text("Linkul furnizat de sursă nu este valid.")
+            case .notEnabled: Text("Deschiderea linkului nu este activată în această versiune.")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("regulatory-document-" + document.id)
+    }
+
+    private func compositionRow(_ ingredient: CatalogueIngredientDetail) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: ingredient.sourceText).font(.headline)
+            detailValue("Concentrație conform sursei", field: ingredient.strength)
+            if ingredient.mapping == .confirmed {
+                if let name = ingredient.preferredName { detailValue("Denumire asociată", name) }
+                detailValue("DCI asociată", field: ingredient.dci)
+            } else {
+                Text("Asociere neconfirmată")
+                if let name = ingredient.preferredName { detailValue("Denumire candidată", name) }
+            }
+            if ingredient.qualityNotes.contains(.invalidUnit) {
+                Text("Unitatea din sursă nu a putut fi interpretată.").font(.footnote)
+            }
+            if ingredient.qualityNotes.contains(.ambiguousDecimal) {
+                Text("Separatorul zecimal este ambiguu. Valoarea nu a fost normalizată.").font(.footnote)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("composition-" + ingredient.id)
+    }
+
+    private func detailValue(_ title: LocalizedStringKey, field: CatalogueDisplayField?) -> some View {
+        detailValue(title, field?.value, state: field)
+    }
+
+    private func detailValue(_ title: LocalizedStringKey, _ value: String?, state: CatalogueDisplayField? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let value { Text(verbatim: value) }
+            else if case .unknown? = state { Text("Necunoscut conform sursei").foregroundStyle(.secondary) }
+            else { Text("Nu este furnizat de sursă").foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var favoritesTab: some View {
+        let snapshot = catalogue.snapshot
+        let references = rowReferences(for: catalogue.preferences.favorites.compactMap { favorite in
+            guard snapshot?.favoriteAvailability(favorite.productID) == .available else { return nil }
+            return snapshot?.medicine(favorite.productID)
+        })
+        return NavigationStack {
+            List {
+                if catalogue.preferences.favorites.isEmpty {
+                    ContentUnavailableView(
+                        "Niciun favorit",
+                        systemImage: "star",
+                        description: Text("Poți salva un medicament din fișa lui.")
+                    )
+                }
+                ForEach(catalogue.preferences.favorites) { favorite in
+                    favoriteRow(favorite, reference: references[favorite.id])
+                }
+            }
+            .navigationTitle("Favorite")
+            .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
+                let id = routeID.rawValue
+                if let snapshot = catalogue.snapshot, snapshot.favoriteAvailability(id) == .available,
+                   let medicine = snapshot.medicine(id) {
+                    detail(medicine)
+                } else {
+                    ContentUnavailableView("Produs indisponibil", systemImage: "doc.questionmark")
+                }
+            }
+        }
+    }
+
+    private func favoriteRow(_ favorite: NativeFavorite, reference: CatalogueRowReferences.Label?) -> some View {
+        let availability = catalogue.snapshot?.favoriteAvailability(favorite.productID) ?? .notCheckable
+        return VStack(alignment: .leading, spacing: 8) {
+            if availability == .available, let medicine = catalogue.snapshot?.medicine(favorite.productID) {
+                NavigationLink(value: favorite.id) { medicineRow(medicine, reference: reference) }
+                    .accessibilityIdentifier("favorite-" + favorite.productID)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if favorite.commercialName.isEmpty {
+                        Text("Medicament din backup").font(.headline)
+                        if let reference = favorite.productID.split(separator: "\u{1f}").last {
+                            Text(verbatim: String(reference)).font(.caption)
+                        }
+                    } else {
+                        Text(verbatim: favorite.commercialName).font(.headline)
+                    }
+                    favoriteAvailabilityLabel(availability).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("favorite-" + favorite.productID)
+                if availability == .removed || availability == .notListed,
+                   !CatalogueSearchIndex.normalize(favorite.commercialName).isEmpty {
+                    Button("Caută în catalog", systemImage: "magnifyingglass") {
+                        route.removeAll()
+                        query = favorite.commercialName
+                        catalogue.search(query)
+                        selectedTab = .catalogue
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("search-favorite-" + favorite.productID)
+                }
+            }
+            Button(role: .destructive) {
+                removingFavorite = favorite
+            } label: {
+                Label("Elimină din Favorite", systemImage: "star.slash")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(favorite.commercialName.isEmpty
+                ? "Elimină medicamentul din backup"
+                : "Elimină din Favorite: \(favorite.commercialName)")
+            .accessibilityIdentifier("remove-favorite-" + favorite.productID)
+            .disabled(!catalogue.canSavePreferences)
+        }
+    }
+
+    private func favoriteAvailabilityLabel(_ availability: NativeFavoriteAvailability) -> Text {
+        switch availability {
+        case .removed: Text("Marcat ca eliminat în catalogul local.")
+        case .notListed: Text("Nu apare în catalogul local verificat.")
+        case .unresolved: Text("Identitatea nu poate fi confirmată în catalogul local.")
+        case .notCheckable, .available: Text("Disponibilitatea nu poate fi verificată în catalogul local.")
+        }
+    }
+
+    private func startFavoritesImport() {
+        restoreResult = nil
+        emptyBackup = false
+        #if DEBUG
+        // The simulator supplies its own fictional backup at the file picker boundary.
+        if let fixture = ProcessInfo.processInfo.environment["INTERMED_TEST_PREFERENCES_BACKUP"] {
+            do {
+                guard let bytes = Data(base64Encoded: fixture) else { throw PreferencesBackup.Failure.invalidJSON }
+                try prepareFavoritesRestore(bytes, filename: "intermed-test-backup.json")
+            } catch { backupError = true }
+            return
+        }
+        #endif
+        requestsBackupImport = true
+    }
+
+    private func prepareFavoritesRestore(_ bytes: Data, filename: String) throws {
+        let preview = try PreferencesBackup.preview(bytes, current: catalogue.preferences)
+        if preview.newCount == 0 && preview.existingCount == 0 {
+            emptyBackup = true
+            return
+        }
+        pendingRestore = .init(filename: filename, preview: preview)
+    }
+
+    private var settingsTab: some View {
+        NavigationStack {
+            Form {
+                Section("Catalog local") {
+                    if let snapshot = catalogue.snapshot {
+                        LabeledContent("Versiune", value: snapshot.version)
+                        if let published = snapshot.approved?.manifest.publicationDate {
+                            detailValue("Publicat de InterMED", published)
+                        }
+                        if let upstream = snapshot.approved?.manifest.upstreamPublicationDate {
+                            detailValue("Data publicării la sursă", upstream)
+                        }
+                    }
+                    if catalogue.snapshot?.isDemo == true {
+                        Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
+                            .accessibilityIdentifier("hide-demo-catalogue")
+                    } else {
+                        Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
+                            .accessibilityIdentifier("open-demo-catalogue")
+                    }
+                    if catalogue.hasCatalogueGrant {
+                        Button("Verifică actualizările") {
+                            Task {
+                                await catalogue.refreshOfficial(query: query)
+                                catalogue.search(query)
+                            }
+                        }
+                        .disabled(catalogue.catalogueIsUpdating)
+                        if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
+                    } else {
+                        Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
+                            .accessibilityIdentifier("official-catalogue-not-authorized")
+                            .foregroundStyle(.secondary)
+                    }
+                    if let active = catalogue.activeOfficialCatalogue {
+                        Label("Catalog salvat și disponibil offline", systemImage: "internaldrive")
+                            .accessibilityIdentifier("official-catalogue-offline-ready")
+                        if active.recoveredPrevious {
+                            Label("Versiunea anterioară verificată a fost recuperată.", systemImage: "arrow.counterclockwise")
+                                .accessibilityIdentifier("official-catalogue-recovered")
+                        }
+                        if catalogue.catalogueProblem {
+                            Text("Actualizarea nu a putut fi verificată. Catalogul salvat rămâne disponibil offline.")
+                                .accessibilityIdentifier("official-catalogue-update-failed")
+                        }
+                    } else if catalogue.catalogueProblem {
+                        Text("Nu s-a putut deschide un catalog oficial verificat. Căutarea în catalogul oficial nu este disponibilă.")
+                            .accessibilityIdentifier("official-catalogue-unavailable")
+                    }
+                    Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
+                }
+                Section("Copie de rezervă") {
+                    Button("Exportă preferințele", systemImage: "square.and.arrow.up") {
+                        do {
+                            exportDocument = InterMEDBackupDocument(
+                                data: try PreferencesBackup.export(catalogue.preferences, at: .now)
+                            )
+                            requestsBackupExport = true
+                        } catch { backupError = true }
+                    }
+                    Button("Importă favoritele", systemImage: "square.and.arrow.down") {
+                        startFavoritesImport()
+                    }
+                    .accessibilityIdentifier("import-favorites-backup")
+                    if emptyBackup {
+                        Text("Copia nu conține favorite. Nu s-a modificat nimic.")
+                            .accessibilityIdentifier("favorites-restore-empty-backup")
+                    }
+                    if let restoreResult {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Favorite adăugate: \(restoreResult.addedCount)")
+                            Text("Favorite deja salvate, păstrate: \(restoreResult.existingCount)")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("favorites-restore-result")
+                    }
+                    Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente. Favoritele demonstrative nu sunt exportate.")
+                        .font(.footnote)
+                }
+                .disabled(!catalogue.canSavePreferences)
+                #if DEBUG
+                Section("Instrumente de dezvoltare") {
+                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
+                        .accessibilityIdentifier("open-development-calculators")
+                    NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                        .accessibilityIdentifier("open-interaction-preview")
+                }
+                #endif
+                Section("Confidențialitate") {
+                    Text("Favoritele și căutările recente se păstrează pe acest dispozitiv, fără cont.")
+                    Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }
+                        .disabled(!catalogue.canSavePreferences || catalogue.preferences.visibleRecents(at: .now).isEmpty)
+                    Button("Șterge toate datele locale", role: .destructive) { confirmsLocalClear = true }
+                        .disabled(!catalogue.canSavePreferences || catalogue.catalogueIsUpdating)
+                        .accessibilityIdentifier("open-local-data-reset")
+                    if catalogue.localDataIsClearing { ProgressView("Se șterg datele locale") }
+                }
+            }
+            .navigationTitle("Stare și setări")
+            .confirmationDialog("Deschizi datele demonstrative?", isPresented: $confirmsDemoChange) {
+                Button("Deschide datele fictive") {
+                    catalogue.showDemo()
+                    catalogue.search(query)
+                }
+            }
+            .fileExporter(
+                isPresented: $requestsBackupExport, document: exportDocument,
+                contentType: .json, defaultFilename: "intermed-preferinte.json"
+            ) { outcome in
+                exportDocument = nil
+                if case .failure(let error) = outcome, !isUserCancellation(error) { backupError = true }
+            }
+            .fileImporter(isPresented: $requestsBackupImport, allowedContentTypes: [.json]) { outcome in
+                do {
+                    let url = try outcome.get()
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    let file = try FileHandle(forReadingFrom: url)
+                    defer { try? file.close() }
+                    var bytes = Data()
+                    while let chunk = try file.read(upToCount: 65_536), !chunk.isEmpty {
+                        guard chunk.count <= PreferencesBackup.maxBytes - bytes.count else {
+                            throw PreferencesBackup.Failure.tooLarge
+                        }
+                        bytes.append(chunk)
+                    }
+                    try prepareFavoritesRestore(bytes, filename: url.lastPathComponent)
+                } catch {
+                    if !isUserCancellation(error) { backupError = true }
+                }
+            }
+            .alert("Fișierul de preferințe nu a putut fi procesat", isPresented: $backupError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Verifică dacă fișierul este un backup InterMED valid și are cel mult 1 MB.")
+            }
+            .sheet(isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } })) {
+                if let pendingRestore {
+                    let preview = pendingRestore.preview
+                    NavigationStack {
+                        Form {
+                            Section("Fișier de rezervă") {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Fișier").font(.caption).foregroundStyle(.secondary)
+                                    Text(verbatim: pendingRestore.filename)
+                                        .accessibilityIdentifier("favorites-restore-filename")
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Exportat la").font(.caption).foregroundStyle(.secondary)
+                                    Text(preview.exportedAt, format: .dateTime.year().month().day().hour().minute())
+                                        .accessibilityIdentifier("favorites-restore-exported-date")
+                                }
+                            }
+                            Section("Rezumat") {
+                                LabeledContent("Favorite noi", value: String(preview.newCount))
+                                    .accessibilityIdentifier("favorites-restore-new-count")
+                                LabeledContent("Deja salvate", value: String(preview.existingCount))
+                                LabeledContent("Duplicate în fișier", value: String(preview.duplicateCount))
+                                LabeledContent("Căutări neimportate", value: String(preview.ignoredRecentSearchCount))
+                            }
+                            Button("Adaugă favoritele") {
+                                restoreResult = catalogue.restoreFavorites(preview)
+                                self.pendingRestore = nil
+                            }
+                            .accessibilityIdentifier("confirm-favorites-restore")
+                            .disabled(preview.newCount == 0)
+                        }
+                        .navigationTitle("Verifică importul")
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Anulează") { self.pendingRestore = nil }
+                                    .accessibilityIdentifier("cancel-favorites-restore")
+                            }
+                        }
+                    }
+                }
+            }
+            .confirmationDialog("Ștergi căutările recente?", isPresented: $confirmsRecentClear) {
+                Button("Șterge căutările recente", role: .destructive) { catalogue.clearRecents() }
+            }
+            .alert("Datele locale nu au putut fi șterse complet", isPresented: $catalogue.showsClearError) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Încearcă din nou după ce deblochezi dispozitivul.")
+            }
+        }
+    }
+}
+
+
+private struct InterMEDBackupDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              data.count <= PreferencesBackup.maxBytes else { throw PreferencesBackup.Failure.tooLarge }
+        self.data = data
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+private func isUserCancellation(_ error: Error) -> Bool {
+    (error as? CocoaError)?.code == .userCancelled
+}

@@ -24,7 +24,6 @@ login. Lead used `npx --yes appwrite-cli@28.1.0` (not the unsigned global
 | Plan read                                                                                   | GitHub Student Pack `auto-1`; projects limit 2 (shell + `intermed-dev`); price 0                         | EXECUTED                                        |
 | `storage list-buckets --config-file infra/appwrite/appwrite.config.development.json --json` | exit 0; total 0                                                                                          | EXECUTED                                        |
 | `functions list-runtimes` (same config)                                                     | exit 0; node-22 and node-24 **supported**                                                                | EXECUTED                                        |
-| Read-only shell site metadata + public HTTP/Playwright probes                               | See live evidence pack `site-probes/`                                                                    | EXECUTED                                        |
 | `push` / `pull` buckets, tables, functions                                                  | Development evidence in `buckets/`, `tables/`, and `function-checks/`                                    | EXECUTED                                        |
 | Synthetic publication / real adapter metadata read                                          | Ten fictional synthetic/guard objects; final post-cleanup adapter read passed                            | **PASS (bounded)**                              |
 | Unauthenticated writes / non-empty CRUD matrix                                              | Initial matrix failed/inconclusive; corrected probes passed 39/39; exact seven approved deletes exited 0 | **PASS (corrected, bounded); CLEANUP EXECUTED** |
@@ -79,8 +78,7 @@ npx --yes appwrite-cli@28.1.0 -v   # record the exact version used
 - Server keys are created with least-privilege scopes and a documented rotation
   date. Functions receive theirs at execution time; the repository holds no
   variable for it (`vars` is empty in the configuration and enforced by tests).
-- Treat `apps/web/.env.*` values as public even if private-looking; the startup
-  validation rejects credential-shaped values.
+- Treat endpoint and resource identifiers in the native client as public. Never embed privileged credentials.
 - Never pass global `--show-secrets`. Prefer `pull function --no-code` and never
   `--with-variables` for routine drift checks.
 
@@ -137,13 +135,7 @@ Function pull used `--no-code`; variable listing used the default redacted
 output and returned zero variables. These commands modified only
 `intermed-dev`, never production or the shell project.
 
-`appwrite push sites` is deliberately **excluded**: it would create a _new_ site
-from the `sites` entry instead of configuring the existing shell host. Sites
-settings are applied as described in
-[infra/appwrite/SITES.md](../infra/appwrite/SITES.md). The existing shell site
-remains prebuilt (empty install/build); the real monorepo Sites runner remains
-an open verification item. Review drift before and after any change into a
-**scratch** config file (do not overwrite reviewed files blindly):
+Review drift before and after each change using a **scratch** config file. Do not overwrite reviewed files blindly.
 
 > **EXECUTED 2026-10-07 — scratch readback only**
 
@@ -235,121 +227,14 @@ the expected version appeared in both manifest and descriptor, no guard was
 selected, and two REST requests were recorded. The inline multiline `npx eval`
 attempt exited 0 without records due to Windows argument loss and is not proof.
 
-## 6. Deploy the web shell
+## 6. Verify importer releases
 
-### 6.1 Production static PWA hosting (Cloudflare Pages — Milestone 12 header gate)
-
-Because static Appwrite Sites cannot apply `dist/_headers` (see
-[infra/appwrite/SITES.md](../infra/appwrite/SITES.md)), production static PWA
-hosting moves to **Cloudflare Pages** (zero-cost tier; Web Analytics, third-party
-scripts, and runtime cookies disabled). Appwrite backend databases, storage
-buckets, and functions in `infra/appwrite/appwrite.config.production.json`
-remain unchanged.
-
-Build settings for the Git-connected Cloudflare Pages project (`wrangler.toml`):
-
-- Repository: `Mujadarah/InterMED`, production branch `main`
-- Build command: `npm ci --no-fund && npm run build` (pinned Node `24.21.0` /
-  npm `11.19.0`)
-- Build output directory: `apps/web/dist`
-- Emitted host files (excluded from the service worker precache manifest):
-  `dist/_headers` (`/*` full security header set; `/sw.js` adds
-  `Cache-Control: no-cache`) and `dist/security-headers.json`.
-- Use [Cloudflare Pages' native SPA fallback](https://developers.cloudflare.com/pages/configuration/serving-pages/#single-page-application-spa-rendering).
-  Do not add a root `404.html` or catch-all proxy; existing static assets must
-  be served unchanged.
-
-> **NOT YET EXECUTED IN PRODUCTION — requires owner authorization and live Cloudflare Pages deployment**
-
-Post-deploy live verification (run against the deployed HTTPS origin before
-clinical sign-off):
-
-```bash
-ORIGIN="https://<deployed-origin>"
-for path in / /status /manifest.webmanifest /sw.js; do
-  echo "=== $path ==="
-  curl -sI "$ORIGIN$path"
-done
-npm run verify:headers -- "$ORIGIN"
-```
-
-Confirm:
-
-1. `/`, `/status`, `/manifest.webmanifest`, and `/sw.js` return HTTP 200 with
-   every header from `buildSecurityHeaders()` (`Strict-Transport-Security`,
-   `Content-Security-Policy` with `frame-ancestors 'none'`,
-   `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
-   `Permissions-Policy`, `X-Content-Type-Options: nosniff`,
-   `Cross-Origin-Opener-Policy: same-origin`), plus `Cache-Control: no-cache`
-   on `/sw.js`.
-2. `npm run verify:headers -- "$ORIGIN"` passes both header/meta/source-map
-   checks and the Playwright Chromium `<iframe>` framing-refusal probe.
-3. Offline restart checks confirm `/`, `/status`, and deep links load from the
-   service worker with zero network access and intact local storage.
-
-### 6.2 Historical Appwrite Sites development deployment
-
-Historical intended flow: reviewed `main` revision → Appwrite Sites → HTTPS PWA, with the
-settings in [infra/appwrite/SITES.md](../infra/appwrite/SITES.md) (root
-`apps/web`, install/build/output, `index.html` SPA fallback). Build locally with
-the pinned runtime before any manual upload, and never upload source, dependency
-folders, environment files or credentials.
-
-Read-only probes of the **existing** shell origin
-`https://intermed-shell-test.appwrite.network` on 2026-10-07 (deep link, TLS,
-manifest/SW scopes, observed cache headers) are recorded in
-[`docs/evidence/milestone-3-live-2026-10-07/site-probes/`](evidence/milestone-3-live-2026-10-07/site-probes/).
-Those probes are historical shell evidence and are not the development
-deployment record or real-device acceptance.
-
-> **Final approved development Sites retry succeeded 2026-10-07**
-
-Deployment `6ac62b9286ef77aa3a78` is ready. The pinned bootstrap log records
-successful install and build with Node `v24.21.0` / npm `11.19.0`, followed by
-successful edge distribution to `6/6`. The deployment readback records the
-reviewed install/build commands, output directory, static adapter and SPA
-fallback. The export comparison reports a synthetic `enabled: null` difference
-because the pull omits that field; direct GET verified `enabled: true`, so this
-is not live drift. Full sanitized records are in
-`evidence/milestone-3-live-2026-10-07/site-musl-live/`.
-
-The official Node `24.21.0` Linux x64 musl archive and gzip checksum are
-recorded in `site-retry/` and `site-musl-live/`. This deployment proves the requested development path only; production remains
-untouched and its bootstrap integrity gates remain future production
-follow-ups.
-Before production, every bootstrap package must be pinned by integrity hash;
-the Linux artifact is hash-verified, while npm and Windows bootstrap integrity
-remain follow-up gates.
-
-For a CI-packaged web bundle, complete the manual verification gate and web
-extraction in [section 6.3](#63-release-artifact-verification-ci-packaged-bundles).
-Use the verified `$WEB_DIST` as the `--code` path for an approved manual upload.
-
-```powershell
-# Local rebuild alternative:
-npm ci --no-fund
-npm run build
-# Git-connected site: pushing to the production branch creates and activates the
-# deployment. Manual upload alternative for the local build:
-npx --yes appwrite-cli@28.1.0 sites create-deployment --site-id intermed-web-prod --code apps/web/dist
-npx --yes appwrite-cli@28.1.0 sites get --site-id intermed-web-prod
-```
-
-Post-deploy checks passed in the bounded development scope: `/status` served
-the Development status heading; `/sw.js` was active and controlling at root
-scope; the manifest id/start/scope were `/`; TLS verification and HTTP 200
-checks passed; and the deployed-bundle scan found no credential-shaped strings
-in 11 actual deployed files. Observed asset headers are
-`public, max-age=0, must-revalidate`, so immutable long-cache policy remains an
-open risk. The earlier public-shell strict-scan failure is retained as
-historical evidence; it is not conflated with the final clean deployed-bundle
-scan.
+The iOS application is built separately in Xcode. These steps cover only the data importer.
 
 ### 6.3 Release artifact verification (CI-packaged bundles)
 
 Before considering any manual deployment from
-`.github/workflows/release-artifacts.yml` (web bundle
-`intermed-web-<tag>.tar.gz` or importer bundle
+`.github/workflows/release-artifacts.yml` (importer bundle
 `intermed-import-anmdmr-<tag>.tar.gz`), verify **source identity**, **CI test
 evidence**, **checksums**, and **SLSA provenance**. Nothing in
 `release-artifacts.yml` performs a live deployment.
@@ -365,24 +250,23 @@ evidence**, **checksums**, and **SLSA provenance**. Nothing in
 - **Published GitHub Release (`refs/tags/v*` only)**: Created by the
   `attest-and-publish` job only when `github.event_name == 'push'` and
   `startsWith(github.ref, 'refs/tags/v')`, attaching
-  `intermed-web-<tag>.tar.gz`, `intermed-import-anmdmr-<tag>.tar.gz`, and
+  `intermed-import-anmdmr-<tag>.tar.gz`, and
   `SHA256SUMS.txt` via `gh release create --verify-tag`. Use a published
   `v*` GitHub Release (not an untagged Actions artifact) as the input to any
   approved manual deployment.
 
 #### Automated vs. manual checks (and current workflow limits)
 
-| Check / gate                                                              | Automated or manual    | Current behavior and limits                                                                                                                                                                                                                                                                                                |
-| ------------------------------------------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pinned runtime (`Node 22.23.2` + `.node-version` `24.21.0` / `11.19.0`)   | **Automated**          | Enforced in `release-artifacts.yml` (`build-and-package` and `browser-tests`).                                                                                                                                                                                                                                             |
-| Fast quality gates (`check:fast`: format, lint, tsc, tests, audit, build) | **Automated**          | `npm ci --no-fund` and `npm run check:fast` (including Node 22 compiled-artifact tests via `INTERMED_NODE22_RUNTIME`, `--audit-level=low` lockfile audits, web build, and `apps/web/dist` `scan:dist`) run in `build-and-package`.                                                                                         |
-| Browser tests (`npm run test:browser` on `ubuntu-24.04`)                  | **Automated (Ubuntu)** | `browser-tests` runs `npm run build` and `npm run test:browser` (Chromium desktop + WebKit phone/tablet) on `ubuntu-24.04` before `attest-and-publish`. Windows browser checks (`windows-2025`) remain in `web-checks.yml`.                                                                                                |
-| Deterministic `.tar.gz` packaging, importer secret scan, and `SHA256SUMS` | **Automated**          | `npm run package:release` scans staged `import-anmdmr` via `scanDirectory` (`scripts/scan-dist-secrets.mjs`, allowing npm `package-lock.json` SHA-512 integrity fields only) before archiving and fails closed on credential shapes; `sha256sum -c SHA256SUMS.txt` runs after packaging and again in `attest-and-publish`. |
-| SLSA build provenance attestation                                         | **Automated**          | `actions/attest-build-provenance` attests both `.tar.gz` archives and `SHA256SUMS.txt` in `attest-and-publish` only after both `build-and-package` and `browser-tests` succeed.                                                                                                                                            |
-| Cross-OS `Web checks` CI evidence (`web-checks.yml`) for exact commit SHA | **Manual**             | `release-artifacts.yml` runs `check:fast` and Ubuntu `browser-tests` on `v*` tags, but `web-checks.yml` (`ubuntu-24.04` + `windows-2025`) triggers on `pull_request`/`main` — confirm its `main` push run for the exact tag commit SHA.                                                                                    |
-| Tag-to-SHA resolution and `main` ancestry check                           | **Manual**             | Maintainer resolves `<tag>` to its full commit SHA and confirms it is the intended reviewed commit on `main`.                                                                                                                                                                                                              |
-| Local `SHA256SUMS.txt` and `gh attestation verify` check                  | **Manual**             | Maintainer verifies checksums and pins `gh attestation verify` to the signer workflow, tag ref, and commit SHA after download.                                                                                                                                                                                             |
-| Node 22 smoke test, owner approval, and live post-deploy verification     | **Manual**             | Packaging, inline gates, and attestation do not grant deployment approval, do not deploy, and do not replace section 6.1 header checks or section 10.2–10.7 gates.                                                                                                                                                         |
+| Check / gate                                                                           | Automated or manual | Current behavior and limits                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pinned runtime (`Node 22.23.2` + `.node-version` `24.21.0` / `11.19.0`)                | **Automated**       | Enforced in `release-artifacts.yml` (`build-and-package`).                                                                                                                                                                                                                                                                 |
+| Fast quality gates (`check:fast`: format, lint, tsc, tests, audit, scans)              | **Automated**       | `npm ci --no-fund` and `npm run check:fast` (including Node 22 compiled-artifact tests via `INTERMED_NODE22_RUNTIME`, `--audit-level=low` lockfile audits, and native source `scan:dist`) run in `build-and-package`.                                                                                                      |
+| Deterministic `.tar.gz` packaging, importer secret scan, and `SHA256SUMS`              | **Automated**       | `npm run package:release` scans staged `import-anmdmr` via `scanDirectory` (`scripts/scan-dist-secrets.mjs`, allowing npm `package-lock.json` SHA-512 integrity fields only) before archiving and fails closed on credential shapes; `sha256sum -c SHA256SUMS.txt` runs after packaging and again in `attest-and-publish`. |
+| SLSA build provenance attestation                                                      | **Automated**       | `actions/attest-build-provenance` attests the importer archive and `SHA256SUMS.txt` in `attest-and-publish` only after `build-and-package` succeeds.                                                                                                                                                                       |
+| Cross-OS `Medication data checks` CI evidence (`data-checks.yml`) for exact commit SHA | **Manual**          | `release-artifacts.yml` runs `check:fast` on `v*` tags, but `data-checks.yml` (`ubuntu-24.04` + `windows-2025`) triggers on `pull_request`/`main` — confirm its `main` push run for the exact tag commit SHA.                                                                                                              |
+| Tag-to-SHA resolution and `main` ancestry check                                        | **Manual**          | Maintainer resolves `<tag>` to its full commit SHA and confirms it is the intended reviewed commit on `main`.                                                                                                                                                                                                              |
+| Local `SHA256SUMS.txt` and `gh attestation verify` check                               | **Manual**          | Maintainer verifies checksums and pins `gh attestation verify` to the signer workflow, tag ref, and commit SHA after download.                                                                                                                                                                                             |
+| Node 22 smoke test, owner approval, and live post-deploy verification                  | **Manual**          | Packaging, inline gates, and attestation do not grant deployment approval, do not deploy, and do not replace section 6.1 header checks or section 10.2–10.7 gates.                                                                                                                                                         |
 
 Additional standing limits (do not assume guarantees not present):
 
@@ -434,19 +318,19 @@ if [[ "$PUBLISHED_TAG" != "$TAG" ]]; then
   exit 1
 fi
 
-# Require successful main-push Web checks and a successful release tag-push run.
-WEB_RUN_ID="$(gh run list --repo "$REPO" --workflow web-checks.yml \
+# Require successful main-push Medication data checks and a successful release tag-push run.
+DATA_RUN_ID="$(gh run list --repo "$REPO" --workflow data-checks.yml \
   --branch main --event push --status success --commit "$COMMIT_SHA" \
   --json databaseId --jq '.[0].databaseId // empty')"
 RELEASE_RUN_ID="$(gh run list --repo "$REPO" --workflow release-artifacts.yml \
   --branch "$TAG" --event push --status success --commit "$COMMIT_SHA" \
   --json databaseId --jq '.[0].databaseId // empty')"
-: "${WEB_RUN_ID:?No successful Web checks push run on main for the tag commit}"
+: "${DATA_RUN_ID:?No successful Medication data checks push run on main for the tag commit}"
 : "${RELEASE_RUN_ID:?No successful Release artifacts push run for the tag commit}"
 
-gh run view "$WEB_RUN_ID" --repo "$REPO"
+gh run view "$DATA_RUN_ID" --repo "$REPO"
 gh run view "$RELEASE_RUN_ID" --repo "$REPO"
-# Confirm Fast checks, Browser tests, and Verify succeeded for both Ubuntu
+# Confirm Fast checks succeeded for both Ubuntu
 # and Windows, and confirm the tag resolves to the intended reviewed commit.
 read -r -p "After confirming those checks, enter the reviewed commit SHA: " REVIEWED_SHA
 if [[ "$REVIEWED_SHA" != "$COMMIT_SHA" ]]; then
@@ -456,31 +340,21 @@ fi
 
 # Only downloaded assets and their extracted contents go in scratch space.
 ARTIFACT_DIR="$(mktemp -d /tmp/intermed-release.XXXXXXXX)"
-WEB_ARCHIVE="intermed-web-$TAG.tar.gz"
 IMPORTER_ARCHIVE="intermed-import-anmdmr-$TAG.tar.gz"
 gh release download "$TAG" --repo "$REPO" --dir "$ARTIFACT_DIR" \
-  --pattern "$WEB_ARCHIVE" --pattern "$IMPORTER_ARCHIVE" --pattern "SHA256SUMS.txt"
+  --pattern "$IMPORTER_ARCHIVE" --pattern "SHA256SUMS.txt"
 
-# Verify both archives against the checksum manifest.
+# Verify the archive against the checksum manifest.
 (cd "$ARTIFACT_DIR" && sha256sum --check --strict SHA256SUMS.txt)
 
-# Verify provenance for both archives and the checksum manifest.
-for file in "$WEB_ARCHIVE" "$IMPORTER_ARCHIVE" "SHA256SUMS.txt"; do
+# Verify provenance for the archive and the checksum manifest.
+for file in "$IMPORTER_ARCHIVE" "SHA256SUMS.txt"; do
   gh attestation verify "$ARTIFACT_DIR/$file" \
     --repo "$REPO" \
     --signer-workflow "$SIGNER_WORKFLOW" \
     --source-ref "$TAG_REF" \
     --source-digest "$COMMIT_SHA"
 done
-```
-
-After all checks pass, extract the bundle you intend to use. For the web bundle:
-
-```bash
-WEB_DIST="$ARTIFACT_DIR/intermed-web-dist"
-mkdir "$WEB_DIST"
-tar -xzf "$ARTIFACT_DIR/$WEB_ARCHIVE" -C "$WEB_DIST"
-printf 'Verified web bundle: %s\n' "$WEB_DIST"
 ```
 
 For the importer, extract the archive (and optionally re-run the credential-shape
@@ -497,19 +371,6 @@ printf 'Verified importer bundle: %s\n' "$IMPORTER_DIST"
 ```
 
 ## 7. Rollback
-
-### 7.1 Shell rollback
-
-> **NOT YET EXECUTED — requires maintainer approval**
-
-```powershell
-npx --yes appwrite-cli@28.1.0 sites list-deployments --site-id intermed-web-prod
-npx --yes appwrite-cli@28.1.0 sites update-site-deployment --site-id intermed-web-prod --deployment-id <RETAINED_HEALTHY_DEPLOYMENT_ID>
-```
-
-Retain at least the previous healthy deployment; never activate a knowingly
-corrupted artifact. Verify the rolled-back shell identity on `/status` and
-re-run the offline launch check.
 
 ### 7.2 Function rollback
 

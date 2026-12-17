@@ -1,0 +1,86 @@
+name: Native iOS checks
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Swift core, unsigned build and iPhone smoke
+    runs-on: macos-26
+    # Leave room to save diagnostics after the full simulator suite.
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version && swift --version
+      - run: swift test
+      - run: |
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Build unsigned Release without development-only tools
+        run: |
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Run iPhone simulator smoke
+        id: smoke
+        shell: bash
+        run: |
+          simulator="$(
+            xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+
+          devices = json.load(sys.stdin)["devices"]
+          ios = "com.apple.CoreSimulator.SimRuntime.iOS-"
+          runtimes = sorted(
+              (key for key in devices if key.startswith(ios)),
+              key=lambda key: tuple(int(part) for part in key[len(ios):].split("-")),
+              reverse=True,
+          )
+          for runtime in runtimes:
+              phones = [device for device in devices[runtime]
+                        if device["isAvailable"] and device["name"].startswith("iPhone")]
+              if not phones:
+                  continue
+              phone = min(phones, key=lambda device: (device["name"] != "iPhone 17", device["name"], device["udid"]))
+              print("Using " + phone["name"] + " on " + runtime, file=sys.stderr)
+              print(phone["udid"])
+              break
+          else:
+              sys.exit("No available iPhone simulator")
+          '
+          )"
+          # A specific simulator runs on the runner architecture. Xcode may
+          # otherwise request an x86_64 app while building SwiftPM for arm64.
+          architecture="$(uname -m)"
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
+            -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
+            "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
+      - name: Preserve synthetic simulator failure diagnostics
+        if: failure() && steps.smoke.conclusion == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-simulator-smoke-results
+          path: ${{ runner.temp }}/intermed-ios-smoke.xcresult
+          if-no-files-found: ignore
+          retention-days: 3

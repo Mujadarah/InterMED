@@ -476,18 +476,13 @@ function verifyVersions(nodePath, npmCliPath) {
 
 async function run() {
   const command = process.argv[2];
-  if (command !== 'install' && command !== 'build') {
-    throw new Error(
-      'Usage: node infra/appwrite/pinned-toolchain.mjs <install|build>',
-    );
+  if (command !== 'install') {
+    throw new Error('Usage: node infra/appwrite/pinned-toolchain.mjs install');
   }
 
   const { nodePath, npmCliPath } = await resolveToolchain();
   const versions = verifyVersions(nodePath, npmCliPath);
-  const args =
-    command === 'install'
-      ? [npmCliPath, 'ci', '--no-fund']
-      : [npmCliPath, 'run', 'build', '--workspace', '@intermed/web'];
+  const args = [npmCliPath, 'ci', '--no-fund'];
   const result = spawnSync(nodePath, args, {
     cwd: repositoryRoot,
     env: {

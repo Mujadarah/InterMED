@@ -1,0 +1,519 @@
+[
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 175,
+        "unit": "cm"
+      }
+    },
+    "status": "ok",
+    "displayValue": 22.9,
+    "unroundedValue": 22.857142857142858,
+    "classification": "who-international-adult-normal",
+    "classificationCross": false,
+    "unit": "kg/m²",
+    "precision": 1
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 154.3235835,
+        "unit": "lb"
+      },
+      "height": {
+        "value": 1.75,
+        "unit": "m"
+      }
+    },
+    "status": "ok",
+    "displayValue": 22.9,
+    "unroundedValue": 22.857142852786254,
+    "classification": "who-international-adult-normal",
+    "classificationCross": false,
+    "unit": "kg/m²",
+    "precision": 1
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 99.96,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 2,
+        "unit": "m"
+      }
+    },
+    "status": "ok",
+    "displayValue": 25,
+    "unroundedValue": 24.99,
+    "classification": "who-international-adult-normal",
+    "classificationCross": true,
+    "unit": "kg/m²",
+    "precision": 1
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 17,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 175,
+        "unit": "cm"
+      }
+    },
+    "status": "out-of-population",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 111,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 28,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 125,
+        "unit": "cm"
+      }
+    },
+    "status": "confirmation-required",
+    "classificationCross": false,
+    "checks": [
+      "weight-unusual",
+      "height-unusual",
+      "age-over-110"
+    ]
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 111,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 28,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 125,
+        "unit": "cm"
+      }
+    },
+    "confirmedChecks": [
+      "age-over-110"
+    ],
+    "status": "confirmation-required",
+    "classificationCross": false,
+    "checks": [
+      "weight-unusual",
+      "height-unusual",
+      "age-over-110"
+    ]
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 111,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 28,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 125,
+        "unit": "cm"
+      }
+    },
+    "confirmedChecks": [
+      "weight-unusual",
+      "height-unusual",
+      "age-over-110",
+      "implied-bmi-outside-range"
+    ],
+    "status": "ok",
+    "displayValue": 17.9,
+    "unroundedValue": 17.92,
+    "classification": "who-international-adult-underweight",
+    "classificationCross": false,
+    "unit": "kg/m²",
+    "precision": 1
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 70,
+        "unit": "mm"
+      }
+    },
+    "status": "unit-error",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "bmi",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|classification=2.0.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 300,
+        "unit": "cm"
+      }
+    },
+    "status": "invalid-input",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "bsa-mosteller",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 175,
+        "unit": "cm"
+      }
+    },
+    "status": "ok",
+    "displayValue": 1.84,
+    "unroundedValue": 1.8446619684315546,
+    "classificationCross": false,
+    "unit": "m²",
+    "precision": 2
+  },
+  {
+    "formulaId": "bsa-mosteller",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 155,
+        "unit": "lb"
+      },
+      "height": {
+        "value": 68,
+        "unit": "in"
+      }
+    },
+    "status": "ok",
+    "displayValue": 1.84,
+    "unroundedValue": 1.8366177770785928,
+    "classificationCross": false,
+    "unit": "m²",
+    "precision": 2
+  },
+  {
+    "formulaId": "bsa-mosteller",
+    "formulaVersion": "formula=1.0.0|population=2.1.0|presentation=2.0.1|confirmation=1.0.1",
+    "inputs": {
+      "age": {
+        "value": 111,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 28,
+        "unit": "kg"
+      },
+      "height": {
+        "value": 125,
+        "unit": "cm"
+      }
+    },
+    "confirmedChecks": [
+      "weight-unusual",
+      "height-unusual",
+      "age-over-110",
+      "implied-bmi-outside-range"
+    ],
+    "status": "ok",
+    "displayValue": 0.99,
+    "unroundedValue": 0.9860132971832694,
+    "classificationCross": false,
+    "unit": "m²",
+    "precision": 2
+  },
+  {
+    "formulaId": "egfr-ckd-epi-2021-cr",
+    "formulaVersion": "formula=1.0.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "female"
+      }
+    },
+    "status": "ok",
+    "displayValue": 54,
+    "unroundedValue": 54.464888005327445,
+    "classificationCross": false,
+    "unit": "mL/min/1.73 m²",
+    "precision": 0
+  },
+  {
+    "formulaId": "egfr-ckd-epi-2021-cr",
+    "formulaVersion": "formula=1.0.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "creatinine": {
+        "value": 106.08,
+        "unit": "µmol/L"
+      },
+      "sex": {
+        "category": "female"
+      }
+    },
+    "status": "ok",
+    "displayValue": 54,
+    "unroundedValue": 54.464888005327445,
+    "classificationCross": false,
+    "unit": "mL/min/1.73 m²",
+    "precision": 0
+  },
+  {
+    "formulaId": "egfr-ckd-epi-2021-cr",
+    "formulaVersion": "formula=1.0.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "male"
+      }
+    },
+    "status": "ok",
+    "displayValue": 73,
+    "unroundedValue": 72.76281053191936,
+    "classificationCross": false,
+    "unit": "mL/min/1.73 m²",
+    "precision": 0
+  },
+  {
+    "formulaId": "egfr-ckd-epi-2021-cr",
+    "formulaVersion": "formula=1.0.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      }
+    },
+    "status": "invalid-input",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "egfr-ckd-epi-2021-cr",
+    "formulaVersion": "formula=1.0.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "creatinine": {
+        "value": 0,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "female"
+      }
+    },
+    "status": "invalid-input",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "crcl-cockcroft-gault",
+    "formulaVersion": "formula=1.1.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "male"
+      },
+      "weightConvention": {
+        "category": "actual"
+      }
+    },
+    "status": "ok",
+    "displayValue": 71,
+    "unroundedValue": 71.2962962962963,
+    "classificationCross": false,
+    "unit": "mL/min",
+    "precision": 0
+  },
+  {
+    "formulaId": "crcl-cockcroft-gault",
+    "formulaVersion": "formula=1.1.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "female"
+      },
+      "weightConvention": {
+        "category": "adjusted"
+      }
+    },
+    "status": "ok",
+    "displayValue": 61,
+    "unroundedValue": 60.601851851851855,
+    "classificationCross": false,
+    "unit": "mL/min",
+    "precision": 0
+  },
+  {
+    "formulaId": "crcl-cockcroft-gault",
+    "formulaVersion": "formula=1.1.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 52,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "creatinine": {
+        "value": 1.2,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "male"
+      },
+      "weightConvention": {
+        "category": "other"
+      }
+    },
+    "status": "invalid-input",
+    "classificationCross": false
+  },
+  {
+    "formulaId": "crcl-cockcroft-gault",
+    "formulaVersion": "formula=1.1.0|population=1.0.0|presentation=1.1.0",
+    "inputs": {
+      "age": {
+        "value": 93,
+        "unit": "years"
+      },
+      "weight": {
+        "value": 70,
+        "unit": "kg"
+      },
+      "creatinine": {
+        "value": 0.7,
+        "unit": "mg/dL"
+      },
+      "sex": {
+        "category": "male"
+      },
+      "weightConvention": {
+        "category": "actual"
+      }
+    },
+    "status": "ok",
+    "displayValue": 65,
+    "unroundedValue": 65.27777777777779,
+    "classificationCross": false,
+    "unit": "mL/min",
+    "precision": 0
+  }
+]

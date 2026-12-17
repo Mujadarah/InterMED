@@ -338,8 +338,7 @@ validation; public configuration validation; decision records and runbook.
 Evidence pack:
 [`docs/evidence/milestone-3-live-2026-10-07/`](evidence/milestone-3-live-2026-10-07/README.md)
 (`observations.json`, `cli-preflight.md`, `markdown-inventory.md`,
-`buckets/**`, `tables/**`, `function-checks/**`, `scanner-review/**`,
-`site-probes/**`). Baseline
+`buckets/**`, `tables/**`, `function-checks/**`, `scanner-review/**`). Baseline
 `f167d439fe3d608b99fb130ee314b2bbf68798f1` (= live `origin/main`). **Current
 status: all requested development live checks passed; this is the dated
 2026-10-07 pre-delivery snapshot.**

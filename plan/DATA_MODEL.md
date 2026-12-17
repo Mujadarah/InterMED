@@ -4,7 +4,7 @@
 
 Medication/reference entities come first; future patient/clinical entities remain below. This is a logical normalized model, not a committed Appwrite physical schema. Required fields have no question mark; optional/missing source fields use `?` and explicit unavailable states in UI. IDs are stable opaque strings; source IDs and canonical IDs are distinct. Each published reference row belongs to an immutable dataset generation.
 
-Keep domain types independent of React, Dexie and Appwrite SDK types. See [MEDICATION_DATA.md](MEDICATION_DATA.md) and [INTERACTIONS.md](INTERACTIONS.md).
+Keep domain types independent of SwiftUI, on-device persistence and Appwrite SDK types. See [MEDICATION_DATA.md](MEDICATION_DATA.md) and [INTERACTIONS.md](INTERACTIONS.md).
 
 ## MedicationProduct
 
@@ -299,7 +299,7 @@ No clinical conclusion can be stronger than the stated source coverage. Pin one 
 
 ## Future clinical/patient models — retained, not MVP
 
-The following original model fields are preserved. Identity is optional; phase 5 requires privacy/security/intended-use approval before even local patient functionality, and a separate backend-hosting gate before identifiable upload. IndexedDB is not inherently encrypted. FHIR-awareness and licensed terminology mapping remain future goals.
+The following original model fields are preserved. Identity is optional; phase 5 requires privacy/security/intended-use approval before even local patient functionality, and a separate backend-hosting gate before identifiable upload. Do not assume native storage is adequately protected without explicit data-protection and key-management verification. FHIR-awareness and licensed terminology mapping remain future goals.
 
 ### PatientCase
 

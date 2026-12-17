@@ -1,42 +1,17 @@
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   appwriteConfigPaths,
   listFiles,
   readTextFile,
-  repositoryRoot,
 } from './support/appwrite-config';
 import { findCredentialShape } from './support/secret-scan';
 
-async function directoryExists(relativePath: string): Promise<boolean> {
-  try {
-    return (await stat(join(repositoryRoot, relativePath))).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-const bundleSourceTargets = [
-  'apps/web/pwa',
-  'apps/web/src',
+const scanTargets = [
+  'infra/appwrite',
+  'apps/ios/InterMEDApp',
+  'apps/ios/Sources',
   'packages/data-access/src',
   'packages/domain/src',
-];
-
-const hasBuiltBundle = await directoryExists('apps/web/dist');
-
-/**
- * Deterministic scan targets: the Appwrite configuration as code (including the
- * importer stub and its documentation), the public environment example and the
- * frontend bundle inputs. The built bundle in apps/web/dist is added whenever it
- * exists, so build output is covered without a nondeterministic build step.
- */
-const scanTargets: readonly string[] = [
-  'infra/appwrite',
-  'apps/web/.env.example',
-  ...bundleSourceTargets,
-  ...(hasBuiltBundle ? ['apps/web/dist'] : []),
 ];
 
 const scannedFiles = (
@@ -200,15 +175,7 @@ describe('secret scan', () => {
     expect(scannedFiles.length).toBeGreaterThan(3);
     expect(scannedFiles).toContain(appwriteConfigPaths.development);
     expect(scannedFiles).toContain(appwriteConfigPaths.production);
-    expect(scannedFiles).toContain('apps/web/.env.example');
-  });
-
-  it('scans the built frontend bundle whenever it exists', () => {
-    const bundleFiles = scannedFiles.filter((path) =>
-      path.startsWith('apps/web/dist/'),
-    );
-    if (hasBuiltBundle) expect(bundleFiles.length).toBeGreaterThan(0);
-    else expect(bundleFiles).toEqual([]);
+    expect(scannedFiles).toContain('apps/ios/InterMEDApp/InterMEDApp.swift');
   });
 
   it('finds no credential-shaped strings in the scanned files', async () => {
@@ -220,15 +187,5 @@ describe('secret scan', () => {
         );
       expect(findCredentialShape(source, { npmLockfile }), path).toBeNull();
     }
-  });
-
-  it('keeps the public environment example free of key material', async () => {
-    const source = await readTextFile('apps/web/.env.example');
-    const assignments = source
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line && !line.startsWith('#'))
-      .map((line) => line.split('=')[0] ?? '');
-    for (const key of assignments) expect(key.startsWith('VITE_')).toBe(true);
   });
 });

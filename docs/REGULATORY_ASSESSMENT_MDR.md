@@ -27,7 +27,7 @@ For InterMED, phrases such as clinical decision support, checking a patient's re
 
 Apply **Figure 1 and its accompanying steps, section 3.3, pp.12–13** (document page labels) to each function and its dependencies:
 
-1. Is the product software as defined in the guidance? InterMED's PWA is software.
+1. Is the product software as defined in the guidance? The InterMED native iOS app is software.
 2. Is it an Annex XVI device, an accessory, or software driving/influencing a medical device? If so, follow that regulatory route. No such purpose is established for these functions; verify it before excluding this branch.
 3. Does it act on data beyond storage, archival, communication, simple search or lossless compression? Unaltered reference retrieval may stop here; calculations and clinical interpretation require further assessment.
 4. Is the action for individual patients' benefit? Generic literature/teaching may stop here; a clinician's selected regimen or patient measurements may satisfy this step without a named patient record.

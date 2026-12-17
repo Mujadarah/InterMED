@@ -39,6 +39,6 @@ RegulatoryDocument records track source URL/type/language/version/date and cache
 
 ## Dataset lifecycle
 
-DatasetVersion distinguishes upstream publication date from InterMED import/publication time. Show version, source, coverage and age. Favorites/recent searches reference stable product IDs; deleted/renamed products need tombstones/status, never silent substitution. [PWA_OFFLINE.md](PWA_OFFLINE.md) specifies atomic client activation and recovery.
+DatasetVersion distinguishes upstream publication date from InterMED import/publication time. Show version, source, coverage and age. Favorites/recent searches reference stable product IDs; deleted/renamed products need tombstones/status, never silent substitution. [OFFLINE.md](OFFLINE.md) specifies atomic client activation and recovery.
 
 See [DATA_MODEL.md](DATA_MODEL.md), [INTERACTIONS.md](INTERACTIONS.md) and [TESTING.md](TESTING.md) for entities, ingredient-level checking and verification.

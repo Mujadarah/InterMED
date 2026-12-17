@@ -107,14 +107,14 @@ describe('pre-commit helpers', () => {
     const staged = [
       'README.md',
       'package.json',
-      'apps/web/src/App.tsx',
+      'apps/ios/scripts/example.ts',
       'packages/domain/src/index.ts',
       'scripts/pre-commit.mjs',
       'scripts/helper.js',
       '.githooks/pre-commit',
     ];
     expect(filterEslintFiles(staged)).toEqual([
-      'apps/web/src/App.tsx',
+      'apps/ios/scripts/example.ts',
       'packages/domain/src/index.ts',
       'scripts/pre-commit.mjs',
       'scripts/helper.js',
@@ -125,7 +125,7 @@ describe('pre-commit helpers', () => {
     expect(shouldRunBoundaryCheck(['README.md', 'CONTRIBUTING.md'])).toBe(
       false,
     );
-    expect(shouldRunBoundaryCheck(['apps/web/src/App.tsx'])).toBe(true);
+    expect(shouldRunBoundaryCheck(['apps/ios/scripts/example.ts'])).toBe(true);
     expect(shouldRunBoundaryCheck(['packages/domain/src/index.ts'])).toBe(true);
     expect(shouldRunBoundaryCheck(['scripts/check-boundaries.mjs'])).toBe(true);
   });
@@ -148,7 +148,7 @@ describe('pre-commit helpers', () => {
     const calls: Array<{ label: string; args: string[] }> = [];
     const result = runPreCommit({
       repoRoot: repositoryRoot,
-      stagedFiles: ['apps/web/src/App.tsx', 'README.md'],
+      stagedFiles: ['apps/ios/scripts/example.ts', 'README.md'],
       runCommand: (label, _command, args) => {
         calls.push({ label, args });
         return 0;
@@ -188,7 +188,7 @@ describe('pre-commit helpers', () => {
     const errors: string[] = [];
     const result = runPreCommit({
       repoRoot: repositoryRoot,
-      stagedFiles: ['apps/web/src/App.tsx'],
+      stagedFiles: ['apps/ios/scripts/example.ts'],
       runCommand: (label) => {
         calls.push(label);
         return label === 'ESLint' ? 1 : 0;
@@ -205,7 +205,7 @@ describe('pre-commit helpers', () => {
     const errors: string[] = [];
     const result = runPreCommit({
       repoRoot: repositoryRoot,
-      stagedFiles: ['apps/web/src/App.tsx'],
+      stagedFiles: ['apps/ios/scripts/example.ts'],
       materializeIndex: () => {},
       runCommand: (label) => {
         calls.push(label);
@@ -231,7 +231,7 @@ describe('pre-commit helpers', () => {
       'assets/large.png',
       'packages/domain/package.json',
       'packages/domain/src/rule.ts',
-      'apps/web/src/App.tsx',
+      'apps/ios/scripts/example.ts',
     ];
     expect(selectSnapshotPaths(tracked, ['docs/note.md'])).toEqual([
       'docs/note.md',
@@ -240,8 +240,10 @@ describe('pre-commit helpers', () => {
       'package.json',
       'eslint.config.mjs',
     ]);
-    expect(selectSnapshotPaths(tracked, ['apps/web/src/App.tsx'])).toEqual([
-      'apps/web/src/App.tsx',
+    expect(
+      selectSnapshotPaths(tracked, ['apps/ios/scripts/example.ts']),
+    ).toEqual([
+      'apps/ios/scripts/example.ts',
       '.prettierrc.json',
       '.prettierignore',
       'package.json',

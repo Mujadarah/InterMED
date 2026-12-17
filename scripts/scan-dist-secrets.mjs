@@ -1,16 +1,7 @@
 #!/usr/bin/env node
 /**
- * Required post-build credential-shape scan of the frontend build output.
- *
- * `npm run test` runs before `npm run build`, so on a fresh checkout its
- * opportunistic scan of `apps/web/dist` is skipped. This script closes that gap:
- * `npm run check` runs it right after the build and it fails when the build
- * output is missing instead of silently skipping. It reuses the detector of
- * `tests/support/secret-scan.ts` and reports file names and pattern labels
- * only — never the matched text.
- *
- * Usage: `node scripts/scan-dist-secrets.mjs [directory]`. The optional
- * directory exists for the offline tests and defaults to `apps/web/dist`.
+ * Scan native sources or a specified staged importer directory.
+ * Report file names and pattern labels only.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join, relative, resolve } from 'node:path';
@@ -61,7 +52,7 @@ export function scanDirectory(directory) {
 
 function runCli() {
   const target = resolve(
-    process.argv[2] ?? join(repositoryRoot, 'apps/web/dist'),
+    process.argv[2] ?? join(repositoryRoot, 'apps/ios/Sources'),
   );
   let isDirectory = false;
   try {
@@ -72,7 +63,7 @@ function runCli() {
   if (!isDirectory) {
     console.error(
       `scan-dist-secrets: required build output is missing: ${target}\n` +
-        'This scan runs after `npm run build` and fails instead of skipping.',
+        'A missing scan target is an error.',
     );
     process.exit(1);
   }

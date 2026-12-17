@@ -248,33 +248,8 @@ describe.each([
       }
     });
 
-    it('documents SPA fallback and monorepo build settings on the site', () => {
-      expect(config.sites ?? [], label).toHaveLength(1);
-      const site = config.sites?.[0];
-      if (!site) throw new Error(`${label}: missing site resource`);
-      expect(site.fallbackFile, label).toBe('index.html');
-      expect(site.adapter, label).toBe('static');
-      expect(site.framework, label).toBe('other');
-      expect(site.buildRuntime, label).toBe('node-22');
-      expect(site.enabled, label).toBe(true);
-      expect(site.logging, label).toBe(true);
-
-      expect(site.path, label).toBe('../..');
-      expect(site.installCommand, label).toBe(
-        'node infra/appwrite/pinned-toolchain.mjs install',
-      );
-      expect(site.buildCommand, label).toBe(
-        'node infra/appwrite/pinned-toolchain.mjs build',
-      );
-      expect(site.outputDirectory, label).toBe('./apps/web/dist');
-
-      if (label === 'development') {
-        expect(site.$id, label).toBe('intermed-web-dev');
-        expect(site.name, label).toBe('InterMED web (development)');
-      } else {
-        expect(site.$id, label).toBe('intermed-web-prod');
-        expect(site.name, label).toBe('InterMED web (production)');
-      }
+    it('does not provision client hosting', () => {
+      expect(config.sites ?? []).toHaveLength(0);
     });
 
     it('never references the existing Milestone 2 test project or site', () => {
@@ -386,11 +361,7 @@ it('isolates development and production projects from each other', () => {
   expect(production.projectId).toBe('intermed-prod');
 });
 
-const ENVIRONMENT_PARITY_ALLOWLIST = new Set([
-  'projectId',
-  'sites[0].$id',
-  'sites[0].name',
-]);
+const ENVIRONMENT_PARITY_ALLOWLIST = new Set(['projectId']);
 
 function collectParityMismatches(
   devValue: unknown,
@@ -454,25 +425,7 @@ describe('Appwrite development-to-production structural parity', () => {
     expect(collectParityMismatches(development, production)).toEqual([]);
   });
 
-  it('fails when installCommand, buildCommand, commands, or ignore diverges', () => {
-    const mutatedInstall = structuredClone(production) as Record<
-      string,
-      unknown
-    >;
-    (
-      mutatedInstall.sites as Array<Record<string, unknown>>
-    )[0]!.installCommand = 'npm ci --prefix ../.. --no-fund';
-    expect(collectParityMismatches(development, mutatedInstall)).toContain(
-      'sites[0].installCommand',
-    );
-
-    const mutatedBuild = structuredClone(production) as Record<string, unknown>;
-    (mutatedBuild.sites as Array<Record<string, unknown>>)[0]!.buildCommand =
-      'npm run build';
-    expect(collectParityMismatches(development, mutatedBuild)).toContain(
-      'sites[0].buildCommand',
-    );
-
+  it('fails when function commands diverge', () => {
     const mutatedCommands = structuredClone(production) as Record<
       string,
       unknown
@@ -481,15 +434,6 @@ describe('Appwrite development-to-production structural parity', () => {
       'npm install --omit=dev';
     expect(collectParityMismatches(development, mutatedCommands)).toContain(
       'functions[0].commands',
-    );
-
-    const mutatedIgnore = structuredClone(production) as Record<
-      string,
-      unknown
-    >;
-    delete (mutatedIgnore.sites as Array<Record<string, unknown>>)[0]!.ignore;
-    expect(collectParityMismatches(development, mutatedIgnore)).toContain(
-      'sites[0].ignore',
     );
   });
 });

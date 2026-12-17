@@ -3,15 +3,7 @@
   "compilerOptions": {
     "allowJs": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "jsx": "react-jsx",
-    "types": ["vite/client", "node", "@testing-library/jest-dom"]
+    "types": ["node"]
   },
-  "include": [
-    "apps",
-    "packages",
-    "tests",
-    "scripts",
-    "vitest.config.ts",
-    "playwright.config.ts"
-  ]
+  "include": ["packages", "tests", "scripts", "vitest.config.ts"]
 }

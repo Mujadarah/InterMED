@@ -1,0 +1,318 @@
+import Foundation
+import InterMEDCore
+import Observation
+
+@MainActor
+@Observable
+final class NativeReferenceState {
+    private(set) var preferences = LocalPreferences()
+    private(set) var snapshot: NativeCatalogueSnapshot?
+    private(set) var results: CatalogueSearchResults?
+    private(set) var isSearching = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    private(set) var canSavePreferences = false
+    var showsPreferencesError = false
+    private(set) var hasCatalogueGrant = false
+    private(set) var catalogueIsUpdating = false
+    private(set) var catalogueProblem = false
+    private(set) var localDataIsClearing = false
+    var showsClearError = false
+    private var officialSnapshot: NativeCatalogueSnapshot?
+    private var isDemoSelected = false
+    private var didOpenOfficial = false
+
+    private let runtime = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first.map { NativeCatalogueRuntime(directory: $0.appendingPathComponent("InterMEDCatalogue", isDirectory: true)) }
+
+
+    private let store: LocalPreferencesStore? = {
+        #if DEBUG
+        // Keep UI tests isolated without permitting an arbitrary file path or
+        // adding a launch override to Release builds.
+        if let value = ProcessInfo.processInfo.environment["INTERMED_TEST_PREFERENCES_ID"],
+           let id = UUID(uuidString: value) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InterMEDUITest-" + id.uuidString, isDirectory: true)
+            return LocalPreferencesStore(directory: directory)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first.map { LocalPreferencesStore(directory: $0.appendingPathComponent("InterMEDNative", isDirectory: true)) }
+    }()
+    private var didOpen = false
+
+    func openPreferences() {
+        guard !didOpen else { return }
+        didOpen = true
+        guard let store else {
+            showsPreferencesError = true
+            return
+        }
+        do {
+            preferences = try store.load()
+            canSavePreferences = true
+        } catch {
+            // Never replace an unreadable file or assert that it was empty.
+            showsPreferencesError = true
+        }
+    }
+
+    func openOfficial(query: String) async {
+        guard !didOpenOfficial, let runtime else { return }
+        didOpenOfficial = true
+        hasCatalogueGrant = await runtime.hasCurrentGrant
+        do {
+            officialSnapshot = try await runtime.current().map(NativeCatalogueSnapshot.init)
+            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
+        } catch { catalogueProblem = true }
+    }
+
+    func refreshOfficial(query: String) async {
+        guard let runtime, !catalogueIsUpdating else { return }
+        catalogueIsUpdating = true
+        catalogueProblem = false
+        defer { catalogueIsUpdating = false }
+        do {
+            officialSnapshot = try await runtime.update().map(NativeCatalogueSnapshot.init)
+            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
+        } catch { catalogueProblem = true }
+        hasCatalogueGrant = await runtime.hasCurrentGrant
+        if !hasCatalogueGrant {
+            officialSnapshot = nil
+            if !isDemoSelected { snapshot = nil; cancelSearch() }
+        }
+    }
+
+    var activeOfficialCatalogue: NativeApprovedCatalogue? {
+        guard let approved = officialSnapshot?.approved, approved.validUntil > .now else { return nil }
+        return approved
+    }
+
+    var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
+
+    func clearExpiredCatalogue() async {
+        guard let deadline = catalogueDeadline, deadline <= .now else { return }
+        officialSnapshot = nil
+        if !isDemoSelected { snapshot = nil; cancelSearch() }
+        if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
+    }
+
+    func showDemo() {
+        isDemoSelected = true
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.testTwins
+            return
+        }
+        #endif
+        snapshot = NativeCatalogueSnapshot.demo
+    }
+
+    func hideDemo(query: String) {
+        isDemoSelected = false
+        snapshot = officialSnapshot
+        search(query)
+    }
+
+    func search(_ query: String) {
+        cancelSearch()
+        guard let snapshot, !CatalogueSearchIndex.normalize(query).isEmpty else { return }
+        isSearching = true
+        searchTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(65)) }
+            catch { return }
+            let worker = Task.detached(priority: .userInitiated) { snapshot.search(query) }
+            let outcome = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.results = outcome
+            self.isSearching = false
+        }
+    }
+
+    private func cancelSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        results = nil
+        isSearching = false
+    }
+
+    func recordOpenedSearch(_ query: String) {
+        persist { $0.recordOpenedSearch(query, at: .now) }
+    }
+
+    func setFavorite(_ medicine: NativeMedicine, saved: Bool) {
+        persist { $0.setFavorite(productID: medicine.id, commercialName: medicine.name, saved: saved) }
+    }
+
+    func removeFavorite(_ favorite: NativeFavorite) {
+        persist { $0.setFavorite(productID: favorite.productID, commercialName: favorite.commercialName, saved: false) }
+    }
+
+    func restoreFavorites(_ preview: NativeFavoritesRestorePreview) -> NativeFavoritesRestorePreview.RestoreResult? {
+        let result = preview.restore(into: preferences)
+        return persist { $0 = result.preferences } ? result : nil
+    }
+
+    func clearRecents() {
+        persist { $0.clearRecents() }
+    }
+
+    func clearLocalData() async -> Bool {
+        guard canSavePreferences, !catalogueIsUpdating, !localDataIsClearing, let store else { return false }
+        localDataIsClearing = true
+        defer { localDataIsClearing = false }
+        // Remove the view even if the operation only partially completes.
+        isDemoSelected = false
+        snapshot = nil
+        officialSnapshot = nil
+        cancelSearch()
+        do {
+            try await runtime?.clearLocalCatalogue()
+            let empty = LocalPreferences()
+            try store.save(empty)
+            preferences = empty
+            catalogueProblem = false
+            return true
+        } catch {
+            showsClearError = true
+            return false
+        }
+    }
+
+    @discardableResult
+    private func persist(_ mutate: (inout LocalPreferences) -> Void) -> Bool {
+        guard canSavePreferences, !localDataIsClearing, let store else { return false }
+        var candidate = preferences
+        mutate(&candidate)
+        do {
+            try store.save(candidate)
+            preferences = candidate
+            return true
+        } catch {
+            showsPreferencesError = true
+            return false
+        }
+    }
+}
+
+struct NativeMedicine: Identifiable, Sendable {
+    let id: String
+    let name: String
+    let ingredient: String?
+    let strength: String?
+    let form: String?
+    let cim: String?
+    let atc: String?
+    let manufacturer: String?
+    var sourceLabel: String? = nil
+    var sourceVersion: String? = nil
+    var sourceRecord: String? = nil
+    var fieldState: [String: CatalogueDisplayField] = [:]
+    var status: String? = nil
+    var linkedIngredients: [CatalogueIngredientDetail] = []
+    var regulatoryDocuments: [CatalogueRegulatoryDocumentDetail] = []
+
+    var rowIdentity: CatalogueProductIdentity { .init(id) }
+
+    var rowDescription: String? {
+        let values = [ingredient, strength, form].compactMap { $0 }
+        return values.isEmpty ? nil : values.joined(separator: " · ")
+    }
+
+    var searchRecord: CatalogueSearchRecord {
+        CatalogueSearchRecord(productID: id, commercialName: name,
+                              searchText: [ingredient, manufacturer].compactMap { $0 },
+                              searchCodes: [cim, atc].compactMap { $0 })
+    }
+}
+
+/// The demonstration is compiled separately from any approved local catalogue.
+struct NativeCatalogueSnapshot: Sendable {
+    let version: String
+    let approved: NativeApprovedCatalogue?
+    private let demoIndex: CatalogueSearchIndex?
+    private let medicines: [CatalogueProductIdentity: NativeMedicine]
+
+    var isDemo: Bool { approved == nil }
+
+    init(version: String, medicines: [NativeMedicine]) throws {
+        self.version = version
+        approved = nil
+        demoIndex = try CatalogueSearchIndex(medicines.map(\.searchRecord))
+        self.medicines = Dictionary(uniqueKeysWithValues: medicines.map { ($0.rowIdentity, $0) })
+    }
+
+    init(_ approved: NativeApprovedCatalogue) {
+        version = approved.manifest.version
+        self.approved = approved
+        demoIndex = nil
+        medicines = [:]
+    }
+
+    func search(_ query: String) -> CatalogueSearchResults? {
+        approved?.search(query) ?? demoIndex?.search(query)
+    }
+
+    func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
+        if let approved { return approved.favoriteAvailability(id) }
+        return medicines[.init(id)] == nil ? .notCheckable : .available
+    }
+
+    func medicine(_ id: String) -> NativeMedicine? {
+        guard let item = approved?.medicine(id) else { return medicines[.init(id)] }
+        return NativeMedicine(
+            id: item.id, name: item.name, ingredient: item.originalDCI.value, strength: item.strength.value,
+            form: item.form.value, cim: item.cim.value, atc: item.atcCodes.isEmpty ? nil : item.atcCodes.joined(separator: ", "),
+            manufacturer: item.manufacturers.isEmpty ? nil : item.manufacturers.joined(separator: ", "),
+            sourceLabel: item.sourceName, sourceVersion: item.sourceVersion, sourceRecord: item.sourceRecordKey,
+            fieldState: [
+                "ingredient": item.originalDCI, "strength": item.strength, "form": item.form, "cim": item.cim,
+                "route": item.route, "pack": item.pack, "authorizationNumber": item.authorizationNumber,
+                "authorizationDate": item.authorizationDate, "authorizationStatus": item.authorizationStatus,
+                "authorizationHolder": item.authorizationHolder
+            ],
+            status: item.status, linkedIngredients: item.linkedIngredients,
+            regulatoryDocuments: item.regulatoryDocuments
+        )
+    }
+
+    #if DEBUG
+    static let testTwins = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines:
+        ["A", "B"].map { suffix in
+            NativeMedicine(id: "test-twin-" + suffix, name: "Dublivol",
+                           ingredient: "Dublivolină", strength: "10 unități fictive",
+                           form: "Comprimat demonstrativ", cim: nil, atc: nil,
+                           manufacturer: "Producător fictiv " + suffix, sourceRecord: "FICT-" + suffix,
+                           linkedIngredients: suffix == "A" ? [
+                            .init(id: "test-composition-A", sourceText: "Ingredient ficțional exact",
+                                  mapping: .unresolved, preferredName: "Denumire candidată fictivă",
+                                  dci: .present("DCI candidat nesigur"), strength: .present("1,000 mg"),
+                                  qualityNotes: [.ambiguousDecimal])
+                           ] : [],
+                           regulatoryDocuments: suffix == "A" ? [
+                            .init(id: "test-document-A", type: "PIL", title: .present("Prospect fictiv"),
+                                  language: .present("ro"), version: .missing, publishedAt: .missing,
+                                  retrievedAt: .missing, lastCheckedAt: "2026-01-02T12:00:00Z",
+                                  sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
+                           ] : [])
+        }
+    )
+    #endif
+
+    static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
+        NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",
+                       strength: "50 unități fictive", form: "Comprimat demonstrativ",
+                       cim: "FICT-CIM-001", atc: nil, manufacturer: "Producător fictiv"),
+        NativeMedicine(id: "demo-sirex-20", name: "Șirex 20", ingredient: "Șirexină",
+                       strength: "20 unități fictive", form: "Capsulă demonstrativă",
+                       cim: "FICT-CIM-002", atc: nil, manufacturer: nil),
+        NativeMedicine(id: "demo-sirex-40", name: "Șirex 40", ingredient: "Șirexină",
+                       strength: "40 unități fictive", form: "Capsulă demonstrativă",
+                       cim: "FICT-CIM-003", atc: nil, manufacturer: nil)
+    ])
+}

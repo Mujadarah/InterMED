@@ -2,13 +2,13 @@
 
 ## Ordering and release boundaries
 
-The medication/reference and interaction PWA comes first. No patient notebook, OCR or AI prerequisite is allowed to delay that foundation. All phases remain subject to clinical safety, rights, privacy/security and intended-use review.
+The medication/reference and interaction iOS app comes first. No patient notebook, OCR or AI prerequisite is allowed to delay that foundation. All phases remain subject to clinical safety, rights, privacy/security and intended-use review.
 
 Milestones 1–10 build the medication/interaction core sequentially. Applicable hardening checks listed in milestone 12 are also progressive release gates throughout those milestones, not permission to skip milestones. A first clinical reference/interaction release needs those checks and approved sources; calculators follow in milestone 11, then milestone 12 repeats/completes hardening for the expanded rollout. A mock-provider demo is not the clinically usable MVP.
 
 | Phase | Focus | Build relation / exit gate |
 | --- | --- | --- |
-| 0 | Web/PWA foundation | Milestones 1–3; build, offline shell and safe Appwrite infrastructure |
+| 0 | native iOS foundation | Milestones 1–3; build, offline shell and safe Appwrite infrastructure |
 | 1 | Romanian medication reference | Milestones 4–8; permitted source, validated importer/local datasets/search/favorites |
 | 2 | Structured drug interactions | Milestones 9–10; approved provider, coverage/provenance and clinical validation |
 | 3 | Clinical calculators shortly afterward | Milestone 11; per-formula source/version/units/tests/review |
@@ -23,17 +23,17 @@ Milestones 1–10 build the medication/interaction core sequentially. Applicable
 | 11+ | Specialties, organizations, interoperability | Separate validated module/organization specifications |
 | Production/regulatory evolution | Intended-use and operational maturity | Review before every public clinical expansion, not only at the end |
 
-## Phase 0 — Web/PWA foundation
+## Phase 0 — native iOS foundation
 
-React + TypeScript + Vite; small bundle; modules/injected providers; Vitest/component/browser test foundations; CI; design/accessibility foundations. Add manifest/icons/standalone shell, HTTPS/service worker, offline fallback and safe-area/tablet/desktop layout.
+Use SwiftUI, a local Swift package, XCTest, simulator checks and native accessibility. Verify offline startup and safe-area layout.
 
-Provision Appwrite Cloud preferably Frankfurt/EU, Sites/GitHub deployment, environments, least-privilege Functions/database/Storage and Dexie persistence foundation. Record the database/configuration and service-worker choices. Backend infrastructure is now; no mandatory account.
+Keep Appwrite environments and least-privilege Functions, database and Storage separate from the native client. Do not require an account.
 
 ## Phase 1 — Romanian medication reference
 
 ANMDMR source strategy and rights review; normalized commercial products/ingredients/combination joins, CIM/ATC/form/manufacturer/holder, regulatory documents and source versions. Build validated ingestion with quarantine/diff/completeness checks and rollback.
 
-Download compatible versioned compact datasets into IndexedDB/Dexie; search locally, view details/unavailable fields/RCP/prospect links, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation.
+Download compatible versioned compact datasets into protected device storage; search locally, view details/unavailable fields/RCP/prospect links, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation.
 
 ## Phase 2 — Drug interactions
 
@@ -49,7 +49,7 @@ Modular versioned framework; formula-specific validation for selected BMI/BSA/Cr
 
 Test offline/install/update/eviction/rollback, real iPhone/iPad Safari, Windows Chrome/Edge, Android Chrome and desktop macOS/Linux, accessibility, secure headers/permissions/secrets, source rights, clinical provenance and incident/recovery procedures.
 
-Use synthetic-data internal clinician evaluation first. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is a PWA pilot; real clinical use needs applicable validation/intended-use approval.
+Use synthetic-data internal clinician evaluation first. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is an iOS pilot; real clinical use needs applicable validation/intended-use approval.
 
 ## Phase 4 — Clinician workspace
 
@@ -59,7 +59,7 @@ Optional accounts with a concrete benefit: synchronized preferences/favorites, s
 
 Preserve generated ID, optional alias/name/surname/DOB/age/national ID/file/admission/ward/bed, case search/archive/delete, encounters, symptoms/examination, diagnoses/allergies, procedures, medication lists and timeline.
 
-Before local health-data storage approve browser-specific encryption/key recovery, XSS/device risks, permissions and retention/export/deletion. Before identifiable backend hosting separately approve legal/compliance/processor/operational design. Appwrite availability is not authorization to upload patient information.
+Before local health-data storage approve iOS encryption/key recovery, device risks, permissions and retention/export/deletion. Before identifiable backend hosting separately approve legal/compliance/processor/operational design. Appwrite availability is not authorization to upload patient information.
 
 ## Phase 6 — Labs and longitudinal trends
 
@@ -67,7 +67,7 @@ Vitals/history, laboratory units/timestamps, baseline/current/peak/nadir/slope, 
 
 ## Phase 7 — Photo/OCR
 
-Camera/files capture within browser capabilities; labs/BP/medication packages/charts, radiology/pathology/discharge/consultation/operative notes. Extraction proposes fields; clinician edits/confirms before persistence. Preserve original provenance, configurable image retention and ambiguity.
+Camera/files capture within iOS capabilities; labs/BP/medication packages/charts, radiology/pathology/discharge/consultation/operative notes. Extraction proposes fields; clinician edits/confirms before persistence. Preserve original provenance, configurable image retention and ambiguity.
 
 ## Phase 8 — Pathways and evidence
 
@@ -87,7 +87,7 @@ Portable encrypted export/import and individual case export; recovery/rollback t
 
 Oncology (colorectal, gastric/upper GI, HPB, pancreatic), broader surgery/perioperative/emergency workflows, ICU/internal medicine/infectious diseases/cardiology/vascular specialties. Retain TNM/stage/biomarkers, pathology and evidence-backed treatment sequencing/MDT review.
 
-Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. Native application development is cancelled; iPhone/iPad access remains through Safari/PWA.
+Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. Follow the [native acceptance gates](NATIVE_IOS.md).
 
 ## Production/regulatory gate
 
