@@ -231,9 +231,14 @@ final class InterMEDUITests: XCTestCase {
         replace.tap()
         let replacementSelected = app.buttons["interaction-product-Mapare neconfirmată (exemplu fictiv)"]
         for _ in 0..<4 where !replacementSelected.isHittable { app.swipeDown() }
-        XCTAssertTrue(replacementSelected.exists)
-        XCTAssertTrue(replacementSelected.isSelected)
-        XCTAssertFalse(second.isSelected)
+        XCTAssertTrue(replacementSelected.isHittable)
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Selectat"),
+                                                  object: replacementSelected)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed,
+                       "Replacement must expose the new selection; current value: \(String(describing: replacementSelected.value))")
+        for _ in 0..<4 where !second.isHittable { app.swipeDown() }
+        XCTAssertTrue(second.isHittable)
+        XCTAssertEqual(second.value as? String, "Neselectat")
         // The previous two-source evidence must disappear before any re-check.
         XCTAssertFalse(differingBands.exists)
         for _ in 0..<4 where !check.isHittable { app.swipeUp() }

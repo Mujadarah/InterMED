@@ -44,6 +44,7 @@ struct DevelopmentInteractionsView: View {
                                 .contentShape(Rectangle())
                         }
                         .accessibilityAddTraits(products.contains(product) ? .isSelected : [])
+                        .accessibilityValue(products.contains(product) ? Text("Selectat") : Text("Neselectat"))
                         .accessibilityIdentifier("interaction-product-" + product.rawValue)
                     }
                     Button {
