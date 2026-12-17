@@ -36,7 +36,7 @@ body:
     id: version
     attributes:
       label: Version or commit
-      placeholder: App/commit, schema, medication/interaction dataset and service-worker versions if applicable
+      placeholder: App/commit, schema, medication/interaction dataset versions if applicable
   - type: input
     id: environment
     attributes:
