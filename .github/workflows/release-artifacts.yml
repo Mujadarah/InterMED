@@ -120,7 +120,6 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-
   attest-and-publish:
     name: Attest and publish release artifacts
     needs: [build-and-package]

@@ -150,7 +150,7 @@ public struct ShellTestCatalogueTransport: Sendable {
     private func rowsRequest(_ table: String, _ queries: [ServerQuery]) throws -> URLRequest {
         let pairs = try queries.enumerated().map { index, query in
             let json = String(decoding: try JSONEncoder().encode(query), as: UTF8.self)
-            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+            let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" + "abcdefghijklmnopqrstuvwxyz" + "0123456789-._~")
             guard let value = json.addingPercentEncoding(withAllowedCharacters: allowed)
             else { throw CatalogueTransportError.invalidResponse }
             return "queries%5B" + String(index) + "%5D=" + value

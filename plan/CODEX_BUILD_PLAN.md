@@ -2,12 +2,12 @@
 
 ## Status and global rules
 
-This file orders future implementation; the current revision is documentation-only. Do not scaffold the application as part of this revision.
+Use the native iOS acceptance criteria alongside the clinical and data requirements below.
 
 1. Read every repository Markdown file before code changes. REQUIREMENTS controls product scope, ARCHITECTURE controls architecture and CLINICAL_SAFETY is non-negotiable.
 2. Implement milestones sequentially in small reviewable commits. Do not start the next milestone until its acceptance evidence is recorded. On document conflict, failed gate or required new authority, stop and report.
-3. PWA is canonical: React + TypeScript + Vite; Appwrite Cloud infrastructure starts in milestone 3. Do not require accounts for the medication MVP.
-4. Keep domain rules independent of React, browser persistence and vendor SDKs; use injected contracts/mock providers.
+3. Build exclusively in Swift and SwiftUI. Keep Appwrite behind data contracts and require no account for reference workflows.
+4. Keep domain rules independent of SwiftUI, device persistence and vendor SDKs; use injected contracts/mock providers.
 5. Use test-first work for behavior changes: record failing test, minimal implementation, passing test and refactor verification. Do not claim tests/build/deployment passed without running the relevant check.
 6. Version schemas, datasets, mapping rules, formulas and evidence separately; test migrations and recovery before upgrades.
 7. No invented clinical facts, thresholds, doses, interactions, mappings or citations. Clinical-content changes require source/rights/reviewer/version/test metadata.
@@ -22,23 +22,17 @@ Milestones 1–10 form the medication/interaction core. Security, device/offline
 
 Synthetic-only development may proceed while source rights are unresolved. Real-source ingestion/publication and a clinical interaction feature remain blocked at their rights/content gates; a mock demo cannot satisfy the clinical MVP gate.
 
-## Milestone 1 — Repository/web bootstrap
+## Milestone 1 — Native foundation
 
-Tasks: create React/TypeScript/Vite app; establish proposed modules/packages and public boundaries; dependency injection/configuration; React Router/validation foundations; lockfile, formatting/linting, type checks, unit/component/browser test framework and CI. Document safe environment placeholders and contributor mock mode.
+Build the Swift package, Xcode project and SwiftUI navigation. Verify unsigned Debug and Release builds with synthetic data and no credentials.
 
-Acceptance: reproducible install/build; app launches; type/lint/unit smoke checks run; CI verifies same commands; domain package has no React/browser/Appwrite imports; contributors run without cloud keys/proprietary data. Record commands/results, not aspirational badges.
+## Milestone 2 — Offline startup
 
-## Milestone 2 — PWA shell
-
-Tasks: manifest.webmanifest, normal/maskable icons (clearly temporary if placeholders), standalone metadata, scoped service worker and shell cache; offline fallback; update prompt; responsive touch/keyboard layouts, safe areas and tablet/desktop support.
-
-Acceptance: HTTPS installed/tab shell launches on target-browser smoke matrix; post-load offline startup works; first-offline visit is honest; manifest/scope/deep links are correct; new shell does not interrupt work or wipe storage; no secret/privileged data is cached. Record real-device validation needed for final release.
-
-Status: **accepted for development** by maintainer decision on 2026-10-06, based on the owner-confirmed iPhone/Windows installed, offline close/reopen and A→B update results plus the automated evidence. The remaining open gates were moved, not waived, to the milestone 12 checklist and remain required before any public clinical release. See [Milestone 2 evidence](../docs/MILESTONE_2_EVIDENCE.md#owner-acceptance-decision-2026-10-06).
+Verify native app icons, safe areas, accessible navigation, cold launch in airplane mode, first launch without data, migration and recovery. Historical client evidence does not establish iOS acceptance.
 
 ## Milestone 3 — Appwrite infrastructure
 
-Tasks: with provisioning approval, create isolated development/production configuration, preferably Frankfurt; configure Sites/GitHub branch/root/build/output/deep-link settings; injected backend client; choose normalized database product/configuration and record decision; initial private Function/Storage structures, public-read publication boundary, environment strategy and deployment/rollback pipeline.
+Tasks: with provisioning approval, create isolated development/production configuration, preferably Frankfurt; injected backend client; choose normalized database product/configuration and record decision; initial private Function/Storage structures, public-read publication boundary, environment strategy and deployment/rollback pipeline.
 
 Acceptance: authorized test deployment works with exact recorded settings; unauthenticated reader can read only approved public resources without an anonymous session; reader cannot write or execute admin importer; raw/quarantine data remain private; effective resource permissions tested; no server key in bundle/log/config. Production deployment is not implied by this acceptance.
 
@@ -60,7 +54,7 @@ Tasks: approve source retrieval/storage/transformation/publication scope first; 
 
 Acceptance: malformed/missing/duplicate/conflicting/diacritic/combination fixtures tested; partial/empty/large-drop snapshot cannot mass-remove products; retries idempotent; failed import leaves published data untouched; bundle counts/checksums/provenance verified; source rights and clinical/data reviewer approval recorded before real-data publication.
 
-## Milestone 6 — Local IndexedDB/Dexie and updates
+## Milestone 6 — Local native storage/Dexie and updates
 
 Tasks: versioned schema, catalogue/index stores, metadata and independent local preferences; immediate local reads; background version check; compatible staging/validation and atomic pointer activation; multitab coordination, rollback/retention and migrations.
 
@@ -76,7 +70,7 @@ Acceptance: no query request per keystroke when local data exist; synthetic repr
 
 Part A status: implemented and verified; the full `npm run check` passes on this branch.
 
-Part A adds offline search against one pinned active IndexedDB generation, ranked local matching for commercial/DCI/ATC/manufacturer fields, disambiguating candidate rows, accessible keyboard navigation, `/search`, and the Part B detail placeholder route. The pinned reader exposes `searchRecords()` and this extension requires no schema migration; the published dataset contract is unchanged. Red/green and final validation logs are checked in under [`npm-run-check.log`](../docs/evidence/milestone-7a-2026-10-08/npm-run-check.log). Scope decisions and performance/browser measurements are recorded in [`MILESTONE_7_EVIDENCE.md`](../docs/MILESTONE_7_EVIDENCE.md).
+Part A adds offline search against one pinned active native storage generation, ranked local matching for commercial/DCI/ATC/manufacturer fields, disambiguating candidate rows, accessible keyboard navigation, `/search`, and the Part B detail placeholder route. The pinned reader exposes `searchRecords()` and this extension requires no schema migration; the published dataset contract is unchanged. Red/green and final validation logs are checked in under [`npm-run-check.log`](../docs/evidence/milestone-7a-2026-10-08/npm-run-check.log). Scope decisions and performance/browser measurements are recorded in [`MILESTONE_7_EVIDENCE.md`](../docs/MILESTONE_7_EVIDENCE.md).
 
 Part B remains open for medication detail content, source links, and detail provenance requirements.
 
@@ -127,7 +121,7 @@ Acceptance: all applicable checks have recorded passing evidence or an explicit 
 
 Optional accounts/social login/passkeys, favorites sync, clinician notes/lists, patient/encounter/diagnosis/procedure/vitals/labs models, patient-specific dosing/allergy checks, OCR, pathways/evidence, AI, encrypted external backup, organizations/interoperability and advanced specialties require later specifications/gates in ROADMAP.
 
-Existing PWA and Appwrite implementation gates stay in force. The [separate native iOS track](NATIVE_IOS.md) adds Swift/SwiftUI feature parity without replacing the web build or approving clinical distribution.
+The [native acceptance criteria](NATIVE_IOS.md), Appwrite controls and clinical distribution gates apply.
 
 ## Evidence record per milestone
 

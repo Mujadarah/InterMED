@@ -11,9 +11,7 @@
   "tables": [
     {
       "$id": "dataset-versions",
-      "$permissions": [
-        "read(\"any\")"
-      ],
+      "$permissions": ["read(\"any\")"],
       "databaseId": "intermed-datasets",
       "name": "Dataset version manifest (public read)",
       "enabled": true,
@@ -145,39 +143,24 @@
         {
           "key": "dataset_status_publishedAt",
           "type": "key",
-          "columns": [
-            "dataset",
-            "status",
-            "publishedAt"
-          ],
-          "orders": [
-            "ASC",
-            "ASC",
-            "DESC"
-          ]
+          "columns": ["dataset", "status", "publishedAt"],
+          "orders": ["ASC", "ASC", "DESC"]
         },
         {
           "key": "dataset_version_unique",
           "type": "unique",
-          "columns": [
-            "dataset",
-            "version"
-          ]
+          "columns": ["dataset", "version"]
         },
         {
           "key": "datasetVersionId_unique",
           "type": "unique",
-          "columns": [
-            "datasetVersionId"
-          ]
+          "columns": ["datasetVersionId"]
         }
       ]
     },
     {
       "$id": "dataset-bundles",
-      "$permissions": [
-        "read(\"any\")"
-      ],
+      "$permissions": ["read(\"any\")"],
       "databaseId": "intermed-datasets",
       "name": "Dataset bundle descriptors (public read)",
       "enabled": true,
@@ -230,9 +213,7 @@
         {
           "key": "datasetVersionId_unique",
           "type": "unique",
-          "columns": [
-            "datasetVersionId"
-          ]
+          "columns": ["datasetVersionId"]
         }
       ]
     },
@@ -321,14 +302,8 @@
         {
           "key": "sourceId_startedAt",
           "type": "key",
-          "columns": [
-            "sourceId",
-            "startedAt"
-          ],
-          "orders": [
-            "ASC",
-            "DESC"
-          ]
+          "columns": ["sourceId", "startedAt"],
+          "orders": ["ASC", "DESC"]
         }
       ]
     }
@@ -372,9 +347,7 @@
     },
     {
       "$id": "published-datasets",
-      "$permissions": [
-        "read(\"any\")"
-      ],
+      "$permissions": ["read(\"any\")"],
       "fileSecurity": false,
       "name": "Published dataset bundles (public read)",
       "enabled": true,
@@ -399,10 +372,7 @@
       "events": [],
       "schedule": "",
       "timeout": 60,
-      "ignore": [
-        "node_modules",
-        ".git"
-      ],
+      "ignore": ["node_modules", ".git"],
       "scopes": [],
       "vars": []
     }

@@ -248,7 +248,9 @@ describe.each([
       }
     });
 
-    it('does not provision client hosting', () => { expect(config.sites ?? []).toHaveLength(0); });
+    it('does not provision client hosting', () => {
+      expect(config.sites ?? []).toHaveLength(0);
+    });
 
     it('never references the existing Milestone 2 test project or site', () => {
       const source = JSON.stringify(config);
@@ -435,7 +437,6 @@ describe('Appwrite development-to-production structural parity', () => {
     expect(collectParityMismatches(development, mutatedCommands)).toContain(
       'functions[0].commands',
     );
-
   });
 });
 

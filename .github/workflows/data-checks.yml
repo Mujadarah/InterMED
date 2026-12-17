@@ -76,7 +76,15 @@ jobs:
       - name: Dependency audit (fail on high or critical)
         run: npm run audit:lockfiles -- --audit-level=high
       - name: Run fast quality gates
+        id: quality
         run: npm run check:fast
+      - name: Show formatting differences after a failure
+        if: failure() && steps.quality.outcome == 'failure'
+        shell: bash
+        run: |
+          npm run format
+          git diff --stat
+          git diff -- "*.ts" "*.mjs" "*.yml" "*.json" "*.md" | sed -n '1,300p'
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'

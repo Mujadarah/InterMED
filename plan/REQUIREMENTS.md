@@ -26,13 +26,13 @@ Scope: MVP, milestones 1–2.
 
 Scope: MVP, milestone 3.
 
-10. Appwrite Cloud shall provide Sites, Functions, normalized database services and Storage from the initial infrastructure phase, preferably Frankfurt/EU.
-11. Sites shall deploy reviewed GitHub revisions with explicit branch/root/install/build/output/domain/environment configuration and tested SPA deep links.
+10. Appwrite Cloud shall provide Functions, normalized database services and Storage from the initial infrastructure phase, preferably Frankfurt/EU.
+11. Distribute native builds from reviewed revisions with verified bundle identifiers, environments and deep links.
 12. Preview/development infrastructure shall be separated from production privileges and data.
 13. Public reference access shall not require an account or an anonymous authentication session; approved public-read resources shall grant no public writes.
 14. Importer/admin functions, raw snapshots, quarantine, private logs and API keys shall not be publicly readable/executable.
 15. The final Appwrite database product, physical schema, indexes, limits, backup/restore and publication transaction model shall be decided and recorded before implementation.
-16. Server credentials shall never enter frontend bundles; browser endpoint/project identifiers shall be treated as public.
+16. Server credentials shall never enter app bundles. Native endpoint/project identifiers shall be treated as public.
 17. Realtime shall be introduced only for a demonstrated need, not as a mandatory dependency for dataset updates.
 18. The MVP shall use Appwrite Cloud infrastructure while preserving local use of downloaded data and requiring no end-user account.
 19. Appwrite Cloud shall be initial backend infrastructure behind replaceable adapters; Auth and patient hosting remain separately gated.
@@ -107,14 +107,14 @@ Scope: MVP, milestones 9–10.
 
 Scope: MVP, milestones 2 and 6.
 
-66. Local reference search/details, favorites/recent and licensed downloaded interactions shall work after a successful compatible shell/data download.
-67. Once the application shell is cached but no compatible medication reference dataset has been downloaded, the app shall show download-required/unavailable status instead of implying an empty complete catalogue. A first-ever offline visit to a never-visited origin has no cached app code, so the browser shows its own offline/network error and InterMED cannot render; the app shall not claim otherwise. (Amended by maintainer decision, 2026-10-06.)
-68. The application shall acknowledge quota, eviction, private-mode and installed-versus-tab storage differences; persistent-storage requests are best effort.
-69. Storage failures and missing datasets shall have explicit recovery paths; permanent retention and built-in IndexedDB encryption shall not be claimed.
-70. Application-shell and clinical-dataset versions shall be separate with tested compatibility; SW activation shall not interrupt unfinished work.
-71. Privileged/authenticated resources, secrets and future patient records shall not enter a broad service-worker cache.
+66. Local reference search/details, favorites/recent and licensed downloaded interactions shall work after a successful compatible dataset download.
+67. Show a download-required state on first launch without a compatible dataset, including offline.
+68. Explain storage limits, missing data and recovery.
+69. Test insufficient storage and device file protection.
+70. Version app and data separately. Updates shall preserve unfinished work.
+71. Never cache secrets, privileged responses or patient records in the catalogue.
 72. Local dataset reads shall pin one generation across a search/detail/interaction evaluation.
-73. The MVP shall keep downloaded reference datasets, favorites and recent searches locally in IndexedDB through Dexie.
+73. The MVP shall keep downloaded reference datasets, favorites and recent searches locally in protected device storage.
 74. The MVP shall not require a user account.
 75. Core functions shall remain usable offline.
 76. Reference datasets and later clinical storage shall use explicit independently versioned schemas.
@@ -144,7 +144,7 @@ Scope: MVP, milestone 8.
 90. Favorites and recent medication searches shall remain local and useful without an account.
 91. Favorites shall use stable product identifiers and show removed/unresolved status after catalogue changes; no silent medication remapping is allowed.
 92. Favorites/recent shall be retained independently from dataset replacement and supported schema migrations.
-93. Clear/delete/export and documented retention controls shall be provided; browser deletion/eviction risks shall be disclosed.
+93. Clear/delete/export and documented retention controls shall be provided; device data removal risks shall be disclosed.
 94. Cross-device favorites/preferences synchronization shall be later opt-in account functionality, not an MVP identity requirement.
 
 ## Clinical calculators
@@ -206,13 +206,13 @@ Scope: MVP security; stronger later patient-data gate.
 
 Scope: Mandatory boundaries, later modules gated.
 
-135. Domain packages shall not import React, Appwrite SDK or browser persistence types; adapters shall translate transport/vendor objects.
+135. Domain packages shall not import SwiftUI, Appwrite SDK or device persistence types; adapters shall translate transport/vendor objects.
 136. Contributor builds/tests shall run with synthetic mock providers and no proprietary dataset or cloud credentials.
 137. The app shall use a clean modular architecture.
 138. UI/presentation shall be separated from clinical/domain logic.
 139. Clinical/domain logic shall be separated from persistence.
 140. Clinical/domain logic shall be separated from network providers.
-141. Clinical rules shall not be hard-coded into React views or other presentation components.
+141. Clinical rules shall not be hard-coded into SwiftUI views or other presentation components.
 142. Storage shall be abstracted behind stable protocols/interfaces.
 143. AI providers shall be abstracted behind stable protocols/interfaces.
 144. Guideline/evidence sources shall be abstracted behind stable protocols/interfaces.
@@ -490,7 +490,7 @@ Scope: Phase 9, safety constraints apply now.
 Scope: Phase 5.
 
 328. Existing patient records shall survive supported app upgrades.
-329. Before future patient data are stored locally, the project shall approve a browser-appropriate encryption/key-management and recovery strategy; IndexedDB alone shall not be described as encrypted.
+329. Approve an iOS encryption, key management and recovery strategy before storing any patient data.
 
 ## Later optional synchronization
 
@@ -521,12 +521,12 @@ Scope: Phase 10.
 
 Scope: Phases 4–5.
 
-345. Future patient-workspace UI may support an optional application-specific PIN/password/session lock, with a documented browser threat model.
+345. Future patient-workspace UI may support an optional application-specific PIN/password/session lock, with a documented iOS threat model.
 346. App locking shall not be mandatory.
 347. The user shall be able to enable or disable app locking later.
 348. The user shall be able to configure automatic lock behavior.
-349. Future patient-workspace UI may support lock-on-background within tested browser capabilities.
-350. Future patient-workspace UI should obscure sensitive previews where the platform permits; browser/PWA app-switcher redaction shall not be guaranteed.
+349. Future patient-workspace UI may support lock-on-background within tested iOS capabilities.
+350. Future patient-workspace UI should obscure sensitive previews where the platform permits; iOS app-switcher redaction shall not be guaranteed.
 351. The app should provide a manual Lock Now action.
 352. Future local patient-data encryption/key management shall remain independent from optional UI lock settings.
 

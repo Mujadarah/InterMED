@@ -6,7 +6,13 @@ import {
 } from './support/appwrite-config';
 import { findCredentialShape } from './support/secret-scan';
 
-const scanTargets = ["infra/appwrite", "apps/ios/InterMEDApp", "apps/ios/Sources", "packages/data-access/src", "packages/domain/src"];
+const scanTargets = [
+  'infra/appwrite',
+  'apps/ios/InterMEDApp',
+  'apps/ios/Sources',
+  'packages/data-access/src',
+  'packages/domain/src',
+];
 
 const scannedFiles = (
   await Promise.all(
@@ -169,7 +175,7 @@ describe('secret scan', () => {
     expect(scannedFiles.length).toBeGreaterThan(3);
     expect(scannedFiles).toContain(appwriteConfigPaths.development);
     expect(scannedFiles).toContain(appwriteConfigPaths.production);
-    expect(scannedFiles).toContain("apps/ios/InterMEDApp/InterMEDApp.swift");
+    expect(scannedFiles).toContain('apps/ios/InterMEDApp/InterMEDApp.swift');
   });
 
   it('finds no credential-shaped strings in the scanned files', async () => {
@@ -182,5 +188,4 @@ describe('secret scan', () => {
       expect(findCredentialShape(source, { npmLockfile }), path).toBeNull();
     }
   });
-
 });

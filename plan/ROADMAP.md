@@ -49,7 +49,7 @@ Modular versioned framework; formula-specific validation for selected BMI/BSA/Cr
 
 Test offline/install/update/eviction/rollback, real iPhone/iPad Safari, Windows Chrome/Edge, Android Chrome and desktop macOS/Linux, accessibility, secure headers/permissions/secrets, source rights, clinical provenance and incident/recovery procedures.
 
-Use synthetic-data internal clinician evaluation first. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is a PWA pilot; real clinical use needs applicable validation/intended-use approval.
+Use synthetic-data internal clinician evaluation first. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is an iOS pilot; real clinical use needs applicable validation/intended-use approval.
 
 ## Phase 4 — Clinician workspace
 
@@ -59,7 +59,7 @@ Optional accounts with a concrete benefit: synchronized preferences/favorites, s
 
 Preserve generated ID, optional alias/name/surname/DOB/age/national ID/file/admission/ward/bed, case search/archive/delete, encounters, symptoms/examination, diagnoses/allergies, procedures, medication lists and timeline.
 
-Before local health-data storage approve browser-specific encryption/key recovery, XSS/device risks, permissions and retention/export/deletion. Before identifiable backend hosting separately approve legal/compliance/processor/operational design. Appwrite availability is not authorization to upload patient information.
+Before local health-data storage approve iOS encryption/key recovery, device risks, permissions and retention/export/deletion. Before identifiable backend hosting separately approve legal/compliance/processor/operational design. Appwrite availability is not authorization to upload patient information.
 
 ## Phase 6 — Labs and longitudinal trends
 
@@ -67,7 +67,7 @@ Vitals/history, laboratory units/timestamps, baseline/current/peak/nadir/slope, 
 
 ## Phase 7 — Photo/OCR
 
-Camera/files capture within browser capabilities; labs/BP/medication packages/charts, radiology/pathology/discharge/consultation/operative notes. Extraction proposes fields; clinician edits/confirms before persistence. Preserve original provenance, configurable image retention and ambiguity.
+Camera/files capture within iOS capabilities; labs/BP/medication packages/charts, radiology/pathology/discharge/consultation/operative notes. Extraction proposes fields; clinician edits/confirms before persistence. Preserve original provenance, configurable image retention and ambiguity.
 
 ## Phase 8 — Pathways and evidence
 
@@ -87,7 +87,7 @@ Portable encrypted export/import and individual case export; recovery/rollback t
 
 Oncology (colorectal, gastric/upper GI, HPB, pancreatic), broader surgery/perioperative/emergency workflows, ICU/internal medicine/infectious diseases/cardiology/vascular specialties. Retain TNM/stage/biomarkers, pathology and evidence-backed treatment sequencing/MDT review.
 
-Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. iPhone/iPad access remains through Safari/PWA, with a [native iOS companion](NATIVE_IOS.md) following its own acceptance gates.
+Organizations, shared workflows and FHIR/terminology/hospital integration need new access-control, licensing and interoperability specifications. Follow the [native acceptance gates](NATIVE_IOS.md).
 
 ## Production/regulatory gate
 

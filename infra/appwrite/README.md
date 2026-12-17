@@ -45,7 +45,6 @@ support) are listed in
 | `appwrite.config.development.json` | Development environment: placeholder project `intermed-dev`                     |
 | `appwrite.config.production.json`  | Production environment: placeholder project `intermed-prod` (separate project)  |
 | `functions/import-anmdmr/`         | Admin runner stub (Milestone 3): no ingestion, no writes, no credentials        |
-| [`SITES.md`](SITES.md)             | Sites/GitHub settings, deep-link fallback and relationship to the existing site |
 
 Both config files declare the **same resource identifiers** in **different
 projects** (see [decision record 0002](../../docs/decisions/0002-environment-strategy.md)),
@@ -108,12 +107,4 @@ bundle format is chosen (recorded as an open hardening item).
 This folder contains **no secrets**: no API keys, no key variables, no tokens and
 no credentials of any kind. The future runner receives its server key through
 the function's environment at execution time (see the runbook); it is never
-committed. Browser-side configuration may contain only the public endpoint,
-project ID and public bucket ID; those placeholders live in
-[`apps/web/.env.example`](../../apps/web/.env.example).
-
-## Sites
-
-Sites settings are documented in [`SITES.md`](SITES.md) and mirrored as the
-`sites` entries of both config files. The existing Milestone 2 test site is out
-of scope and untouched: it is not referenced by any identifier here.
+committed. Native configuration may contain only public endpoint and resource identifiers.

@@ -10,17 +10,15 @@
 | Search and details | Local brand, DCI, CIM, ATC and manufacturer lookup scoped to the active catalogue. Preserve precise strength/form, verbatim identity, missing fields, source references and back-navigation context. | Cross-client fixtures for Romanian folding, exact/prefix/partial rules, bounded results and stable ties; cold start and deep navigation in airplane mode, without credentials. |
 | Favorites and recent searches | Preserve stable product IDs across catalogue changes, clearly indicate removed records, and keep preferences on the device. | Local persistence, duplicate/tombstone behavior, click/open-only history, retention, accessible clear confirmations and JSON backup/restore preview. |
 | Calculators | Native counterparts to BMI, Mosteller BSA, CKD-EPI 2021 creatinine eGFR and Cockcroft–Gault clearance within their existing development/release gates. | Port exact named and versioned formulas, input rules, units, rounding and warnings; share golden vectors; obtain explicit calculator and version sign-off before clinical use. Never persist input or silently choose a substitute formula. |
-| Interaction preview | Opt-in synthetic interaction selection, resolution and evidence UI with parity to the current web preview. No live clinical provider. | Use shared synthetic scenario vectors. Distinguish unresolved mappings, provider availability, source disagreement and no record; keep per-source evidence and explicit nonclinical labels. |
+| Interaction preview | Opt-in synthetic interaction selection, resolution and evidence UI against frozen synthetic cases. No live clinical provider. | Use shared synthetic scenario vectors. Distinguish unresolved mappings, provider availability, source disagreement and no record; keep per-source evidence and explicit nonclinical labels. |
 | Settings and about | Dataset/update status, on-device privacy controls, accessibility and status information. Platform-specific guidance replaces PWA installation and service-worker controls. | Dynamic Type, VoiceOver, Reduce Motion, contrast, native light/dark appearance and native back navigation on a physical supported iPhone. |
 
-"Full" is feature parity with the current product experience, not permission
-to enable code or data the web client intentionally keeps gated. New native
-code is not independently validated by running web tests.
+Evaluate completeness against requirements and approved fixtures. Keep existing data and clinical gates in force.
 
 ## Architecture and implementation sequence
 
 1. **Portable domain:** Swift package with independent tests and shared
-   equivalents of the existing browser contracts. Establish a deterministic
+   equivalents of the published data contracts. Establish a deterministic
    offline search index and persistence boundaries for local preferences.
 2. **Native catalogue:** Read the same approved Shell Test publication only
    after the app's read path has input validation, strict bounds, immutable
@@ -36,8 +34,7 @@ code is not independently validated by running web tests.
    placeholders as complete features. Re-review source/approval decisions
    before exposing them beyond current development gates.
 5. **Build and release verification:** Use Xcode and signed physical-device
-   checks for the native target; do not make an Apple toolchain a dependency
-   of existing web CI. Verify clean install, offline cold reopen, failed sync
+   checks for the native target. Verify clean install, offline cold reopen, failed sync
    with a retained catalogue, privacy and bulk updates before release.
 
 See the [iOS test gates](NATIVE_IOS_TESTING.md) and [Mac build handoff](NATIVE_IOS_BUILD_HANDOFF.md)

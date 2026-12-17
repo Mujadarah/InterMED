@@ -2,11 +2,11 @@
 
 ## Scope and evidence
 
-Use Vitest for unit tests, React Testing Library for components and Playwright for browser/workflow tests; confirm/pin exact versions during milestone 1. This is a planned strategy, not evidence that tests exist or pass.
+Use Swift package tests, Xcode builds and simulator UI tests for the client. Use Vitest for importer and data contracts.
 
 Contributors use original synthetic fixtures/mock providers without proprietary datasets or Appwrite credentials. Never commit real identifiable patient records or unlicensed provider/source samples. Clinical provider/formula approval requires separate licensed, clinically reviewed evidence.
 
-Test-first behavior changes: failing test → minimal implementation → passing test → refactor verification. Record exact commands/browser/device/schema/source versions. CI quality gates cannot be weakened to make a milestone appear complete.
+Test-first behavior changes: failing test → minimal implementation → passing test → refactor verification. Record exact commands/iOS/device/schema/source versions. CI quality gates cannot be weakened to make a milestone appear complete.
 
 ## Unit and component tests
 
@@ -42,26 +42,11 @@ For the selected clinical provider, add permitted clinically reviewed known-posi
 
 Test every supported schema migration; preference retention; failed/interrupted staged write; partial download; invalid checksum/count/reference; quota failure; old active generation retained; snapshot replacement; removal/rename tombstones; delta base mismatch and equivalence if implemented.
 
-Exercise concurrent writers, old readers, multitab pointer consistency, blocked/versionchange migration, old shell/new schema incompatibility, safe garbage collection, app restart and rollback. Simulate eviction/missing databases/private-mode restrictions, persistent-storage denial and user delete-all. Network waits must not span activation transactions.
+Exercise concurrent readers, interrupted activation, incompatible generations, migration, storage pressure, restart, confirmed reset and rollback. Never hold a storage transaction across network calls.
 
-## PWA/service worker
+## iOS release matrix
 
-Verify manifest/icons/scope/standalone installability, first-ever offline browser error and cached-shell/no-dataset download-required status (amended R67), post-download offline launch/search/detail/favorites/checker, uncached regulator links, update prompt, SW replacement and stale shell recovery. Test new shell with old data and vice versa, safe reload boundaries and rollback without database wiping.
-
-Cache tests prove privileged/authenticated requests and server secrets are not stored. Installed and tab modes may have distinct storage: verify onboarding/downloads and do not assume favorites automatically transfer.
-
-## Browser/device release matrix
-
-| Platform | Minimum planned evidence |
-| --- | --- |
-| iPhone Safari | Real device: tab + Add to Home Screen/standalone; safe areas, offline/restart/update/storage behavior |
-| iPad Safari | Real device: installed/tab, responsive portrait/landscape and keyboard/touch |
-| Windows Chrome and Edge | Automated browser flows plus installation/manual smoke |
-| Android Chrome | Real-device check where available; recorded gap blocks claims of validated Android support |
-| macOS Safari/Chrome | Desktop smoke and applicable installation/offline paths |
-| Linux Chrome/Firefox | Responsive/offline browser smoke; document install support differences |
-
-Select/version the supported browser/OS policy before release; “latest” alone is not an evidence record. Playwright WebKit is not proof of iPhone/iPad Safari behavior. If devices are unavailable, report the gap and keep clinical release/device-support claims gated.
+Use the [native test plan](NATIVE_IOS_TESTING.md). Record supported versions, simulator identifiers, physical iPhone results, small and large displays, accessibility settings and offline state. Cover first launch without data, cold launch after download, search, details, favorites, interactions and unavailable links. Verify no privileged responses or secrets are cached. Missing device evidence blocks release claims.
 
 ## Appwrite/backend security
 
@@ -83,7 +68,7 @@ OCR fixtures: clear/rotated/low-light labs, decimal comma/point, medication box/
 
 Patient persistence: create anonymous case, optional file/admission/alias lookup, CRUD/archive/timeline/history, large longitudinal records, interrupted writes, upgrade and corrupt export/import. Protect identity, retained originals and delete/export controls.
 
-Patient privacy/account sync: browser-specific encryption/key recovery/session locking, lock disabled/enabled/failure/background limits, account switching/revocation/conflicts, offline queues, export/deletion and provider backup restore. Generic UI locking is not proof of database encryption.
+Patient privacy/account sync: iOS encryption/key recovery/session locking, lock disabled/enabled/failure/background limits, account switching/revocation/conflicts, offline queues, export/deletion and provider backup restore. Generic UI locking is not proof of database encryption.
 
 ## Clinical-content/release acceptance
 

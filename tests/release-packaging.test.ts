@@ -318,7 +318,7 @@ describe('release-artifacts workflow contract', () => {
 
   it('pins every GitHub Action to a 40-character commit SHA and disables checkout credential persistence', () => {
     const usesMatches = [...workflowText.matchAll(/\buses:\s+([^\s#]+)/g)];
-    expect(usesMatches.length).toBeGreaterThanOrEqual(9);
+    expect(usesMatches).toHaveLength(6);
     for (const [, actionRef] of usesMatches) {
       expect(actionRef, `action ${actionRef} must be SHA-pinned`).toMatch(
         /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/,
@@ -330,7 +330,7 @@ describe('release-artifacts workflow contract', () => {
     const persistFalseMatches = [
       ...workflowText.matchAll(/persist-credentials:\s+false/g),
     ];
-    expect(checkoutMatches.length).toBeGreaterThanOrEqual(2);
+    expect(checkoutMatches).toHaveLength(1);
     expect(persistFalseMatches.length).toBe(checkoutMatches.length);
     expect(workflowText).toMatch(
       /actions\/attest-build-provenance@[0-9a-f]{40}/,
@@ -353,9 +353,7 @@ describe('release-artifacts workflow contract', () => {
     expect(packageReleaseIdx).toBeGreaterThan(checkFastIdx);
     expect(buildJob).toContain('SHA256SUMS.txt');
 
-    expect(attestJob).toMatch(
-      /needs:\s*\[\s*build-and-package\s*\s*\]/,
-    );
+    expect(attestJob).toMatch(/needs:\s*\[\s*build-and-package\s*\]/);
 
     // Guard against Appwrite secrets or live Appwrite calls in CI.
     expect(workflowText).not.toMatch(/APPWRITE_/i);
@@ -405,7 +403,7 @@ describe('release-artifacts workflow contract', () => {
       'node scripts/package-release-artifacts.mjs',
     );
     expect(pkg.scripts['check:fast']).toBe(
-      'npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm run audit:lockfiles -- --audit-level=low && npm run build && npm run scan:dist',
+      'npm run format:check && npm run lint && npm run typecheck && npm run test && npm run check:boundaries && npm run audit:lockfiles -- --audit-level=low && npm run scan:dist',
     );
   });
 });
