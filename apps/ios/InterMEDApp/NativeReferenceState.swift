@@ -97,15 +97,21 @@ final class NativeReferenceState {
         if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
     }
 
-    func showDemo() {
-        isDemoSelected = true
+    static var fixtureCatalogueEnabled: Bool {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1" {
-            snapshot = NativeCatalogueSnapshot.testTwins
-            return
-        }
+        return ProcessInfo.processInfo.environment["INTERMED_TEST_ENABLE_FIXTURES"] == "1"
+        #else
+        return false
         #endif
-        snapshot = NativeCatalogueSnapshot.demo
+    }
+
+    func showDemo() {
+        guard Self.fixtureCatalogueEnabled else { return }
+        #if DEBUG
+        isDemoSelected = true
+        snapshot = ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1"
+            ? NativeCatalogueSnapshot.testTwins : NativeCatalogueSnapshot.demo
+        #endif
     }
 
     func hideDemo(query: String) {
@@ -302,7 +308,6 @@ struct NativeCatalogueSnapshot: Sendable {
                            ] : [])
         }
     )
-    #endif
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
         NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",
@@ -315,4 +320,5 @@ struct NativeCatalogueSnapshot: Sendable {
                        strength: "40 unități fictive", form: "Capsulă demonstrativă",
                        cim: "FICT-CIM-003", atc: nil, manufacturer: nil)
     ])
+    #endif
 }

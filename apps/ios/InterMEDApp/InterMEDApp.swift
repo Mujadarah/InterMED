@@ -138,7 +138,7 @@ private struct InterMEDHome: View {
                         systemImage: "books.vertical",
                         description: Text(catalogue.hasCatalogueGrant
                             ? "Deschide Stare și setări pentru a verifica actualizările."
-                            : "Deschide Stare și setări pentru a încerca datele demonstrative din această versiune.")
+                            : "Catalogul oficial nu este disponibil în această versiune.")
                     )
                 }
             }
@@ -354,7 +354,7 @@ private struct InterMEDHome: View {
             }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
-                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Date fictive InterMED")
+                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Sursa nu este furnizată")
                 if let version = medicine.sourceVersion { detailValue("Versiunea sursei", version) }
                 if let record = medicine.sourceRecord { detailValue("Referința din sursă", record) }
                 Label("Nu pentru uz clinic", systemImage: "info.circle")
@@ -447,20 +447,24 @@ private struct InterMEDHome: View {
 
     private var favoritesTab: some View {
         let snapshot = catalogue.snapshot
-        let references = rowReferences(for: catalogue.preferences.favorites.compactMap { favorite in
+        let visibleFavorites = catalogue.preferences.favorites.filter { favorite in
+            NativeReferenceState.fixtureCatalogueEnabled
+                || (!favorite.productID.hasPrefix("demo-") && !favorite.productID.hasPrefix("test-twin-"))
+        }
+        let references = rowReferences(for: visibleFavorites.compactMap { favorite in
             guard snapshot?.favoriteAvailability(favorite.productID) == .available else { return nil }
             return snapshot?.medicine(favorite.productID)
         })
         return NavigationStack {
             List {
-                if catalogue.preferences.favorites.isEmpty {
+                if visibleFavorites.isEmpty {
                     ContentUnavailableView(
                         "Niciun favorit",
                         systemImage: "star",
                         description: Text("Poți salva un medicament din fișa lui.")
                     )
                 }
-                ForEach(catalogue.preferences.favorites) { favorite in
+                ForEach(visibleFavorites) { favorite in
                     favoriteRow(favorite, reference: references[favorite.id])
                 }
             }
@@ -570,12 +574,14 @@ private struct InterMEDHome: View {
                             detailValue("Data publicării la sursă", upstream)
                         }
                     }
-                    if catalogue.snapshot?.isDemo == true {
-                        Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
-                            .accessibilityIdentifier("hide-demo-catalogue")
-                    } else {
-                        Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
-                            .accessibilityIdentifier("open-demo-catalogue")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        if catalogue.snapshot?.isDemo == true {
+                            Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
+                                .accessibilityIdentifier("hide-demo-catalogue")
+                        } else {
+                            Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
+                                .accessibilityIdentifier("open-demo-catalogue")
+                        }
                     }
                     if catalogue.hasCatalogueGrant {
                         Button("Verifică actualizările") {
@@ -606,7 +612,9 @@ private struct InterMEDHome: View {
                         Text("Nu s-a putut deschide un catalog oficial verificat. Căutarea în catalogul oficial nu este disponibilă.")
                             .accessibilityIdentifier("official-catalogue-unavailable")
                     }
-                    Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
+                    }
                 }
                 Section("Copie de rezervă") {
                     Button("Exportă preferințele", systemImage: "square.and.arrow.up") {
@@ -633,7 +641,7 @@ private struct InterMEDHome: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("favorites-restore-result")
                     }
-                    Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente. Favoritele demonstrative nu sunt exportate.")
+                    Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente.")
                         .font(.footnote)
                 }
                 .disabled(!catalogue.canSavePreferences)
@@ -641,8 +649,10 @@ private struct InterMEDHome: View {
                 Section("Instrumente de dezvoltare") {
                     NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
                         .accessibilityIdentifier("open-development-calculators")
-                    NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
-                        .accessibilityIdentifier("open-interaction-preview")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                            .accessibilityIdentifier("open-interaction-preview")
+                    }
                 }
                 #endif
                 Section("Confidențialitate") {

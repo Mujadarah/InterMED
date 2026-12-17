@@ -3,11 +3,28 @@ import XCTest
 
 final class InterMEDUITests: XCTestCase {
     @MainActor
+    func testNormalLaunchDoesNotOfferFictionalCatalogue() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["official-catalogue-not-authorized"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["open-demo-catalogue"].exists)
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertFalse(app.descendants(matching: .any)["open-interaction-preview"].firstMatch.exists)
+    }
+
+    @MainActor
     func testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
         let isolationID = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = isolationID
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let catalogue = app.tabBars.buttons["Catalog"]
@@ -149,6 +166,7 @@ final class InterMEDUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]
@@ -452,6 +470,7 @@ final class InterMEDUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]

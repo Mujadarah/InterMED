@@ -2,13 +2,12 @@
 
 The native Swift/SwiftUI client is the sole application. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
-revision implements native navigation and a clearly marked, optional fictional
-catalogue with local search, details, Favorites, recent searches and JSON
-backup/restore and a confirmed local-data reset in Settings. The checked-in build does not download the hosted
-catalogue or read real medication data because it has no independent grant. Debug builds have development calculators with no saved
-inputs and an opt-in interaction preview with a fixed set of fictional products
-and an optional comparison between two fictional sources. These tools are excluded from Release builds and
-are not for clinical use.
+revision implements native navigation, local search, details, Favorites, recent
+searches, JSON backup/restore and a confirmed local-data reset in Settings.
+Normal launches do not offer a fictional catalogue or interaction preview. The
+checked-in build does not download the hosted catalogue or read real medication
+data because it has no independent grant. Debug simulator tests explicitly
+enable isolated fictional fixtures. They are never exposed in Release builds.
 
 The native transport can validate an anonymous Shell Test download as a
 candidate. It binds the release and bundle metadata, limits file sizes, and
@@ -28,9 +27,9 @@ Without a configured grant, it neither opens cached data nor makes a request.
 - On a Mac with a supported Xcode and iOS simulator SDK, open
   `apps/ios/InterMED.xcodeproj`, select the **InterMED** scheme and a simulator.
   The project uses a local Swift package and no third-party packages.
-- On first launch, open **Stare și setări → Deschide catalogul demonstrativ**.
-  Search for `șirex` or `sirex`, inspect both strengths, save one product
-  to **Favorite**, then return to the same search.
+- On an ordinary launch, a build without an approved catalogue should show
+  that none is available, not substitute a fictional list. Run the XCTest target
+  to exercise search and Favorites with explicitly enabled test fixtures.
 - The development bundle identifier in the Xcode project is for unsigned
   simulator builds. For device tests, use a separately selected and
   team-owned beta identifier and signing configuration. This repository
