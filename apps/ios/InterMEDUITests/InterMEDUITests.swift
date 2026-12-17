@@ -293,8 +293,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(discrepancy.exists)
 
         let differingMode = app.buttons["interaction-scenario-differing-bands"]
-        for _ in 0..<5 where !differingMode.isHittable { app.swipeDown() }
-        XCTAssertTrue(differingMode.isHittable)
+        revealInteractionControlAbove(differingMode, app: app)
         differingMode.tap()
         assertInteractionSelection(differingMode, selected: true)
         for _ in 0..<3 where !check.isHittable { app.swipeUp() }
@@ -327,6 +326,33 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertFalse(report.exists)
 
     }
+    @MainActor
+    private func revealInteractionControlAbove(_ control: XCUIElement, app: XCUIApplication,
+                                               file: StaticString = #filePath, line: UInt = #line) {
+        let view = app.frame
+        let minY = view.minY + view.height * 0.18
+        let maxY = view.minY + view.height * 0.81
+        func correctlyInView() -> Bool {
+            guard control.exists else { return false }
+            let frame = control.frame
+            return frame.minY >= minY && frame.maxY <= maxY && control.isHittable
+        }
+        // XCUI can report a partially clipped Form row hittable through the
+        // navigation overlay. Reveal the entire row before tapping its center.
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.61))
+        for _ in 0..<8 {
+            if correctlyInView() { return }
+            if control.exists && control.frame.midY.isFinite && control.frame.midY > maxY {
+                lower.press(forDuration: 0.08, thenDragTo: upper)
+            } else {
+                upper.press(forDuration: 0.08, thenDragTo: lower)
+            }
+        }
+        XCTAssertTrue(correctlyInView(), "Control not fully in the scroll viewport: \(control.identifier), \(control.frame)",
+                      file: file, line: line)
+    }
+
     @MainActor
     private func assertInteractionSelection(_ element: XCUIElement, selected: Bool,
                                             file: StaticString = #filePath, line: UInt = #line) {
