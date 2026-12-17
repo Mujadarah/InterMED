@@ -23,6 +23,23 @@ final class CatalogueSearchScaleTests: XCTestCase {
         }
     }
 
+    func testTwinVisibleRowsUseSourceThenExactReferencesWithoutChangingOrder() {
+        let twins = ["Fictivolină", "20 mg", "Comprimate", "CIM 9"]
+        let refs = CatalogueRowReferences.labels([
+            .init(productID: "mp\u{1f}source-a\u{1f}ș", visibleText: twins, sourceReference: "XF-1"),
+            .init(productID: "mp\u{1f}source-a\u{1f}s\u{0326}", visibleText: twins, sourceReference: "XF-1"),
+            .init(productID: "mp\u{1f}source-b\u{1f}XF-2", visibleText: twins, sourceReference: "XF-2"),
+            .init(productID: "mp\u{1f}source-b\u{1f}XF-3", visibleText: twins + ["2 comprimate"], sourceReference: "XF-3")
+        ])
+        XCTAssertEqual(refs.map(\.source), ["XF-1", "XF-1", "XF-2", nil])
+        XCTAssertNotNil(refs[0].exact)
+        XCTAssertNotNil(refs[1].exact)
+        XCTAssertNotEqual(refs[0].exact, refs[1].exact)
+        XCTAssertNil(refs[2].exact)
+        XCTAssertNil(refs[3].exact)
+        XCTAssertFalse(refs[0].exact?.contains("\u{1f}") ?? true)
+    }
+
     func testRepresentativeSyntheticCataloguePreservesCountAndBoundedOrdering() throws {
         let count = 32_873
         let records = (0..<count).map { index in

@@ -119,6 +119,68 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testIdenticalCatalogueRowsOpenAndSaveDistinctProducts() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let openDemo = app.buttons["open-demo-catalogue"]
+        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        app.tabBars.buttons["Catalog"].tap()
+
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("dublivol")
+        let toggle = app.buttons["toggle-medication-favorite"]
+        for suffix in ["A", "B"] {
+            let row = app.buttons["catalogue-product-test-twin-" + suffix]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+            row.tap()
+            let detail = app.staticTexts["medication-detail-name"]
+            XCTAssertTrue(detail.waitForExistence(timeout: 5))
+            XCTAssertEqual(detail.label, "Dublivol")
+            let manufacturer = app.staticTexts.containing(
+                NSPredicate(format: "label CONTAINS %@", "Producător fictiv " + suffix)
+            ).firstMatch
+            for _ in 0..<3 where !manufacturer.exists { app.swipeUp() }
+            XCTAssertTrue(manufacturer.exists, "The selected row must open its own product.")
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            XCTAssertEqual(toggle.label, "Adaugă la Favorite")
+            toggle.tap()
+            XCTAssertEqual(toggle.label, "Elimină din Favorite")
+            let back = app.navigationBars.buttons.matching(
+                NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+            ).firstMatch
+            XCTAssertTrue(back.exists)
+            back.tap()
+        }
+
+        let favorites = app.tabBars.buttons["Favorite"]
+        if !favorites.isHittable {
+            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Anulați", "Anulează"])).firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+            cancel.tap()
+        }
+        favorites.tap()
+        for suffix in ["A", "B"] {
+            let row = app.descendants(matching: .any)["favorite-test-twin-" + suffix].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+        }
+    }
+
+    @MainActor
     func testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI() {
         continueAfterFailure = false
         let app = XCUIApplication()

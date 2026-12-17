@@ -23,7 +23,7 @@ jobs:
   native:
     name: Swift core, unsigned build and iPhone smoke
     runs-on: macos-26
-    # Leave room to save diagnostics after the full six-test simulator suite.
+    # Leave room to save diagnostics after the full simulator suite.
     timeout-minutes: 25
     defaults:
       run:

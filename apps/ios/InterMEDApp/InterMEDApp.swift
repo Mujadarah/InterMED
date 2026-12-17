@@ -197,27 +197,27 @@ private struct InterMEDHome: View {
             if results.matches.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
+                let medicines = results.matches.compactMap { snapshot.medicine($0.productID) }
+                let references = rowReferences(for: medicines)
                 Section {
-                    ForEach(results.matches, id: \.identity) { match in
-                        if let medicine = snapshot.medicine(match.productID) {
-                            Button {
-                                catalogue.recordOpenedSearch(query)
-                                route.append(.init(medicine.id))
-                            } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    medicineRow(medicine)
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.forward")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .accessibilityHidden(true)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                    ForEach(medicines, id: \.rowIdentity) { medicine in
+                        Button {
+                            catalogue.recordOpenedSearch(query)
+                            route.append(.init(medicine.id))
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                medicineRow(medicine, reference: references[medicine.rowIdentity])
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("catalogue-product-" + medicine.id)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("catalogue-product-" + medicine.id)
                     }
                 } header: {
                     if results.truncated {
@@ -230,7 +230,17 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func medicineRow(_ medicine: NativeMedicine) -> some View {
+    private func rowReferences(for medicines: [NativeMedicine]) -> [CatalogueProductIdentity: CatalogueRowReferences.Label] {
+        let labels = CatalogueRowReferences.labels(medicines.map { medicine in
+            .init(productID: medicine.id,
+                  visibleText: [medicine.name, medicine.rowDescription ?? "",
+                                medicine.fieldState["pack"]?.value ?? "", medicine.cim ?? ""],
+                  sourceReference: medicine.sourceRecord)
+        })
+        return Dictionary(uniqueKeysWithValues: zip(medicines.map(\.rowIdentity), labels))
+    }
+
+    private func medicineRow(_ medicine: NativeMedicine, reference: CatalogueRowReferences.Label?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: medicine.name)
                 .font(.headline)
@@ -245,6 +255,12 @@ private struct InterMEDHome: View {
             }
             if let cim = medicine.cim {
                 Text("CIM: \(cim)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let source = reference?.source {
+                Text("Referință sursă: \(source)").font(.caption).foregroundStyle(.secondary)
+            }
+            if let exact = reference?.exact {
+                Text("ID produs: \(exact)").font(.caption).foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
@@ -323,7 +339,12 @@ private struct InterMEDHome: View {
     }
 
     private var favoritesTab: some View {
-        NavigationStack {
+        let snapshot = catalogue.snapshot
+        let references = rowReferences(for: catalogue.preferences.favorites.compactMap { favorite in
+            guard snapshot?.favoriteAvailability(favorite.productID) == .available else { return nil }
+            return snapshot?.medicine(favorite.productID)
+        })
+        return NavigationStack {
             List {
                 if catalogue.preferences.favorites.isEmpty {
                     ContentUnavailableView(
@@ -333,7 +354,7 @@ private struct InterMEDHome: View {
                     )
                 }
                 ForEach(catalogue.preferences.favorites) { favorite in
-                    favoriteRow(favorite)
+                    favoriteRow(favorite, reference: references[favorite.id])
                 }
             }
             .navigationTitle("Favorite")
@@ -349,11 +370,11 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func favoriteRow(_ favorite: NativeFavorite) -> some View {
+    private func favoriteRow(_ favorite: NativeFavorite, reference: CatalogueRowReferences.Label?) -> some View {
         let availability = catalogue.snapshot?.favoriteAvailability(favorite.productID) ?? .notCheckable
         return VStack(alignment: .leading, spacing: 8) {
             if availability == .available, let medicine = catalogue.snapshot?.medicine(favorite.productID) {
-                NavigationLink(value: favorite.id) { medicineRow(medicine) }
+                NavigationLink(value: favorite.id) { medicineRow(medicine, reference: reference) }
                     .accessibilityIdentifier("favorite-" + favorite.productID)
             } else {
                 VStack(alignment: .leading, spacing: 4) {

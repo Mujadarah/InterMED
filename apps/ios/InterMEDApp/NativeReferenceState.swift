@@ -94,6 +94,12 @@ final class NativeReferenceState {
 
     func showDemo() {
         isDemoSelected = true
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.testTwins
+            return
+        }
+        #endif
         snapshot = NativeCatalogueSnapshot.demo
     }
 
@@ -199,6 +205,8 @@ struct NativeMedicine: Identifiable, Sendable {
     var fieldState: [String: CatalogueDisplayField] = [:]
     var status: String? = nil
 
+    var rowIdentity: CatalogueProductIdentity { .init(id) }
+
     var rowDescription: String? {
         let values = [ingredient, strength, form].compactMap { $0 }
         return values.isEmpty ? nil : values.joined(separator: " · ")
@@ -216,7 +224,7 @@ struct NativeCatalogueSnapshot: Sendable {
     let version: String
     let approved: NativeApprovedCatalogue?
     private let demoIndex: CatalogueSearchIndex?
-    private let medicines: [String: NativeMedicine]
+    private let medicines: [CatalogueProductIdentity: NativeMedicine]
 
     var isDemo: Bool { approved == nil }
 
@@ -224,7 +232,7 @@ struct NativeCatalogueSnapshot: Sendable {
         self.version = version
         approved = nil
         demoIndex = try CatalogueSearchIndex(medicines.map(\.searchRecord))
-        self.medicines = Dictionary(uniqueKeysWithValues: medicines.map { ($0.id, $0) })
+        self.medicines = Dictionary(uniqueKeysWithValues: medicines.map { ($0.rowIdentity, $0) })
     }
 
     init(_ approved: NativeApprovedCatalogue) {
@@ -240,11 +248,11 @@ struct NativeCatalogueSnapshot: Sendable {
 
     func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
         if let approved { return approved.favoriteAvailability(id) }
-        return medicines[id] == nil ? .notCheckable : .available
+        return medicines[.init(id)] == nil ? .notCheckable : .available
     }
 
     func medicine(_ id: String) -> NativeMedicine? {
-        guard let item = approved?.medicine(id) else { return medicines[id] }
+        guard let item = approved?.medicine(id) else { return medicines[.init(id)] }
         return NativeMedicine(
             id: item.id, name: item.name, ingredient: item.originalDCI.value, strength: item.strength.value,
             form: item.form.value, cim: item.cim.value, atc: item.atcCodes.isEmpty ? nil : item.atcCodes.joined(separator: ", "),
@@ -259,6 +267,17 @@ struct NativeCatalogueSnapshot: Sendable {
             status: item.status
         )
     }
+
+    #if DEBUG
+    static let testTwins = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines:
+        ["A", "B"].map { suffix in
+            NativeMedicine(id: "test-twin-" + suffix, name: "Dublivol",
+                           ingredient: "Dublivolină", strength: "10 unități fictive",
+                           form: "Comprimat demonstrativ", cim: nil, atc: nil,
+                           manufacturer: "Producător fictiv " + suffix, sourceRecord: "FICT-" + suffix)
+        }
+    )
+    #endif
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
         NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",

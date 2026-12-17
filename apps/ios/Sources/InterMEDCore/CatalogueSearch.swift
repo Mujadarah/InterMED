@@ -142,3 +142,53 @@ public struct CatalogueSearchIndex: Sendable {
         return values.map(normalize).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }
+
+public enum CatalogueRowReferences {
+    public struct Row: Sendable {
+        public let productID: String
+        public let visibleText: [String]
+        public let sourceReference: String?
+
+        public init(productID: String, visibleText: [String], sourceReference: String?) {
+            self.productID = productID
+            self.visibleText = visibleText
+            self.sourceReference = sourceReference
+        }
+    }
+
+    public struct Label: Equatable, Sendable {
+        public let source: String?
+        public let exact: String?
+    }
+
+    public static func labels(_ rows: [Row]) -> [Label] {
+        struct VisibleKey: Hashable {
+            let text: [String]
+            let source: String?
+        }
+        let visibleCounts = Dictionary(grouping: rows, by: \.visibleText).mapValues(\.count)
+        let keys = rows.map { row in
+            let reference = row.sourceReference.flatMap {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+            }
+            return VisibleKey(text: row.visibleText,
+                              source: visibleCounts[row.visibleText, default: 0] > 1 ? reference : nil)
+        }
+        let referenceCounts = Dictionary(grouping: keys, by: { $0 }).mapValues(\.count)
+        return zip(rows, keys).map { row, key in
+            guard visibleCounts[key.text, default: 0] > 1 else { return Label(source: nil, exact: nil) }
+            let needsExact = key.source == nil || referenceCounts[key, default: 0] > 1
+            return Label(source: key.source, exact: needsExact ? readableID(row.productID) : nil)
+        }
+    }
+
+    private static func readableID(_ id: String) -> String {
+        id.unicodeScalars.map { scalar in
+            switch scalar.value {
+            case 0x20...0x7e where scalar.value != 0x5c: return String(scalar)
+            case 0x5c: return "\\\\"
+            default: return "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}"
+            }
+        }.joined()
+    }
+}
