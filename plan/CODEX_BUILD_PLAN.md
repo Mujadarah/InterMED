@@ -54,11 +54,11 @@ Tasks: approve source retrieval/storage/transformation/publication scope first; 
 
 Acceptance: malformed/missing/duplicate/conflicting/diacritic/combination fixtures tested; partial/empty/large-drop snapshot cannot mass-remove products; retries idempotent; failed import leaves published data untouched; bundle counts/checksums/provenance verified; source rights and clinical/data reviewer approval recorded before real-data publication.
 
-## Milestone 6 — Local native storage/Dexie and updates
+## Milestone 6 — Native on-device storage and dataset updates
 
-Tasks: versioned schema, catalogue/index stores, metadata and independent local preferences; immediate local reads; background version check; compatible staging/validation and atomic pointer activation; multitab coordination, rollback/retention and migrations.
+Tasks: versioned schema, catalogue/index stores, metadata and independent local preferences; immediate local reads; background version check; compatible staging/validation and atomic pointer activation; serialized activation and coherent readers, rollback/retention and migrations.
 
-Acceptance: restart/offline reads work after download; interruption, corruption, quota and unsupported schema keep old active data; no clearing active generation for space; concurrent tabs see one coherent generation per evaluation; migration preserves favorites; never-downloaded/evicted/storage-restricted states are visible. Deltas remain deferred until equivalence is tested.
+Acceptance: restart/offline reads work after download; interruption, corruption, quota and unsupported schema keep old active data; no clearing active generation for space; concurrent readers see one coherent generation per evaluation; migration preserves favorites; never-downloaded/evicted/storage-restricted states are visible. Deltas remain deferred until equivalence is tested.
 
 ## Milestone 7 — Medication search/detail UI
 
@@ -66,13 +66,13 @@ Tasks: local full/partial commercial/DCI/ATC/manufacturer search, diacritics and
 
 Acceptance: no query request per keystroke when local data exist; synthetic representative large-catalogue performance budget documented/measured; safe candidate selection; unavailable fields never look official; offline links honestly unavailable; touch/keyboard/screen-reader paths tested.
 
-### Part A — Local search and route shell
+### Historical search evidence (former web client)
 
-Part A status: implemented and verified; the full `npm run check` passes on this branch.
+The previous web client was tested at its historical revision; that result does not verify the native app.
 
-Part A adds offline search against one pinned active native storage generation, ranked local matching for commercial/DCI/ATC/manufacturer fields, disambiguating candidate rows, accessible keyboard navigation, `/search`, and the Part B detail placeholder route. The pinned reader exposes `searchRecords()` and this extension requires no schema migration; the published dataset contract is unchanged. Red/green and final validation logs are checked in under [`npm-run-check.log`](../docs/evidence/milestone-7a-2026-10-08/npm-run-check.log). Scope decisions and performance/browser measurements are recorded in [`MILESTONE_7_EVIDENCE.md`](../docs/MILESTONE_7_EVIDENCE.md).
+Part A adds offline search against one pinned active browser-storage generation, ranked local matching for commercial/DCI/ATC/manufacturer fields, disambiguating candidate rows, accessible keyboard navigation, `/search`, and the Part B detail placeholder route. The pinned reader exposes `searchRecords()` and this extension requires no schema migration; the published dataset contract is unchanged. Red/green and final validation logs are checked in under [`npm-run-check.log`](../docs/evidence/milestone-7a-2026-10-08/npm-run-check.log). Scope decisions and performance/browser measurements are recorded in [`MILESTONE_7_EVIDENCE.md`](../docs/MILESTONE_7_EVIDENCE.md).
 
-Part B remains open for medication detail content, source links, and detail provenance requirements.
+Verify native search, detail, source links and provenance against [the native acceptance criteria](NATIVE_IOS.md), not browser routes or reports.
 
 ## Milestone 8 — Favorites and recent searches
 

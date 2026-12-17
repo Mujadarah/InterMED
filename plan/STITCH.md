@@ -1,6 +1,6 @@
 # InterMED Stitch loops for native iOS
 
-Apply these objectives to existing loops by ID after matching their current responsibilities. Do not create duplicates. Pause obsolete browser tasks and preserve any underlying unmet product requirements. This document does not itself configure Stitch.
+The existing 18 Stitch loops were aligned to this native-only ownership map on 17 December 2026. Reuse those loop IDs; do not create duplicates. Leave obsolete browser backlog undispatched and carry forward only unmet native requirements with no existing owner. Coordinate work already covered by draft PRs before dispatch.
 
 | Loop | Objective and acceptance evidence |
 | --- | --- |

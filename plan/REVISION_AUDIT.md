@@ -1,5 +1,7 @@
 # InterMED planning revision audit
 
+> Historical record of the October 2026 PWA revision. The [December native-only decision](README.md) supersedes its architecture and implementation instructions.
+
 ## Scope and baseline
 
 Revision date: 2026-10-01. Branch: plan/pwa-appwrite-revision. Baseline: fetched main fdcb56f3f2b93289887780026d7a717962ba5e31. The initial revision was local/documentation-only. Subsequent maintainer authorization published PR #2, configured automated reviews and permitted corrections to its review findings. No React scaffolding, application implementation, cloud provisioning, merge, tag or release is performed by this revision or review correction.

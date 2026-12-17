@@ -12,7 +12,7 @@ Test-first behavior changes: failing test → minimal implementation → passing
 
 Search normalization (case/Unicode/Romanian diacritics), ranking/partial names and safe typo candidates; source parser/units/decimal separators; serialization/validation; stable product/ingredient mapping; combinations and duplicate exposure; version compatibility/checksums; source-vocabulary preserving interaction normalization; deterministic formula registry.
 
-UI tests verify unavailable fields, dataset/version/age, source/reference links, coverage labels, no-record versus unavailable, accessible keyboard/screen-reader control, focus/error handling, touch targets and safe-area responsive layouts. No clinical logic belongs in React components.
+UI tests verify unavailable fields, dataset/version/age, source/reference links, coverage labels, no-record versus unavailable, hardware-keyboard and VoiceOver access, focus/error handling, touch targets and safe-area responsive layouts. Keep clinical logic outside SwiftUI views.
 
 ## Importer fixtures and data governance
 
@@ -38,11 +38,11 @@ Every provider adapter needs tests for:
 
 For the selected clinical provider, add permitted clinically reviewed known-positive and covered-negative validation cases with source/version/coverage limitations. Never invent a “non-interacting” clinical assertion from LLM memory.
 
-## IndexedDB/Dexie and dataset updates
+## Native on-device storage and dataset updates
 
 Test every supported schema migration; preference retention; failed/interrupted staged write; partial download; invalid checksum/count/reference; quota failure; old active generation retained; snapshot replacement; removal/rename tombstones; delta base mismatch and equivalence if implemented.
 
-Exercise concurrent readers, interrupted activation, incompatible generations, migration, storage pressure, restart, confirmed reset and rollback. Never hold a storage transaction across network calls.
+Exercise concurrent readers of a pinned generation, interrupted activation, incompatible generations, migration, storage pressure, restart, confirmed reset and rollback. Never hold a storage transaction across network calls.
 
 ## iOS release matrix
 
@@ -52,7 +52,7 @@ Use the [native test plan](NATIVE_IOS_TESTING.md). Record supported versions, si
 
 Use an isolated project and synthetic records. Verify anonymous public read without Auth session, denied public writes, denied raw/quarantine access and importer execution. Test effective additive table/row/Storage/Function permissions and source-expired publication denial.
 
-Test Function input validation, authorization despite server key permission bypass, rate limits/concurrency/timeouts, idempotence, safe errors/logs, private API keys, secret scanning and frontend-bundle inspection. Test Sites SPA routes, TLS/CSP/headers/cache policy, preview/production separation and deployment/manifest rollback.
+Test Function input validation, authorization despite server key permission bypass, rate limits/concurrency/timeouts, idempotence, safe errors/logs, server-only API keys, secret scanning and inspection of the native distribution bundle. Verify transport security, test/production isolation, and permitted publication and manifest rollback.
 
 ## Calculators (milestone 11)
 
@@ -74,5 +74,5 @@ Patient privacy/account sync: iOS encryption/key recovery/session locking, lock 
 
 Before public clinical content: identify author/reviewer, permitted source, source/version/date/coverage, rights and intended use, positive/negative/boundary fixtures, change history and review date. Test uncertainty/source disagreement and meaning-preserving explanations.
 
-No app build/tests/deployment or clinical validation is claimed by this documentation revision. [CODEX_BUILD_PLAN.md](CODEX_BUILD_PLAN.md) gates future evidence.
+A passed simulator run is not physical-device, deployment, or clinical validation evidence. [CODEX_BUILD_PLAN.md](CODEX_BUILD_PLAN.md) gates future evidence.
 

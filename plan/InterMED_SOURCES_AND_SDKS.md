@@ -22,7 +22,7 @@ Clinical calculator implementation needs a formula-specific primary reference, v
 
 ### Later cloud/evidence integrations
 
-Google Drive, OneDrive and Dropbox remain BackupProvider candidates, with browser OAuth/server adapter choices reviewed before implementation: [Drive](https://developers.google.com/drive/api/guides/about-sdk), [Microsoft Graph OneDrive](https://learn.microsoft.com/en-us/graph/onedrive-concept-overview), [Dropbox](https://www.dropbox.com/developers/documentation). Use browser/server integrations; native SDKs are outside the product scope.
+Google Drive, OneDrive and Dropbox remain BackupProvider candidates, with native authorization and server-adapter boundaries reviewed before implementation: [Drive](https://developers.google.com/drive/api/guides/about-sdk), [Microsoft Graph OneDrive](https://learn.microsoft.com/en-us/graph/onedrive-concept-overview), [Dropbox](https://www.dropbox.com/developers/documentation). Do not add an SDK or integration until privacy, recovery, permissions and dependency review is complete.
 
 FHIR-aware models and licensed ICD/LOINC/UCUM/SNOMED CT mappings are later compatibility work, not MVP hospital integration. AI-provider selection is later, privacy-gated and subordinate to [CLINICAL_SAFETY.md](CLINICAL_SAFETY.md).
 

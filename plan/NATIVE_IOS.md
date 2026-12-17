@@ -1,4 +1,4 @@
-# InterMED native iOS: full feature parity
+# InterMED native iOS: product scope and acceptance
 
 **17 December 2026** — Swift and SwiftUI under apps/ios are the only client. Prior comparisons describe expected behavior. Patient, AI, account, commercial-provider and clinical-release workflows remain gated.
 
@@ -7,7 +7,7 @@
 | Area | Native release target | Verification before acceptance |
 | ---- | --------------------- | ------------------------------ |
 | Catalogue | Existing permitted, versioned Appwrite contract, anonymous read only; version, source, age, progress and honest offline/update states. | Validate headers, schema, compatibility, exact length and hashes, bounds and record relationships before atomic activation. Invalid, stale or interrupted updates retain the last good data. |
-| Search and details | Local brand, DCI, CIM, ATC and manufacturer lookup scoped to the active catalogue. Preserve precise strength/form, verbatim identity, missing fields, source references and back-navigation context. | Cross-client fixtures for Romanian folding, exact/prefix/partial rules, bounded results and stable ties; cold start and deep navigation in airplane mode, without credentials. |
+| Search and details | Local brand, DCI, CIM, ATC and manufacturer lookup scoped to the active catalogue. Preserve precise strength/form, verbatim identity, missing fields, source references and back-navigation context. | Shared reference fixtures for Romanian folding, exact/prefix/partial rules, bounded results and stable ties; cold start and deep navigation in airplane mode, without credentials. |
 | Favorites and recent searches | Preserve stable product IDs across catalogue changes, clearly indicate removed records, and keep preferences on the device. | Local persistence, duplicate/tombstone behavior, click/open-only history, retention, accessible clear confirmations and JSON backup/restore preview. |
 | Calculators | Native counterparts to BMI, Mosteller BSA, CKD-EPI 2021 creatinine eGFR and Cockcroft–Gault clearance within their existing development/release gates. | Port exact named and versioned formulas, input rules, units, rounding and warnings; share golden vectors; obtain explicit calculator and version sign-off before clinical use. Never persist input or silently choose a substitute formula. |
 | Interaction preview | Opt-in synthetic interaction selection, resolution and evidence UI against frozen synthetic cases. No live clinical provider. | Use shared synthetic scenario vectors. Distinguish unresolved mappings, provider availability, source disagreement and no record; keep per-source evidence and explicit nonclinical labels. |
@@ -30,7 +30,7 @@ Evaluate completeness against requirements and approved fixtures. Keep existing 
    Favor platform controls and text clarity over custom glass on catalogue
    results. No browser wrapper and no dependency on the web shell.
 4. **Development calculators and synthetic interaction preview:** Add both
-   areas with versioned cross-client fixture parity, rather than shipping
+   areas with versioned reference fixtures, rather than shipping
    placeholders as complete features. Re-review source/approval decisions
    before exposing them beyond current development gates.
 5. **Build and release verification:** Use Xcode and signed physical-device
