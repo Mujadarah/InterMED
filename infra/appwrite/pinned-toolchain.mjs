@@ -19,12 +19,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const NODE_VERSION = '24.21.0';
-export const NPM_VERSION = '11.19.0';
+export const NODE_VERSION = '24.24.0';
+export const NPM_VERSION = '11.21.3';
 export const LINUX_X64_MUSL_ARTIFACT = Object.freeze({
-  url: 'https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64-musl.tar.gz',
-  sha256: '3d63405fc65a0d2d2976c1f0bc2fd27bb0bd07212469e705aac3f03ae5ab4c9c',
-  topFolder: 'node-v24.21.0-linux-x64-musl',
+  url: 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64-musl.tar.gz',
+  sha256: 'd1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6',
+  topFolder: 'node-v24.24.0-linux-x64-musl',
 });
 
 const appwriteDirectory = dirname(fileURLToPath(import.meta.url));
