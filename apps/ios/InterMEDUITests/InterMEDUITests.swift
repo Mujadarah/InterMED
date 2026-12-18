@@ -9,6 +9,9 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launch()
         XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["catalogue-sign-in-heading"].waitForExistence(timeout: 5))
+        assertPrivateCatalogueIsSignedOut(app)
+        XCTAssertFalse(app.searchFields.firstMatch.exists, "Search is unavailable until a catalogue is ready.")
         let settings = app.tabBars.buttons["Stare și setări"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -21,7 +24,7 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     private func assertPrivateCatalogueIsSignedOut(_ app: XCUIApplication) {
         let email = app.textFields["E-mailul contului privat"]
-        XCTAssertTrue(email.waitForExistence(timeout: 10), "Expected the private ANMDMR sign-in form.")
+        XCTAssertTrue(email.waitForExistence(timeout: 10), "Expected the private InterMED sign-in form.")
         let requestCode = app.buttons["Trimite cod prin e-mail"]
         XCTAssertTrue(requestCode.waitForExistence(timeout: 5))
         XCTAssertFalse(requestCode.isEnabled, "An empty address must not send a sign-in code.")
@@ -55,7 +58,8 @@ final class InterMEDUITests: XCTestCase {
         catalogue.tap()
 
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "Search must be usable on the ready Catalog screen without a swipe.")
         search.tap()
         search.typeText("fictivol")
         let firstResult = app.buttons["catalogue-product-demo-fictivol-50"]
@@ -192,7 +196,8 @@ final class InterMEDUITests: XCTestCase {
         app.tabBars.buttons["Catalog"].tap()
 
         let search = app.searchFields.firstMatch
-        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "Search must be usable on the ready Catalog screen without a swipe.")
         search.tap()
         search.typeText("dublivol")
         let toggle = app.buttons["toggle-medication-favorite"]
