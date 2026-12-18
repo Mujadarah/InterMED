@@ -284,14 +284,22 @@ final class InterMEDUITests: XCTestCase {
             XCTAssertTrue(exported.label.contains("2026"), exported.label)
             if shouldConfirm {
                 confirm.tap()
-                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
-                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
-                XCTAssertTrue(result.exists)
-                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
             } else {
                 XCTAssertTrue(cancel.exists)
                 cancel.tap()
             }
+            // The tab bar can be present in the accessibility tree while the
+            // restore sheet still blocks touch during its dismissal animation.
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 10),
+                          "The restore sheet should dismiss after Confirm or Cancel.")
+            if shouldConfirm {
+                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
+                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
+                XCTAssertTrue(result.exists)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+            }
+            XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "Favorites must be tappable after dismissing the restore sheet.")
             favorites.tap()
             if shouldConfirm {
                 XCTAssertTrue(restored.waitForExistence(timeout: 5))
