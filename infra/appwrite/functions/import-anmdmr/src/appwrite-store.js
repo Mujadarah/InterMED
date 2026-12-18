@@ -5,10 +5,12 @@
  * projection of manifests or catalogue fields.
  */
 
-/* global Headers, Buffer, URL, FormData, Blob, TextDecoder */
+/* global AbortSignal, Headers, Buffer, URL, FormData, Blob, TextDecoder */
 
 const MAX_ID_LENGTH = 36;
-const MAX_SINGLE_BYTES = 5 * 1024 * 1024; // 5MiB hard ceiling per object
+const MAX_SINGLE_BYTES = 5 * 1024 * 1024;
+export const MAX_SHELL_TEST_BUNDLE_BYTES = 64 * 1024 * 1024;
+export const SHELL_TEST_PROJECT_ID = '6ac4b25b0012379cf3d0';
 const MAX_QUERIES = 100;
 const MAX_QUERY_LENGTH = 4096;
 const MAX_OWNER_TOKEN_LENGTH = 500; // matches approvalReference varchar(500)
@@ -568,20 +570,37 @@ async function readBoundedBody(response, limit) {
  * reject with StoreError for validation, transport and HTTP failures; only lock
  * acquisition conflicts and missing locks on release become fallback results.
  */
-export function createAppwriteStore({
-  fetch,
-  endpoint,
-  projectId,
-  serverKey,
-  maxBytes = MAX_SINGLE_BYTES,
-}) {
+export function createAppwriteStore(options) {
+  return createStore(options, false).store;
+}
+
+/** Operator-only publication transport; the Development function never calls it. */
+export function createShellTestAppwriteStore({ fetch, serverKey, canPublish }) {
+  const { store, checkPublicationBoundary } = createStore(
+    {
+      fetch,
+      serverKey,
+      endpoint: TRUSTED_ORIGIN + TRUSTED_PATH_PREFIX,
+      projectId: SHELL_TEST_PROJECT_ID,
+    },
+    true,
+    canPublish,
+  );
+  return { ...store, checkPublicationBoundary };
+}
+
+function createStore(
+  { fetch, endpoint, projectId, serverKey, maxBytes = MAX_SINGLE_BYTES },
+  shellTest,
+  canPublish = () => false,
+) {
   if (typeof fetch !== 'function') {
     throw new StoreError('BAD_REQUEST', 'Missing fetch');
   }
   if (endpoint !== 'https://fra.cloud.appwrite.io/v1') {
     throw new StoreError('BAD_REQUEST', 'Untrusted endpoint');
   }
-  if (projectId !== 'intermed-dev') {
+  if (projectId !== (shellTest ? SHELL_TEST_PROJECT_ID : 'intermed-dev')) {
     throw new StoreError('BAD_REQUEST', 'Untrusted project');
   }
   if (!serverKey || typeof serverKey !== 'string') {
@@ -599,6 +618,12 @@ export function createAppwriteStore({
 
   /** Send an authenticated request and translate transport or HTTP failures. */
   async function request(path, options = {}) {
+    if (shellTest && options.method === 'POST' && canPublish() !== true) {
+      throw new StoreError(
+        'UNAUTHORIZED',
+        'Publication approval expired or unavailable',
+      );
+    }
     if (
       typeof path !== 'string' ||
       !path.startsWith('/') ||
@@ -644,6 +669,7 @@ export function createAppwriteStore({
         ...options,
         headers,
         redirect: 'error',
+        ...(shellTest ? { signal: AbortSignal.timeout(90_000) } : {}),
       });
     } catch {
       throw new StoreError('SERVER_ERROR', 'Network error');
@@ -760,12 +786,60 @@ export function createAppwriteStore({
     });
   }
 
-  /** Create a public-read bundle in the publication bucket. */
+  /** Publish only an immutable bundle; Appwrite accepts at most 5 MiB per POST. */
   async function publishFile(bucketId, fileId, fileBlob, fileName) {
-    return uploadFile(bucketId, fileId, fileBlob, fileName, {
-      allowedBuckets: ALLOWED_BUCKETS_PUBLISH,
-      entries: ['read("any")'],
-    });
+    if (
+      !shellTest ||
+      !(fileBlob instanceof Blob) ||
+      fileBlob.size <= maxBytes
+    ) {
+      return uploadFile(bucketId, fileId, fileBlob, fileName, {
+        allowedBuckets: ALLOWED_BUCKETS_PUBLISH,
+        entries: ['read("any")'],
+      });
+    }
+    validateBucketId(bucketId, ALLOWED_BUCKETS_PUBLISH);
+    validateId(fileId);
+    validateFileName(fileName);
+    validateUpload(fileBlob, MAX_SHELL_TEST_BUNDLE_BYTES);
+    const total = fileBlob.size;
+    const chunks = Math.ceil(total / maxBytes);
+    let response;
+    for (let start = 0; start < total; start += maxBytes) {
+      const end = Math.min(start + maxBytes, total);
+      const body = new FormData();
+      body.append('fileId', fileId);
+      body.append(
+        'file',
+        fileBlob.slice(start, end, 'application/json'),
+        fileName,
+      );
+      body.append('permissions[]', 'read("any")');
+      response = verifyFileShape(
+        await requestJson(`/storage/buckets/${bucketId}/files`, {
+          method: 'POST',
+          headers: {
+            'Content-Range': `bytes ${start}-${end - 1}/${total}`,
+            ...(start === 0 ? {} : { 'X-Appwrite-ID': fileId }),
+          },
+          body,
+        }),
+        fileId,
+        bucketId,
+      );
+    }
+    if (
+      !response ||
+      response.sizeOriginal !== total ||
+      response.chunksTotal !== chunks ||
+      response.chunksUploaded !== chunks ||
+      !Array.isArray(response.$permissions) ||
+      response.$permissions.length !== 1 ||
+      response.$permissions[0] !== 'read("any")'
+    ) {
+      throw new StoreError('SERVER_ERROR', 'Incomplete upload');
+    }
+    return response;
   }
 
   /** Read file metadata and verify its identity, size and bucket context. */
@@ -785,8 +859,55 @@ export function createAppwriteStore({
     const res = await request(
       `/storage/buckets/${bucketId}/files/${fileId}/download`,
     );
-    const bytes = await readBoundedBody(res, maxBytes);
+    const limit =
+      shellTest && bucketId === 'published-datasets'
+        ? MAX_SHELL_TEST_BUNDLE_BYTES
+        : maxBytes;
+    const bytes = await readBoundedBody(res, limit);
     return new Blob([bytes]);
+  }
+
+  /** Refuse inherited access: only the intended file/rows may be public. */
+  async function checkPublicationBoundary() {
+    if (!shellTest)
+      throw new StoreError('BAD_REQUEST', 'Shell Test profile required');
+    const specs = [
+      [
+        'dataset-versions',
+        `/tablesdb/${databaseId}/tables/dataset-versions`,
+        'rowSecurity',
+      ],
+      [
+        'dataset-bundles',
+        `/tablesdb/${databaseId}/tables/dataset-bundles`,
+        'rowSecurity',
+      ],
+      [
+        LOCK_TABLE_ID,
+        `/tablesdb/${databaseId}/tables/${LOCK_TABLE_ID}`,
+        'rowSecurity',
+      ],
+      [
+        'published-datasets',
+        '/storage/buckets/published-datasets',
+        'fileSecurity',
+      ],
+    ];
+    for (const [id, path, enabledKey] of specs) {
+      const resource = await requestJson(path);
+      if (
+        !isPlainObject(resource) ||
+        resource.$id !== id ||
+        resource[enabledKey] !== true ||
+        !Array.isArray(resource.$permissions) ||
+        resource.$permissions.length !== 0
+      ) {
+        throw new StoreError(
+          'UNAUTHORIZED',
+          'Publication resource permissions not isolated',
+        );
+      }
+    }
   }
 
   /** Create the fixed private lock row; return false when it already exists. */
@@ -838,15 +959,18 @@ export function createAppwriteStore({
   }
 
   return {
-    createPrivateRow,
-    publishRow,
-    getRow,
-    listRows,
-    createPrivateFile,
-    publishFile,
-    getFileMetadata,
-    downloadFile,
-    acquireLock,
-    releaseLock,
+    store: {
+      createPrivateRow,
+      publishRow,
+      getRow,
+      listRows,
+      createPrivateFile,
+      publishFile,
+      getFileMetadata,
+      downloadFile,
+      acquireLock,
+      releaseLock,
+    },
+    checkPublicationBoundary,
   };
 }
