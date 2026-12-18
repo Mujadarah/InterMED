@@ -1,0 +1,87 @@
+name: InterMED 203 isolated simulator verification
+on:
+  push:
+    branches: [raziel/ios-203-verification]
+    paths: [.github/workflows/intermed-203-verification.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: iOS 26.5 BSA on base
+            runner: macos-26
+            xcode: '26.6'
+            runtime: '26-5'
+            ref: 333b674e5bc0c9c9a1577f235db433879141e4b1
+            test: bsa
+          - label: iOS 26.5 BSA on PR head
+            runner: macos-26
+            xcode: '26.6'
+            runtime: '26-5'
+            ref: 387d4b774455209d55acb1385a6af6c9b00f6cc5
+            test: bsa
+          - label: iOS 27.2 search on PR head
+            runner: xcode-27
+            xcode: '27.2'
+            runtime: '27-2'
+            ref: 387d4b774455209d55acb1385a6af6c9b00f6cc5
+            test: search
+    env:
+      XCODE_VERSION: ${{ matrix.xcode }}
+      RUNTIME: ${{ matrix.runtime }}
+      TARGET_REF: ${{ matrix.ref }}
+      TEST_SET: ${{ matrix.test }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - name: Confirm exact source and simulator, run focused tests
+        working-directory: apps/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_REF"
+          echo "Source: $(git rev-parse HEAD)"
+          export DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          xcodebuild -version
+          xcrun simctl list devices available --json > "$RUNNER_TEMP/sim-devices.json"
+          udid="$(python3 - "$RUNTIME" "$RUNNER_TEMP/sim-devices.json" <<'PY'
+          import json, sys
+          runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-' + sys.argv[1]
+          with open(sys.argv[2]) as f:
+              devices = json.load(f)['devices'].get(runtime, [])
+          exact = [d for d in devices if d.get('isAvailable') and d['name'] == 'iPhone 17']
+          candidates = exact or sorted((d for d in devices if d.get('isAvailable') and d['name'].startswith('iPhone')), key=lambda d: d['name'])
+          if not candidates:
+              raise SystemExit('No available iPhone for ' + runtime)
+          print(runtime + ' / ' + candidates[0]['name'], file=sys.stderr)
+          print(candidates[0]['udid'])
+          PY
+          )"
+          tests=()
+          repeat=("-test-iterations" "1")
+          if [[ "$TEST_SET" == bsa ]]; then
+            tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testDevelopmentBSAUsesMostellerFixture")
+            repeat=("-test-iterations" "3")
+          else
+            tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch")
+            tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testIdenticalCatalogueRowsOpenAndSaveDistinctProducts")
+          fi
+          status=0
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -destination "platform=iOS Simulator,id=$udid,arch=arm64" \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/intermed-derived" \
+            -resultBundlePath "$RUNNER_TEMP/intermed-focused.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            "${tests[@]}" "${repeat[@]}" test || status=$?
+          if [[ -d "$RUNNER_TEMP/intermed-focused.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/intermed-focused.xcresult" --compact || true
+          fi
+          exit "$status"
