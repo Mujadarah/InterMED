@@ -25,6 +25,7 @@ private struct InterMEDHome: View {
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
+    @FocusState private var catalogueSearchFocused: Bool
     @State private var route: [CatalogueProductIdentity] = []
     @State private var removingFavorite: NativeFavorite?
     @State private var confirmsRecentClear = false
@@ -53,6 +54,9 @@ private struct InterMEDHome: View {
                 .tabItem { Label("Stare și setări", systemImage: "gearshape") }
         }
         .disabled(catalogue.localDataIsClearing)
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .catalogue { catalogueSearchFocused = false }
+        }
         .task {
             catalogue.openPreferences()
             await catalogue.openOfficial(query: query)
@@ -135,36 +139,98 @@ private struct InterMEDHome: View {
 
     private var catalogueTab: some View {
         NavigationStack(path: $route) {
-            List {
-                statusSection
-                if let snapshot = catalogue.snapshot {
-                    resultsSection(snapshot)
-                } else if catalogue.catalogueIsUpdating && catalogue.hasCatalogueGrant {
-                    ProgressView("Se pregătește catalogul ANMDMR")
-                        .accessibilityIdentifier("official-catalogue-loading")
-                } else {
-                    ContentUnavailableView(
-                        "Niciun catalog disponibil",
-                        systemImage: "books.vertical",
-                        description: Text(catalogue.hasCatalogueGrant
-                            ? "Deschide Stare și setări pentru a reîncerca descărcarea."
-                            : catalogue.canSignInForCatalogue
-                                ? "Conectează-te din Stare și setări pentru acces la catalogul privat."
-                                : "Catalogul oficial nu este disponibil în această versiune.")
-                    )
+            searchableCatalogueList
+                .navigationTitle("Medicamente")
+                .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
+                    let id = routeID.rawValue
+                    if let medicine = catalogue.snapshot?.medicine(id) {
+                        detail(medicine)
+                    } else {
+                        unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
+                    }
                 }
-            }
-            .navigationTitle("Medicamente")
-            .searchable(text: $query, prompt: "Denumire, substanță, CIM sau ATC")
-            .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
-                let id = routeID.rawValue
-                if let medicine = catalogue.snapshot?.medicine(id) {
-                    detail(medicine)
-                } else {
-                    unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
+                .onChange(of: query) { _, value in catalogue.search(value) }
+        }
+    }
+
+    private var searchableCatalogueList: some View {
+        // Search stays in the catalogue layout instead of entering a system
+        // search presentation that can cover tab navigation on iPhone.
+        VStack(spacing: 0) {
+            if catalogue.snapshot != nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Denumire, substanță sau CIM", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($catalogueSearchFocused)
+                        .onSubmit { catalogueSearchFocused = false }
+                        .accessibilityLabel("Caută în catalog")
+                        .accessibilityIdentifier("catalogue-search")
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Șterge căutarea")
+                    }
                 }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
             }
-            .onChange(of: query) { _, value in catalogue.search(value) }
+            catalogueList.scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    private var catalogueList: some View {
+        List {
+            statusSection
+            if let snapshot = catalogue.snapshot {
+                resultsSection(snapshot)
+            } else if catalogue.catalogueIsUpdating {
+                ProgressView("Se pregătește catalogul ANMDMR")
+                    .accessibilityIdentifier("official-catalogue-loading")
+            } else if catalogue.canSignInForCatalogue && !catalogue.hasPrivateSession {
+                Section {
+                    Text("Niciun catalog disponibil")
+                        .foregroundStyle(.secondary)
+                    Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
+                    privateCatalogueSignInFields
+                } header: {
+                    Text("Conectează-te la InterMED")
+                        .accessibilityIdentifier("catalogue-sign-in-heading")
+                }
+            } else if catalogue.hasCatalogueGrant {
+                Section {
+                    Text("Nu s-a putut deschide un catalog verificat.")
+                    Button("Reîncearcă descărcarea") { refreshCatalogue() }
+                        .accessibilityIdentifier("retry-official-catalogue")
+                }
+            } else {
+                ContentUnavailableView(
+                    "Niciun catalog disponibil",
+                    systemImage: "books.vertical",
+                    description: Text("Catalogul oficial nu este disponibil pentru această sesiune.")
+                )
+            }
+        }
+    }
+
+    private func refreshCatalogue() {
+        Task {
+            await catalogue.refreshOfficial(query: query)
+            catalogue.search(query)
         }
     }
 
@@ -227,6 +293,7 @@ private struct InterMEDHome: View {
                 Section {
                     ForEach(medicines, id: \.rowIdentity) { medicine in
                         Button {
+                            catalogueSearchFocused = false
                             catalogue.recordOpenedSearch(query)
                             route.append(.init(medicine.id))
                         } label: {
@@ -574,7 +641,7 @@ private struct InterMEDHome: View {
     }
 
     private var privateCatalogueAccess: some View {
-        Section("Acces privat ANMDMR") {
+        Section("Acces privat InterMED") {
             if catalogue.hasPrivateSession {
                 Label("Cont verificat pe acest dispozitiv", systemImage: "lock")
                 Button("Deconectează și șterge catalogul local", role: .destructive) {
@@ -585,42 +652,59 @@ private struct InterMEDHome: View {
                 }
                 .disabled(catalogue.catalogueAuthBusy || catalogue.catalogueIsUpdating || catalogue.localDataIsClearing)
             } else {
-                if catalogue.requestedCatalogueCode {
-                    SecureField("Cod din e-mail", text: $catalogueCode)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                    Button("Verifică codul") {
-                        let code = catalogueCode
-                        catalogueCode = ""
-                        Task {
-                            await catalogue.verifyCatalogueCode(code, query: query)
-                            catalogue.search(query)
-                        }
-                    }
-                    .disabled(catalogue.catalogueAuthBusy || catalogueCode.utf8.count != 6)
-                } else {
-                    TextField("E-mailul contului privat", text: $catalogueEmail)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
-                    Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
-                }
-                .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
-                if catalogue.catalogueAuthBusy { ProgressView() }
-                Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                privateCatalogueSignInFields
             }
         }
         .disabled(catalogue.localDataIsClearing)
     }
 
+    @ViewBuilder
+    private var privateCatalogueSignInFields: some View {
+        if catalogue.requestedCatalogueCode {
+            SecureField("Cod din e-mail", text: $catalogueCode)
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+            Button("Verifică codul") {
+                let code = catalogueCode
+                catalogueCode = ""
+                Task {
+                    await catalogue.verifyCatalogueCode(code, query: query)
+                    catalogue.search(query)
+                }
+            }
+            .disabled(catalogue.catalogueAuthBusy || catalogueCode.utf8.count != 6)
+        } else {
+            TextField("E-mailul contului privat", text: $catalogueEmail)
+                .textContentType(.emailAddress)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+        }
+        Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
+            Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
+        }
+        .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
+        if catalogue.catalogueAuthBusy {
+            ProgressView(catalogue.requestedCatalogueCode ? "Se verifică codul" : "Se solicită codul")
+        }
+        Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                #if DEBUG
+                Section("Instrumente de dezvoltare") {
+                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
+                        .accessibilityIdentifier("open-development-calculators")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                            .accessibilityIdentifier("open-interaction-preview")
+                    }
+                }
+                #endif
                 if catalogue.canSignInForCatalogue {
                     privateCatalogueAccess
                 }
@@ -644,14 +728,13 @@ private struct InterMEDHome: View {
                         }
                     }
                     if catalogue.hasCatalogueGrant {
-                        Button("Verifică actualizările") {
-                            Task {
-                                await catalogue.refreshOfficial(query: query)
-                                catalogue.search(query)
-                            }
+                        Button("Verifică actualizările") { refreshCatalogue() }
+                            .disabled(catalogue.catalogueIsUpdating)
+                        if catalogue.catalogueIsUpdating {
+                            ProgressView(catalogue.snapshot == nil
+                                ? "Se pregătește catalogul ANMDMR"
+                                : "Se verifică actualizările")
                         }
-                        .disabled(catalogue.catalogueIsUpdating)
-                        if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
                     } else if !catalogue.canSignInForCatalogue {
                         Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
                             .accessibilityIdentifier("official-catalogue-not-authorized")
@@ -705,16 +788,6 @@ private struct InterMEDHome: View {
                         .font(.footnote)
                 }
                 .disabled(!catalogue.canSavePreferences)
-                #if DEBUG
-                Section("Instrumente de dezvoltare") {
-                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
-                        .accessibilityIdentifier("open-development-calculators")
-                    if NativeReferenceState.fixtureCatalogueEnabled {
-                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
-                            .accessibilityIdentifier("open-interaction-preview")
-                    }
-                }
-                #endif
                 Section("Confidențialitate") {
                     Text("Favoritele și căutările recente se păstrează pe acest dispozitiv, fără cont.")
                     Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }

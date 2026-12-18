@@ -26,8 +26,11 @@ An authorized personal build requires an independently approved Appwrite
 publication (manifest row, bundle row and private file) readable only by the
 dedicated personal test account. Register the actual signed beta bundle ID
 with Appwrite when platform registration is needed. No server API key or user
-email goes into the app. In Settings, the tester can supply the account email,
-request an Appwrite one-time code and enter it on that device. The client
+email goes into the app. The empty Catalog screen offers InterMED sign-in
+directly; the same controls remain available in Settings. The tester can supply
+the authorized email, request an Appwrite one-time code and enter it on that
+device. No ANMDMR account is required. Catalog shows progress as it prepares
+the snapshot, and search is visible once a snapshot is ready. The client
 checks the account ID and stores the first-party session cookie in the
 device-only Keychain. No mail is sent until the user taps the request button.
 
