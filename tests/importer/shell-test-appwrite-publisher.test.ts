@@ -4,10 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { deriveStableId } from '@intermed/domain';
 import {
   createAppwriteStore,
-  createShellTestAppwriteStore,
+  createPersonalShellTestAppwriteStore,
   SHELL_TEST_PROJECT_ID,
 } from '../../infra/appwrite/functions/import-anmdmr/src/appwrite-store.js';
-import { createShellTestPublishBridge } from '../../infra/appwrite/functions/import-anmdmr/src/storage-bridge.js';
+import { createPersonalShellTestPublishBridge } from '../../infra/appwrite/functions/import-anmdmr/src/storage-bridge.js';
 
 const endpoint = 'https://fra.cloud.appwrite.io/v1';
 const chunkSize = 5 * 1024 * 1024;
@@ -16,6 +16,54 @@ const hash = (bytes: Uint8Array | string) =>
 const digest = (bytes: Uint8Array | string) => `sha256:${hash(bytes)}`;
 
 describe('Shell Test publication transport', () => {
+  it('sends and verifies the single private reader on both rows and every upload', async () => {
+    const expected = 'read("user:intermed-personal-ios")';
+    const total = chunkSize + 1;
+    let seen = 0;
+    let injectAnonymous = false;
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      const match = /tables\/([^/]+)\/rows$/.exec(url);
+      const applied = [injectAnonymous ? 'read("any")' : expected];
+      if (match) {
+        const payload = JSON.parse(String(init.body));
+        expect(payload.permissions).toEqual([expected]);
+        return Response.json({
+          $id: payload.rowId,
+          $tableId: match[1],
+          $permissions: applied,
+        });
+      }
+      if (!(init.body instanceof FormData)) throw new Error('Expected file');
+      expect(init.body.getAll('permissions[]')).toEqual([expected]);
+      return Response.json({
+        $id: 'private-test-file',
+        bucketId: 'published-datasets',
+        sizeOriginal: total,
+        chunksTotal: 2,
+        chunksUploaded: ++seen,
+        $permissions: applied,
+      });
+    });
+    const store = createPersonalShellTestAppwriteStore({
+      fetch,
+      serverKey: 'fixture',
+      canPublish: () => true,
+    });
+    await store.publishFile(
+      'published-datasets',
+      'private-test-file',
+      new Blob([new Uint8Array(total)]),
+      'fictional.json',
+    );
+    await store.publishRow('dataset-bundles', 'private-test-descriptor', {});
+    await store.publishRow('dataset-versions', 'private-test-manifest', {});
+    expect(fetch).toHaveBeenCalledTimes(4);
+    injectAnonymous = true;
+    await expect(
+      store.publishRow('dataset-versions', 'private-test-unsafe', {}),
+    ).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+
   it('keeps Development walled off and uploads a full-scale bundle in verified chunks', async () => {
     const total = 31_636_643;
     const candidate = Buffer.alloc(total);
@@ -37,7 +85,9 @@ describe('Shell Test publication transport', () => {
       );
       if (!(init.body instanceof FormData)) throw new Error('Expected form');
       expect(init.body.get('fileId')).toBe('synthetic-id');
-      expect(init.body.getAll('permissions[]')).toEqual(['read("any")']);
+      expect(init.body.getAll('permissions[]')).toEqual([
+        'read("user:intermed-personal-ios")',
+      ]);
       const file = init.body.get('file');
       if (!(file instanceof Blob)) throw new Error('Expected part');
       const part = Buffer.from(await file.arrayBuffer());
@@ -50,7 +100,7 @@ describe('Shell Test publication transport', () => {
         sizeOriginal: total,
         chunksTotal: Math.ceil(total / chunkSize),
         chunksUploaded: seen,
-        $permissions: ['read("any")'],
+        $permissions: ['read("user:intermed-personal-ios")'],
       });
     });
     expect(() =>
@@ -61,7 +111,7 @@ describe('Shell Test publication transport', () => {
         serverKey: 'fixture',
       }),
     ).toThrow('Untrusted project');
-    const transport = createShellTestAppwriteStore({
+    const transport = createPersonalShellTestAppwriteStore({
       fetch,
       canPublish: () => true,
       serverKey: 'fixture',
@@ -80,7 +130,7 @@ describe('Shell Test publication transport', () => {
     const data = new Uint8Array(chunkSize + 1);
     data[chunkSize] = 123;
     const fetch = vi.fn(async () => new Response(data));
-    const store = createShellTestAppwriteStore({
+    const store = createPersonalShellTestAppwriteStore({
       fetch,
       serverKey: 'fixture',
       canPublish: () => true,
@@ -110,10 +160,11 @@ describe('Shell Test publication transport', () => {
         $id: id,
         rowSecurity: true,
         fileSecurity: true,
-        $permissions: id === 'import-runs' ? ['read("any")'] : [],
+        $permissions:
+          id === 'import-runs' ? ['read("user:intermed-personal-ios")'] : [],
       });
     });
-    const store = createShellTestAppwriteStore({
+    const store = createPersonalShellTestAppwriteStore({
       fetch,
       serverKey: 'fixture',
       canPublish: () => true,
@@ -135,10 +186,10 @@ describe('Shell Test publication transport', () => {
         sizeOriginal: total,
         chunksTotal: 2,
         chunksUploaded: 1,
-        $permissions: ['read("any")'],
+        $permissions: ['read("user:intermed-personal-ios")'],
       });
     });
-    const store = createShellTestAppwriteStore({
+    const store = createPersonalShellTestAppwriteStore({
       fetch,
       serverKey: 'fixture',
       canPublish: () => valid,
@@ -163,10 +214,10 @@ describe('Shell Test publication transport', () => {
         sizeOriginal: total,
         chunksTotal: 2,
         chunksUploaded: 1,
-        $permissions: ['read("any")'],
+        $permissions: ['read("user:intermed-personal-ios")'],
       }),
     );
-    const store = createShellTestAppwriteStore({
+    const store = createPersonalShellTestAppwriteStore({
       fetch,
       serverKey: 'fixture',
       canPublish: () => true,
@@ -228,7 +279,7 @@ describe('Shell Test baseline compatibility', () => {
       downloadFile,
       publishFile: vi.fn(),
     };
-    const bridge = createShellTestPublishBridge({
+    const bridge = createPersonalShellTestPublishBridge({
       store,
       sha256: { hash },
       publicationTimestamp: '2026-12-18T00:00:00.000Z',

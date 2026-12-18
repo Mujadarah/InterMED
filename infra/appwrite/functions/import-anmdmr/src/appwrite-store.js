@@ -574,8 +574,14 @@ export function createAppwriteStore(options) {
   return createStore(options, false).store;
 }
 
-/** Operator-only publication transport; the Development function never calls it. */
-export function createShellTestAppwriteStore({ fetch, serverKey, canPublish }) {
+const PERSONAL_READ = 'read("user:intermed-personal-ios")';
+
+/** A different entry point with a fixed, non-user-selectable personal ACL. */
+export function createPersonalShellTestAppwriteStore({
+  fetch,
+  serverKey,
+  canPublish,
+}) {
   const { store, checkPublicationBoundary } = createStore(
     {
       fetch,
@@ -585,6 +591,7 @@ export function createShellTestAppwriteStore({ fetch, serverKey, canPublish }) {
     },
     true,
     canPublish,
+    PERSONAL_READ,
   );
   return { ...store, checkPublicationBoundary };
 }
@@ -593,6 +600,7 @@ function createStore(
   { fetch, endpoint, projectId, serverKey, maxBytes = MAX_SINGLE_BYTES },
   shellTest,
   canPublish = () => false,
+  audienceRead = 'read("any")',
 ) {
   if (typeof fetch !== 'function') {
     throw new StoreError('BAD_REQUEST', 'Missing fetch');
@@ -615,6 +623,19 @@ function createStore(
   }
 
   const databaseId = DATABASE_ID;
+
+  const personal = audienceRead === PERSONAL_READ;
+  function verifyAudience(resource) {
+    if (
+      personal &&
+      (!Array.isArray(resource.$permissions) ||
+        resource.$permissions.length !== 1 ||
+        resource.$permissions[0] !== audienceRead)
+    ) {
+      throw new StoreError('UNAUTHORIZED', 'Publication audience mismatch');
+    }
+    return resource;
+  }
 
   /** Send an authenticated request and translate transport or HTTP failures. */
   async function request(path, options = {}) {
@@ -716,7 +737,7 @@ function createStore(
   async function publishRow(tableId, rowId, data) {
     validateTableId(tableId, ALLOWED_TABLES_PUBLISH);
     validateId(rowId);
-    const bodyStr = serializeRowPayload(rowId, data, ['read("any")']);
+    const bodyStr = serializeRowPayload(rowId, data, [audienceRead]);
     if (Buffer.byteLength(bodyStr, 'utf8') > maxBytes) {
       throw new StoreError('BAD_REQUEST', 'Payload too large');
     }
@@ -728,7 +749,7 @@ function createStore(
         body: bodyStr,
       },
     );
-    return verifyRowShape(res, rowId, tableId);
+    return verifyAudience(verifyRowShape(res, rowId, tableId));
   }
 
   /** Read an allowed row and verify the returned identity and context. */
@@ -793,10 +814,12 @@ function createStore(
       !(fileBlob instanceof Blob) ||
       fileBlob.size <= maxBytes
     ) {
-      return uploadFile(bucketId, fileId, fileBlob, fileName, {
-        allowedBuckets: ALLOWED_BUCKETS_PUBLISH,
-        entries: ['read("any")'],
-      });
+      return verifyAudience(
+        await uploadFile(bucketId, fileId, fileBlob, fileName, {
+          allowedBuckets: ALLOWED_BUCKETS_PUBLISH,
+          entries: [audienceRead],
+        }),
+      );
     }
     validateBucketId(bucketId, ALLOWED_BUCKETS_PUBLISH);
     validateId(fileId);
@@ -814,7 +837,7 @@ function createStore(
         fileBlob.slice(start, end, 'application/json'),
         fileName,
       );
-      body.append('permissions[]', 'read("any")');
+      body.append('permissions[]', audienceRead);
       response = verifyFileShape(
         await requestJson(`/storage/buckets/${bucketId}/files`, {
           method: 'POST',
@@ -835,7 +858,7 @@ function createStore(
       response.chunksUploaded !== chunks ||
       !Array.isArray(response.$permissions) ||
       response.$permissions.length !== 1 ||
-      response.$permissions[0] !== 'read("any")'
+      response.$permissions[0] !== audienceRead
     ) {
       throw new StoreError('SERVER_ERROR', 'Incomplete upload');
     }

@@ -1,5 +1,7 @@
 import {
   deserializeCatalogue,
+  deriveStableId,
+  parseStableId,
   MISSING,
   evaluateSourcePermission,
   presentField,
@@ -35,6 +37,18 @@ const publicUses = [
   'offline-cache',
 ] as const;
 
+const personalUses = [
+  'retrieval',
+  'server-storage',
+  'transformation',
+  'display',
+  'offline-cache',
+] as const;
+type ReleaseScope = 'public' | 'personal';
+
+/** Exact Shell Test audience; never permits a caller-selected role or user. */
+export const ANMDMR_PERSONAL_APPWRITE_USER = 'intermed-personal-ios';
+
 export interface AnmdmrReleaseApproval {
   readonly permission: SourcePermissionRecord;
   readonly stagedFileSha256: string;
@@ -49,13 +63,25 @@ export interface AnmdmrReleaseApproval {
   readonly baselineFingerprint: string | null;
 }
 
+export interface AnmdmrPersonalReleaseApproval extends AnmdmrReleaseApproval {
+  readonly audience: 'personal-shell-test';
+  readonly appwriteUserId: typeof ANMDMR_PERSONAL_APPWRITE_USER;
+}
+
 function permits(
   approval: AnmdmrReleaseApproval,
   sourceVersion: string,
   now: string,
+  scope: ReleaseScope,
 ): boolean {
   if (!hasExplicitAnmdmrUses(approval.permission)) return false;
-  return publicUses.every(
+  if (
+    scope === 'personal' &&
+    (approval.permission.allowedUses.includes('redistribution') ||
+      !approval.permission.prohibitedUses.includes('redistribution'))
+  )
+    return false;
+  return (scope === 'public' ? publicUses : personalUses).every(
     (use) =>
       evaluateSourcePermission(
         approval.permission,
@@ -68,6 +94,7 @@ function permits(
 function createIdentityCatalogue(
   staged: MedicationCatalogueSnapshot,
   approval: AnmdmrReleaseApproval,
+  scope: ReleaseScope,
 ): MedicationCatalogueSnapshot | null {
   const version = staged.datasetVersions[0];
   const source = staged.dataSources[0];
@@ -85,6 +112,18 @@ function createIdentityCatalogue(
     version.id === approval.baselineVersionId
   )
     return null;
+  let generationId = version.id;
+  if (scope === 'personal') {
+    const original = parseStableId('DatasetVersion', version.id);
+    if (!original.ok) return null;
+    const personal = deriveStableId(
+      'DatasetVersion',
+      original.sourceId,
+      original.sourceRecordKey + '-personal-ios',
+    );
+    if (!personal.ok || personal.id === approval.baselineVersionId) return null;
+    generationId = personal.id;
+  }
   return sealCatalogue({
     ...staged,
     dataSources: [
@@ -95,7 +134,7 @@ function createIdentityCatalogue(
           approval.permission.rightsReference,
         ),
         rightsStatus: 'granted',
-        allowedUses: [...publicUses],
+        allowedUses: [...(scope === 'public' ? publicUses : personalUses)],
         prohibitedUses: approval.permission.prohibitedUses,
         permissionExpiresAt: presentField(approval.permission.expiresAt),
         attributionRequirements: presentField(approval.attribution),
@@ -112,7 +151,8 @@ function createIdentityCatalogue(
     datasetVersions: [
       {
         ...version,
-        version: `anmdmr-${approval.permission.sourceVersion}`,
+        id: generationId,
+        version: `anmdmr-${approval.permission.sourceVersion}${scope === 'personal' ? '-personal-ios' : ''}`,
         rightsApprovalReference: approval.permission.rightsReference,
         clinicalReviewReference: approval.permission.clinicalReviewReference,
         previousVersionId:
@@ -122,8 +162,13 @@ function createIdentityCatalogue(
         status: 'validated',
       },
     ],
+    dosageForms: staged.dosageForms.map((form) => ({
+      ...form,
+      datasetVersionId: generationId,
+    })),
     products: staged.products.map((product) => ({
       ...product,
+      datasetVersionId: generationId,
       route: MISSING,
       atcCodeIds: [],
       manufacturerIds: [],
@@ -151,6 +196,7 @@ function readReviewedStage(
   stagedBytes: Uint8Array,
   approval: AnmdmrReleaseApproval,
   sourceVersion: string,
+  scope: ReleaseScope,
 ): {
   stage: PrivateAnmdmrStage;
   candidate: MedicationCatalogueSnapshot;
@@ -171,7 +217,7 @@ function readReviewedStage(
     return null;
   const raw = deserializeCatalogue(JSON.stringify(stage.catalogue));
   if (!raw.ok) return null;
-  const candidate = createIdentityCatalogue(raw.snapshot, approval);
+  const candidate = createIdentityCatalogue(raw.snapshot, approval, scope);
   return candidate ? { stage, candidate } : null;
 }
 
@@ -181,11 +227,12 @@ function guardReleaseWrites(
   approval: AnmdmrReleaseApproval,
   sourceVersion: string,
   now: () => string,
+  scope: ReleaseScope,
 ): AnmdmrReleasePorts {
   function guard(): void {
     if (!writable)
       throw new Error('ANMDMR baseline is not available for writes');
-    if (!permits(approval, sourceVersion, now()))
+    if (!permits(approval, sourceVersion, now(), scope))
       throw new Error('ANMDMR permission no longer valid');
   }
   return {
@@ -212,29 +259,46 @@ function guardReleaseWrites(
   };
 }
 
-/** Promote an exact private, reviewed stage through the existing atomic publisher.
- * The scheduled fetcher cannot call this without a separate, trusted approval.
- */
-export async function publishReviewedAnmdmrCatalogue({
-  stagedBytes,
-  config,
-  approval,
-  ports,
-  now,
-}: {
+interface AnmdmrReleaseRequest {
   readonly stagedBytes: Uint8Array;
   readonly config: CanonicalImporterConfig;
   readonly approval: AnmdmrReleaseApproval;
   readonly ports: AnmdmrReleasePorts;
   readonly now: () => string;
-}): Promise<
-  PublishResult | { readonly status: 'blocked'; readonly reason: string }
-> {
+}
+type AnmdmrReleaseResult =
+  PublishResult | { readonly status: 'blocked'; readonly reason: string };
+
+/** Public redistribution remains a separate explicit authorization. */
+export function publishReviewedAnmdmrCatalogue(
+  request: AnmdmrReleaseRequest,
+): Promise<AnmdmrReleaseResult> {
+  return publishReviewedAnmdmrRelease(request, 'public');
+}
+
+/** Fixed single-account release; approval must explicitly exclude redistribution. */
+export async function publishReviewedPersonalAnmdmrCatalogue(
+  request: Omit<AnmdmrReleaseRequest, 'approval'> & {
+    readonly approval: AnmdmrPersonalReleaseApproval;
+  },
+): Promise<AnmdmrReleaseResult> {
+  if (
+    request.approval.audience !== 'personal-shell-test' ||
+    request.approval.appwriteUserId !== ANMDMR_PERSONAL_APPWRITE_USER
+  )
+    return { status: 'blocked', reason: 'wrong-private-audience' };
+  return publishReviewedAnmdmrRelease(request, 'personal');
+}
+
+async function publishReviewedAnmdmrRelease(
+  { stagedBytes, config, approval, ports, now }: AnmdmrReleaseRequest,
+  scope: ReleaseScope,
+): Promise<AnmdmrReleaseResult> {
   assertValidConfig(config);
   const blocked = (reason: string) => ({ status: 'blocked' as const, reason });
   if (
     config.sourceKey !== ANMDMR_DEFAULT_SOURCE_KEY ||
-    !permits(approval, config.sourceVersion, now())
+    !permits(approval, config.sourceVersion, now(), scope)
   )
     return blocked('rights-not-permitted');
   if (
@@ -251,6 +315,7 @@ export async function publishReviewedAnmdmrCatalogue({
     stagedBytes,
     approval,
     config.sourceVersion,
+    scope,
   );
   if (!reviewed) return blocked('invalid-stage');
   const { stage, candidate } = reviewed;
@@ -290,7 +355,7 @@ export async function publishReviewedAnmdmrCatalogue({
     baselineFingerprint: approval.baselineFingerprint,
     largeRemovalRequired,
   };
-  if (!permits(approval, config.sourceVersion, now()))
+  if (!permits(approval, config.sourceVersion, now(), scope))
     return blocked('rights-not-permitted');
 
   return publish({
@@ -311,6 +376,7 @@ export async function publishReviewedAnmdmrCatalogue({
         approval,
         config.sourceVersion,
         now,
+        scope,
       ),
       readCandidate: async () => candidateBytes,
       readReview: async () => ({

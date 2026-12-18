@@ -842,15 +842,22 @@ export function createPublishBridge(options) {
   return createPublicationBridge(options, false);
 }
 
-/** Fixed dataset/project profile for reviewed ANMDMR only, never the deployed function. */
-export function createShellTestPublishBridge(options) {
+/** Fixed private-only Shell Test profile, never the deployed Development function. */
+export function createPersonalShellTestPublishBridge(options) {
   if (!Number.isFinite(shellUtcMillis(options.publicationTimestamp))) {
     throw new BridgeError(
       'row-invalid',
       'immutable UTC publication time required',
     );
   }
-  return createPublicationBridge({ ...options, dataset: 'anmdmr' }, true);
+  return createPublicationBridge(
+    {
+      ...options,
+      dataset: 'anmdmr',
+      expectedPermission: 'read("user:intermed-personal-ios")',
+    },
+    true,
+  );
 }
 
 function createPublicationBridge(options, shellTest) {
@@ -866,6 +873,18 @@ function createPublicationBridge(options, shellTest) {
     publicationTimestamp,
   } = options;
   const { journal } = shared;
+  function verifyAudience(resource) {
+    if (
+      options.expectedPermission &&
+      (!Array.isArray(resource.$permissions) ||
+        resource.$permissions.length !== 1 ||
+        resource.$permissions[0] !== options.expectedPermission)
+    )
+      throw new BridgeError(
+        'audience-invalid',
+        'immutable personal object audience mismatch',
+      );
+  }
   /** Resolve the canonical generation to its physical public bundle download URL. */
   function resolvePublicUrl(versionId, fileName) {
     void fileName;
@@ -949,7 +968,18 @@ function createPublicationBridge(options, shellTest) {
     /** Read bundle bytes by canonical ID, ignoring fileName; return null when missing. */
     async readPublishedBundleFile(versionId, fileName) {
       void fileName;
-      return downloadOrNull(BUCKETS.published, bundleFileId(sha256, versionId));
+      const fileId = bundleFileId(sha256, versionId);
+      if (options.expectedPermission) {
+        try {
+          verifyAudience(
+            await store.getFileMetadata(BUCKETS.published, fileId),
+          );
+        } catch (error) {
+          if (isNotFound(error)) return null;
+          throw error;
+        }
+      }
+      return downloadOrNull(BUCKETS.published, fileId);
     },
     /**
      * Read the first descriptor listed for the canonical version ID and resolve
@@ -960,11 +990,20 @@ function createPublicationBridge(options, shellTest) {
       const rows = rowsOf(
         await store.listRows(TABLES.publishedBundles, [
           queryEqual('datasetVersionId', versionId),
-          queryLimit(1),
+          queryLimit(options.expectedPermission ? 2 : 1),
         ]),
       );
       const row = rows[0];
       if (!row) return null;
+      if (
+        options.expectedPermission &&
+        (rows.length !== 1 || row.fileId !== bundleFileId(sha256, versionId))
+      )
+        throw new BridgeError(
+          'audience-invalid',
+          'immutable personal descriptor link mismatch',
+        );
+      verifyAudience(row);
       return projectDescriptorRow(row, bundleUrl(row.fileId));
     },
     /**
@@ -983,6 +1022,7 @@ function createPublicationBridge(options, shellTest) {
         if (!isNotFound(error)) throw error;
       }
       if (row === null) return null;
+      verifyAudience(row);
       return projectManifestRow(row);
     },
     /**
