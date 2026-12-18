@@ -18,7 +18,7 @@ jobs:
             runner: xcode-27
             xcode: '27.2'
             runtime: '27-2'
-            ref: 387d4b774455209d55acb1385a6af6c9b00f6cc5
+            ref: d72544056c44d6e7c5373c6fd5cf4c44c63cb1dd
             test: search
     env:
       XCODE_VERSION: ${{ matrix.xcode }}
