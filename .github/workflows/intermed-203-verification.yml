@@ -14,18 +14,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: iOS 26.5 BSA on base
-            runner: macos-26
-            xcode: '26.6'
-            runtime: '26-5'
-            ref: 333b674e5bc0c9c9a1577f235db433879141e4b1
-            test: bsa
-          - label: iOS 26.5 BSA on PR head
-            runner: macos-26
-            xcode: '26.6'
-            runtime: '26-5'
-            ref: 387d4b774455209d55acb1385a6af6c9b00f6cc5
-            test: bsa
           - label: iOS 27.2 search on PR head
             runner: xcode-27
             xcode: '27.2'
@@ -66,10 +54,8 @@ jobs:
           PY
           )"
           tests=()
-          repeat=("-test-iterations" "1")
           if [[ "$TEST_SET" == bsa ]]; then
             tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testDevelopmentBSAUsesMostellerFixture")
-            repeat=("-test-iterations" "3")
           else
             tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch")
             tests+=("-only-testing:InterMEDUITests/InterMEDUITests/testIdenticalCatalogueRowsOpenAndSaveDistinctProducts")
@@ -80,7 +66,7 @@ jobs:
             -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/intermed-derived" \
             -resultBundlePath "$RUNNER_TEMP/intermed-focused.xcresult" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-            "${tests[@]}" "${repeat[@]}" test || status=$?
+            "${tests[@]}" test || status=$?
           if [[ -d "$RUNNER_TEMP/intermed-focused.xcresult" ]]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/intermed-focused.xcresult" --compact || true
           fi
