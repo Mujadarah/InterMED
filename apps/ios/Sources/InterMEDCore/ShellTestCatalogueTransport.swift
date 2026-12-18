@@ -76,10 +76,13 @@ public struct ShellTestCatalogueTransport: Sendable {
 
     public init() {}
 
-    public func manifestRequest() throws -> URLRequest {
-        try rowsRequest("dataset-versions", [
+    public func manifestRequest(identities: [String]) throws -> URLRequest {
+        guard !identities.isEmpty, identities.count <= 4, identities.allSatisfy(Self.validVersionID)
+        else { throw CatalogueTransportError.invalidResponse }
+        return try rowsRequest("dataset-versions", [
             .init(method: "equal", attribute: "dataset", values: [Self.dataset]),
             .init(method: "equal", attribute: "status", values: ["published"]),
+            .init(method: "equal", attribute: "datasetVersionId", values: identities),
             .init(method: "orderDesc", attribute: "publishedAt"),
             .init(method: "limit", integerValues: [1])
         ])

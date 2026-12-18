@@ -96,11 +96,16 @@ actor OfflineCatalogueStore {
         values.isExcludedFromBackup = true
         try location.setResourceValues(values)
         #endif
-        try candidate.bytes.write(to: slotURL(slot), options: .atomic)
+        #if os(iOS)
+        let protection: Data.WritingOptions = [.atomic, .completeFileProtection]
+        #else
+        let protection: Data.WritingOptions = .atomic
+        #endif
+        try candidate.bytes.write(to: slotURL(slot), options: protection)
         let next = Entry(slot: slot, stamp: candidate.stamp)
         _ = try read(next)
         let newPointer = Pointer(active: next, previous: current?.entry)
-        try JSONEncoder().encode(newPointer).write(to: pointerURL, options: .atomic)
+        try JSONEncoder().encode(newPointer).write(to: pointerURL, options: protection)
         return true
     }
 

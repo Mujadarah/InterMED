@@ -5,12 +5,11 @@ and parity checklist](../../plan/NATIVE_IOS.md). The current development
 revision implements native navigation, local search, details, Favorites, recent
 searches, JSON backup/restore and a confirmed local-data reset in Settings.
 Normal launches do not offer a fictional catalogue or interaction preview. The
-checked-in build does not download the hosted catalogue or read real medication
-data because it has no independent grant. Debug simulator tests explicitly
-enable isolated fictional fixtures. They are never exposed in Release builds.
+personal Shell Test build can download only its exact private ANMDMR lookup
+generation after the tester signs in. Debug simulator tests explicitly enable
+isolated fictional fixtures. They are never exposed in Release builds.
 
-The native transport can validate an anonymous Shell Test download as a
-candidate. It binds the release and bundle metadata, limits file sizes, and
+The native transport checks authenticated Shell Test downloads before activation. It binds the release and bundle metadata, limits file sizes, and
 verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
 fingerprint as the published dataset contract, validates each record and checks that its links
@@ -20,6 +19,27 @@ to a separate, unexpired permission for the exact identity-only generation.
 On first launch with a grant, the app uses the verified local catalogue if available;
 otherwise it downloads the matching Appwrite publication. Later launches use the
 verified cache offline. Without a grant, it neither opens the cache nor makes a request.
+
+## Private catalogue session
+
+An authorized personal build requires an independently approved Appwrite
+publication (manifest row, bundle row and private file) readable only by the
+dedicated personal test account. Register the actual signed beta bundle ID
+with Appwrite when platform registration is needed. No server API key or user
+email goes into the app. In Settings, the tester can supply the account email,
+request an Appwrite one-time code and enter it on that device. The client
+checks the account ID and stores the first-party session cookie in the
+device-only Keychain. No mail is sent until the user taps the request button.
+
+The app never issues an anonymous catalogue request and fetches only exact
+generation IDs named in its independent grants. It keeps the verified snapshot
+available offline on the same device until either the source permission or
+the known Appwrite session expiry. Server-side revocation is detected on the
+next authenticated request, not while the device is offline. Local sign-out
+deletes the credential and downloaded catalogue; it does not remotely revoke
+the Appwrite session on other devices. The checked-in personal grant is bound
+to one exact generation, one account, and an expiration. It does not
+authorize old snapshots, public distribution, or clinical decision support.
 
 ## Build and test
 

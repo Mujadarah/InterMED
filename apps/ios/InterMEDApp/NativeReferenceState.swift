@@ -21,9 +21,62 @@ final class NativeReferenceState {
     private var isDemoSelected = false
     private var didOpenOfficial = false
 
-    private let runtime = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-        .first.map { NativeCatalogueRuntime(directory: $0.appendingPathComponent("InterMEDCatalogue", isDirectory: true)) }
+    private let account: AppleCatalogueAccount
+    private let runtime: NativeCatalogueRuntime?
+    private(set) var hasPrivateSession = false
+    private(set) var requestedCatalogueCode = false
+    private(set) var catalogueAuthBusy = false
+    var showsCatalogueAuthError = false
 
+    var canSignInForCatalogue: Bool { NativeCatalogueRuntime.hasConfiguredPrivatePublication }
+
+    init() {
+        let account = AppleCatalogueAccount()
+        self.account = account
+        self.runtime = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first.map { NativeCatalogueRuntime(directory: $0.appendingPathComponent("InterMEDPrivateCatalogue", isDirectory: true),
+                                               account: account) }
+    }
+
+    func requestCatalogueCode(address: String) async {
+        guard canSignInForCatalogue, !catalogueAuthBusy, !hasPrivateSession else { return }
+        catalogueAuthBusy = true
+        defer { catalogueAuthBusy = false }
+        do {
+            try await account.sendEmailCode(to: address)
+            requestedCatalogueCode = true
+        } catch { showsCatalogueAuthError = true }
+    }
+
+    func verifyCatalogueCode(_ code: String, query: String) async {
+        guard canSignInForCatalogue, requestedCatalogueCode, !catalogueAuthBusy,
+              !catalogueIsUpdating, !hasPrivateSession else { return }
+        catalogueAuthBusy = true
+        defer { catalogueAuthBusy = false }
+        do {
+            try await account.verifyEmailCode(code)
+            requestedCatalogueCode = false
+            didOpenOfficial = false
+            hasPrivateSession = true
+            await openOfficial(query: query)
+        } catch { showsCatalogueAuthError = true }
+    }
+
+    func signOutOfCatalogue() async {
+        guard !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
+        catalogueAuthBusy = true
+        defer { catalogueAuthBusy = false }
+        hasPrivateSession = false
+        hasCatalogueGrant = false
+        officialSnapshot = nil
+        if !isDemoSelected { snapshot = nil; cancelSearch() }
+        requestedCatalogueCode = false
+        didOpenOfficial = false
+        do {
+            try await account.signOutLocal()
+            try await runtime?.clearLocalCatalogue()
+        } catch { showsCatalogueAuthError = true }
+    }
 
     private let store: LocalPreferencesStore? = {
         #if DEBUG
@@ -63,6 +116,7 @@ final class NativeReferenceState {
         catalogueIsUpdating = true
         defer { catalogueIsUpdating = false }
         hasCatalogueGrant = await runtime.hasCurrentGrant
+        hasPrivateSession = await account.authorizedUntil != nil
         do {
             officialSnapshot = try await runtime.openOrDownload().map(NativeCatalogueSnapshot.init)
             if !isDemoSelected { snapshot = officialSnapshot; search(query) }
@@ -72,6 +126,7 @@ final class NativeReferenceState {
             catalogueProblem = true
         }
         hasCatalogueGrant = await runtime.hasCurrentGrant
+        hasPrivateSession = await account.authorizedUntil != nil
     }
 
     func refreshOfficial(query: String) async {
@@ -84,6 +139,7 @@ final class NativeReferenceState {
             if !isDemoSelected { snapshot = officialSnapshot; search(query) }
         } catch { catalogueProblem = true }
         hasCatalogueGrant = await runtime.hasCurrentGrant
+        hasPrivateSession = await account.authorizedUntil != nil
         if !hasCatalogueGrant {
             officialSnapshot = nil
             if !isDemoSelected { snapshot = nil; cancelSearch() }
@@ -98,7 +154,8 @@ final class NativeReferenceState {
     var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
 
     func clearExpiredCatalogue() async {
-        guard let deadline = catalogueDeadline, deadline <= .now else { return }
+        hasPrivateSession = await account.authorizedUntil != nil
+        guard let deadline = catalogueDeadline, deadline <= .now || !hasPrivateSession else { return }
         officialSnapshot = nil
         if !isDemoSelected { snapshot = nil; cancelSearch() }
         if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }

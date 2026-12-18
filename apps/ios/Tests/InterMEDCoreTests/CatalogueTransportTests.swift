@@ -10,8 +10,8 @@ final class CatalogueTransportTests: XCTestCase {
     private let versionID = "dv\u{1f}native-test\u{1f}v1"
     private let testDigest = "sha256:" + String(repeating: "a", count: 64)
 
-    func testUsesPublicReadOnlyManifestRequestAndVersionScopedDescriptor() throws {
-        let request = try source.manifestRequest()
+    func testUsesExactGenerationManifestRequestAndVersionScopedDescriptor() throws {
+        let request = try source.manifestRequest(identities: [versionID])
         XCTAssertEqual(request.httpMethod, "GET")
         XCTAssertEqual(request.url?.host, "fra.cloud.appwrite.io")
         XCTAssertEqual(request.url?.path, "/v1/tablesdb/intermed-datasets/tables/dataset-versions/rows")
@@ -22,6 +22,11 @@ final class CatalogueTransportTests: XCTestCase {
         let requestComponents = try XCTUnwrap(request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) })
         let queries = try XCTUnwrap(requestComponents.queryItems).map(\.value)
         XCTAssertTrue(queries.contains { $0?.contains(#""published""#) == true })
+        let match = queries.compactMap { $0 }.first { $0.contains("datasetVersionId") }
+        let predicate = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(match).utf8)) as? [String: Any])
+        XCTAssertEqual(predicate["values"] as? [String], [versionID])
+        XCTAssertThrowsError(try source.manifestRequest(identities: []))
+        XCTAssertThrowsError(try source.manifestRequest(identities: ["untrusted-row-id"]))
         let manifest = try source.decodeManifest(makeManifest())
         let query = try XCTUnwrap(source.descriptorRequest(for: manifest).url)
         XCTAssertTrue(query.absoluteString.contains("dataset-bundles"))

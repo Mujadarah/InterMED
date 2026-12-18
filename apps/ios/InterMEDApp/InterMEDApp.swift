@@ -37,6 +37,8 @@ private struct InterMEDHome: View {
     @State private var emptyBackup = false
     @State private var backupError = false
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
+    @State private var catalogueEmail = ""
+    @State private var catalogueCode = ""
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -119,6 +121,11 @@ private struct InterMEDHome: View {
                 }
             }
         }
+        .alert("Accesul privat la catalog nu a putut fi confirmat", isPresented: $catalogue.showsCatalogueAuthError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Verifică adresa, codul și conexiunea, apoi încearcă din nou.")
+        }
         .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -141,7 +148,9 @@ private struct InterMEDHome: View {
                         systemImage: "books.vertical",
                         description: Text(catalogue.hasCatalogueGrant
                             ? "Deschide Stare și setări pentru a reîncerca descărcarea."
-                            : "Catalogul oficial nu este disponibil în această versiune.")
+                            : catalogue.canSignInForCatalogue
+                                ? "Conectează-te din Stare și setări pentru acces la catalogul privat."
+                                : "Catalogul oficial nu este disponibil în această versiune.")
                     )
                 }
             }
@@ -564,9 +573,57 @@ private struct InterMEDHome: View {
         pendingRestore = .init(filename: filename, preview: preview)
     }
 
+    private var privateCatalogueAccess: some View {
+        Section("Acces privat ANMDMR") {
+            if catalogue.hasPrivateSession {
+                Label("Cont verificat pe acest dispozitiv", systemImage: "lock")
+                Button("Deconectează și șterge catalogul local", role: .destructive) {
+                    Task {
+                        await catalogue.signOutOfCatalogue()
+                        route.removeAll()
+                    }
+                }
+                .disabled(catalogue.catalogueAuthBusy || catalogue.catalogueIsUpdating || catalogue.localDataIsClearing)
+            } else {
+                if catalogue.requestedCatalogueCode {
+                    SecureField("Cod din e-mail", text: $catalogueCode)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                    Button("Verifică codul") {
+                        let code = catalogueCode
+                        catalogueCode = ""
+                        Task {
+                            await catalogue.verifyCatalogueCode(code, query: query)
+                            catalogue.search(query)
+                        }
+                    }
+                    .disabled(catalogue.catalogueAuthBusy || catalogueCode.utf8.count != 6)
+                } else {
+                    TextField("E-mailul contului privat", text: $catalogueEmail)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
+                    Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
+                }
+                .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
+                if catalogue.catalogueAuthBusy { ProgressView() }
+                Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(catalogue.localDataIsClearing)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                if catalogue.canSignInForCatalogue {
+                    privateCatalogueAccess
+                }
                 Section("Catalog local") {
                     if let snapshot = catalogue.snapshot {
                         LabeledContent("Versiune", value: snapshot.version)
@@ -595,7 +652,7 @@ private struct InterMEDHome: View {
                         }
                         .disabled(catalogue.catalogueIsUpdating)
                         if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
-                    } else {
+                    } else if !catalogue.canSignInForCatalogue {
                         Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
                             .accessibilityIdentifier("official-catalogue-not-authorized")
                             .foregroundStyle(.secondary)
