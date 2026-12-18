@@ -25,6 +25,7 @@ private struct InterMEDHome: View {
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
+    @FocusState private var catalogueSearchFocused: Bool
     @State private var route: [CatalogueProductIdentity] = []
     @State private var removingFavorite: NativeFavorite?
     @State private var confirmsRecentClear = false
@@ -53,6 +54,9 @@ private struct InterMEDHome: View {
                 .tabItem { Label("Stare și setări", systemImage: "gearshape") }
         }
         .disabled(catalogue.localDataIsClearing)
+        .onChange(of: selectedTab) { _, tab in
+            if tab != .catalogue { catalogueSearchFocused = false }
+        }
         .task {
             catalogue.openPreferences()
             await catalogue.openOfficial(query: query)
@@ -149,16 +153,43 @@ private struct InterMEDHome: View {
         }
     }
 
-    @ViewBuilder
     private var searchableCatalogueList: some View {
-        if catalogue.snapshot != nil {
-            catalogueList.searchable(
-                text: $query,
-                placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "Denumire, substanță sau CIM"
-            )
-        } else {
-            catalogueList
+        // Search stays in the catalogue layout instead of entering a system
+        // search presentation that can cover tab navigation on iPhone.
+        VStack(spacing: 0) {
+            if catalogue.snapshot != nil {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Denumire, substanță sau CIM", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .focused($catalogueSearchFocused)
+                        .onSubmit { catalogueSearchFocused = false }
+                        .accessibilityLabel("Caută în catalog")
+                        .accessibilityIdentifier("catalogue-search")
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Șterge căutarea")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal)
+                .padding(.top, 4)
+                .padding(.bottom, 8)
+            }
+            catalogueList.scrollDismissesKeyboard(.interactively)
         }
     }
 
@@ -262,6 +293,7 @@ private struct InterMEDHome: View {
                 Section {
                     ForEach(medicines, id: \.rowIdentity) { medicine in
                         Button {
+                            catalogueSearchFocused = false
                             catalogue.recordOpenedSearch(query)
                             route.append(.init(medicine.id))
                         } label: {
@@ -663,6 +695,16 @@ private struct InterMEDHome: View {
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                #if DEBUG
+                Section("Instrumente de dezvoltare") {
+                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
+                        .accessibilityIdentifier("open-development-calculators")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                            .accessibilityIdentifier("open-interaction-preview")
+                    }
+                }
+                #endif
                 if catalogue.canSignInForCatalogue {
                     privateCatalogueAccess
                 }
@@ -746,16 +788,6 @@ private struct InterMEDHome: View {
                         .font(.footnote)
                 }
                 .disabled(!catalogue.canSavePreferences)
-                #if DEBUG
-                Section("Instrumente de dezvoltare") {
-                    NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
-                        .accessibilityIdentifier("open-development-calculators")
-                    if NativeReferenceState.fixtureCatalogueEnabled {
-                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
-                            .accessibilityIdentifier("open-interaction-preview")
-                    }
-                }
-                #endif
                 Section("Confidențialitate") {
                     Text("Favoritele și căutările recente se păstrează pe acest dispozitiv, fără cont.")
                     Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }

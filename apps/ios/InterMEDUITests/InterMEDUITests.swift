@@ -11,7 +11,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["catalogue-sign-in-heading"].waitForExistence(timeout: 5))
         assertPrivateCatalogueIsSignedOut(app)
-        XCTAssertFalse(app.searchFields.firstMatch.exists, "Search is unavailable until a catalogue is ready.")
+        XCTAssertFalse(app.textFields["catalogue-search"].exists, "Search is unavailable until a catalogue is ready.")
         let settings = app.tabBars.buttons["Stare și setări"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -57,7 +57,7 @@ final class InterMEDUITests: XCTestCase {
         confirmDemo.tap()
         catalogue.tap()
 
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["catalogue-search"]
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Search must be usable on the ready Catalog screen without a swipe.")
         search.tap()
@@ -116,13 +116,8 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertEqual(toggle.label, "Elimină din Favorite")
         back.tap()
 
-        if !favorites.isHittable {
-            // Search presentation may cover the tab bar. Exiting it here
-            // comes after verifying the original query survived Back.
-            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Anulați", "Anulează"])).firstMatch
-            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-            cancel.tap()
-        }
+        XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Favorites must be reachable after Back without cancelling search.")
         favorites.tap()
         let persistedFavorite = app.descendants(matching: .any)["favorite-demo-sirex-40"].firstMatch
         XCTAssertTrue(persistedFavorite.waitForExistence(timeout: 5))
@@ -195,7 +190,7 @@ final class InterMEDUITests: XCTestCase {
         confirmDemo.tap()
         app.tabBars.buttons["Catalog"].tap()
 
-        let search = app.searchFields.firstMatch
+        let search = app.textFields["catalogue-search"]
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Search must be usable on the ready Catalog screen without a swipe.")
         search.tap()
@@ -245,11 +240,9 @@ final class InterMEDUITests: XCTestCase {
         }
 
         let favorites = app.tabBars.buttons["Favorite"]
-        if !favorites.isHittable {
-            let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["Cancel", "Anulați", "Anulează"])).firstMatch
-            XCTAssertTrue(cancel.waitForExistence(timeout: 5))
-            cancel.tap()
-        }
+        XCTAssertEqual(search.value as? String, "dublivol")
+        XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Favorites must be reachable after opening both search results.")
         favorites.tap()
         for suffix in ["A", "B"] {
             let row = app.descendants(matching: .any)["favorite-test-twin-" + suffix].firstMatch
@@ -369,9 +362,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
-        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
-        XCTAssertTrue(open.isHittable)
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Debug calculator entry must be reachable on Settings without swiping.")
         open.tap()
+        XCTAssertTrue(app.navigationBars["Calculatoare de test"].waitForExistence(timeout: 10))
 
         let submit = app.buttons["calculator-submit"]
         for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
@@ -445,9 +439,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         let open = app.descendants(matching: .any)["open-development-calculators"].firstMatch
-        for _ in 0..<4 where !open.isHittable { app.swipeUp() }
-        XCTAssertTrue(open.isHittable)
+        XCTAssertTrue(open.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Debug calculator entry must be reachable on Settings without swiping.")
         open.tap()
+        XCTAssertTrue(app.navigationBars["Calculatoare de test"].waitForExistence(timeout: 10))
         chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app)
         return app
     }
@@ -478,9 +473,13 @@ final class InterMEDUITests: XCTestCase {
         for (field, sample) in values {
             let input = app.textFields["calculator-input-" + field]
             for _ in 0..<4 where !input.isHittable { app.swipeUp() }
-            XCTAssertTrue(input.isHittable, "Missing calculator input: " + field)
+            XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "Missing calculator input: " + field)
             input.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
+                          "Calculator keyboard did not open: " + field)
             input.typeText(sample)
+            XCTAssertEqual(input.value as? String, sample)
         }
     }
 
