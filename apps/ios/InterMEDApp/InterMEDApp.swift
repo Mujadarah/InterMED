@@ -37,6 +37,8 @@ private struct InterMEDHome: View {
     @State private var emptyBackup = false
     @State private var backupError = false
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
+    @State private var catalogueEmail = ""
+    @State private var catalogueCode = ""
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -119,6 +121,11 @@ private struct InterMEDHome: View {
                 }
             }
         }
+        .alert("Accesul privat la catalog nu a putut fi confirmat", isPresented: $catalogue.showsCatalogueAuthError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Verifică adresa, codul și conexiunea, apoi încearcă din nou.")
+        }
         .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -132,13 +139,18 @@ private struct InterMEDHome: View {
                 statusSection
                 if let snapshot = catalogue.snapshot {
                     resultsSection(snapshot)
+                } else if catalogue.catalogueIsUpdating && catalogue.hasCatalogueGrant {
+                    ProgressView("Se pregătește catalogul ANMDMR")
+                        .accessibilityIdentifier("official-catalogue-loading")
                 } else {
                     ContentUnavailableView(
                         "Niciun catalog disponibil",
                         systemImage: "books.vertical",
                         description: Text(catalogue.hasCatalogueGrant
-                            ? "Deschide Stare și setări pentru a verifica actualizările."
-                            : "Deschide Stare și setări pentru a încerca datele demonstrative din această versiune.")
+                            ? "Deschide Stare și setări pentru a reîncerca descărcarea."
+                            : catalogue.canSignInForCatalogue
+                                ? "Conectează-te din Stare și setări pentru acces la catalogul privat."
+                                : "Catalogul oficial nu este disponibil în această versiune.")
                     )
                 }
             }
@@ -354,7 +366,7 @@ private struct InterMEDHome: View {
             }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
-                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Date fictive InterMED")
+                LabeledContent("Sursă", value: medicine.sourceLabel ?? "Sursa nu este furnizată")
                 if let version = medicine.sourceVersion { detailValue("Versiunea sursei", version) }
                 if let record = medicine.sourceRecord { detailValue("Referința din sursă", record) }
                 Label("Nu pentru uz clinic", systemImage: "info.circle")
@@ -447,20 +459,24 @@ private struct InterMEDHome: View {
 
     private var favoritesTab: some View {
         let snapshot = catalogue.snapshot
-        let references = rowReferences(for: catalogue.preferences.favorites.compactMap { favorite in
+        let visibleFavorites = catalogue.preferences.favorites.filter { favorite in
+            NativeReferenceState.fixtureCatalogueEnabled
+                || (!favorite.productID.hasPrefix("demo-") && !favorite.productID.hasPrefix("test-twin-"))
+        }
+        let references = rowReferences(for: visibleFavorites.compactMap { favorite in
             guard snapshot?.favoriteAvailability(favorite.productID) == .available else { return nil }
             return snapshot?.medicine(favorite.productID)
         })
         return NavigationStack {
             List {
-                if catalogue.preferences.favorites.isEmpty {
+                if visibleFavorites.isEmpty {
                     ContentUnavailableView(
                         "Niciun favorit",
                         systemImage: "star",
                         description: Text("Poți salva un medicament din fișa lui.")
                     )
                 }
-                ForEach(catalogue.preferences.favorites) { favorite in
+                ForEach(visibleFavorites) { favorite in
                     favoriteRow(favorite, reference: references[favorite.id])
                 }
             }
@@ -557,9 +573,57 @@ private struct InterMEDHome: View {
         pendingRestore = .init(filename: filename, preview: preview)
     }
 
+    private var privateCatalogueAccess: some View {
+        Section("Acces privat ANMDMR") {
+            if catalogue.hasPrivateSession {
+                Label("Cont verificat pe acest dispozitiv", systemImage: "lock")
+                Button("Deconectează și șterge catalogul local", role: .destructive) {
+                    Task {
+                        await catalogue.signOutOfCatalogue()
+                        route.removeAll()
+                    }
+                }
+                .disabled(catalogue.catalogueAuthBusy || catalogue.catalogueIsUpdating || catalogue.localDataIsClearing)
+            } else {
+                if catalogue.requestedCatalogueCode {
+                    SecureField("Cod din e-mail", text: $catalogueCode)
+                        .keyboardType(.numberPad)
+                        .textContentType(.oneTimeCode)
+                    Button("Verifică codul") {
+                        let code = catalogueCode
+                        catalogueCode = ""
+                        Task {
+                            await catalogue.verifyCatalogueCode(code, query: query)
+                            catalogue.search(query)
+                        }
+                    }
+                    .disabled(catalogue.catalogueAuthBusy || catalogueCode.utf8.count != 6)
+                } else {
+                    TextField("E-mailul contului privat", text: $catalogueEmail)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
+                    Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
+                }
+                .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
+                if catalogue.catalogueAuthBusy { ProgressView() }
+                Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .disabled(catalogue.localDataIsClearing)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                if catalogue.canSignInForCatalogue {
+                    privateCatalogueAccess
+                }
                 Section("Catalog local") {
                     if let snapshot = catalogue.snapshot {
                         LabeledContent("Versiune", value: snapshot.version)
@@ -570,12 +634,14 @@ private struct InterMEDHome: View {
                             detailValue("Data publicării la sursă", upstream)
                         }
                     }
-                    if catalogue.snapshot?.isDemo == true {
-                        Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
-                            .accessibilityIdentifier("hide-demo-catalogue")
-                    } else {
-                        Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
-                            .accessibilityIdentifier("open-demo-catalogue")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        if catalogue.snapshot?.isDemo == true {
+                            Button("Ascunde catalogul demonstrativ") { catalogue.hideDemo(query: query) }
+                                .accessibilityIdentifier("hide-demo-catalogue")
+                        } else {
+                            Button("Deschide catalogul demonstrativ") { confirmsDemoChange = true }
+                                .accessibilityIdentifier("open-demo-catalogue")
+                        }
                     }
                     if catalogue.hasCatalogueGrant {
                         Button("Verifică actualizările") {
@@ -586,7 +652,7 @@ private struct InterMEDHome: View {
                         }
                         .disabled(catalogue.catalogueIsUpdating)
                         if catalogue.catalogueIsUpdating { ProgressView("Se verifică actualizările") }
-                    } else {
+                    } else if !catalogue.canSignInForCatalogue {
                         Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
                             .accessibilityIdentifier("official-catalogue-not-authorized")
                             .foregroundStyle(.secondary)
@@ -606,7 +672,9 @@ private struct InterMEDHome: View {
                         Text("Nu s-a putut deschide un catalog oficial verificat. Căutarea în catalogul oficial nu este disponibilă.")
                             .accessibilityIdentifier("official-catalogue-unavailable")
                     }
-                    Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
+                    }
                 }
                 Section("Copie de rezervă") {
                     Button("Exportă preferințele", systemImage: "square.and.arrow.up") {
@@ -633,7 +701,7 @@ private struct InterMEDHome: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("favorites-restore-result")
                     }
-                    Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente. Favoritele demonstrative nu sunt exportate.")
+                    Text("Fișierul exportat include căutările recente. La import se adaugă doar favoritele, fără a le înlocui pe cele existente.")
                         .font(.footnote)
                 }
                 .disabled(!catalogue.canSavePreferences)
@@ -641,8 +709,10 @@ private struct InterMEDHome: View {
                 Section("Instrumente de dezvoltare") {
                     NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
                         .accessibilityIdentifier("open-development-calculators")
-                    NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
-                        .accessibilityIdentifier("open-interaction-preview")
+                    if NativeReferenceState.fixtureCatalogueEnabled {
+                        NavigationLink("Interacțiuni de test") { DevelopmentInteractionsView() }
+                            .accessibilityIdentifier("open-interaction-preview")
+                    }
                 }
                 #endif
                 Section("Confidențialitate") {

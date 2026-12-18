@@ -3,11 +3,39 @@ import XCTest
 
 final class InterMEDUITests: XCTestCase {
     @MainActor
+    func testNormalLaunchDoesNotOfferFictionalCatalogue() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        assertPrivateCatalogueIsSignedOut(app)
+        XCTAssertFalse(app.buttons["open-demo-catalogue"].exists)
+        for _ in 0..<4 { app.swipeUp() }
+        XCTAssertFalse(app.descendants(matching: .any)["open-interaction-preview"].firstMatch.exists)
+    }
+
+    @MainActor
+    private func assertPrivateCatalogueIsSignedOut(_ app: XCUIApplication) {
+        let email = app.textFields["E-mailul contului privat"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10), "Expected the private ANMDMR sign-in form.")
+        let requestCode = app.buttons["Trimite cod prin e-mail"]
+        XCTAssertTrue(requestCode.waitForExistence(timeout: 5))
+        XCTAssertFalse(requestCode.isEnabled, "An empty address must not send a sign-in code.")
+        XCTAssertFalse(app.buttons["Verifică actualizările"].exists, "Signed-out users cannot download the official catalogue.")
+        XCTAssertFalse(app.descendants(matching: .any)["official-catalogue-offline-ready"].firstMatch.exists)
+    }
+
+    @MainActor
     func testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
         let isolationID = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = isolationID
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let catalogue = app.tabBars.buttons["Catalog"]
@@ -16,10 +44,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Niciun catalog disponibil"].waitForExistence(timeout: 10))
 
         settings.tap()
-        XCTAssertTrue(app.staticTexts["official-catalogue-not-authorized"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["official-catalogue-offline-ready"].firstMatch.exists)
+        assertPrivateCatalogueIsSignedOut(app)
         let openDemo = app.buttons["open-demo-catalogue"]
-        XCTAssertTrue(openDemo.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !openDemo.isHittable { app.swipeUp() }
+        XCTAssertTrue(openDemo.wait(for: \.isHittable, toEqual: true, timeout: 10))
         openDemo.tap()
         let confirmDemo = app.buttons["Deschide datele fictive"]
         XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
@@ -149,6 +177,7 @@ final class InterMEDUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]
@@ -266,14 +295,22 @@ final class InterMEDUITests: XCTestCase {
             XCTAssertTrue(exported.label.contains("2026"), exported.label)
             if shouldConfirm {
                 confirm.tap()
-                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
-                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
-                XCTAssertTrue(result.exists)
-                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
             } else {
                 XCTAssertTrue(cancel.exists)
                 cancel.tap()
             }
+            // The tab bar can be present in the accessibility tree while the
+            // restore sheet still blocks touch during its dismissal animation.
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 10),
+                          "The restore sheet should dismiss after Confirm or Cancel.")
+            if shouldConfirm {
+                let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
+                for _ in 0..<3 where !result.isHittable { app.swipeUp() }
+                XCTAssertTrue(result.exists)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+            }
+            XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                          "Favorites must be tappable after dismissing the restore sheet.")
             favorites.tap()
             if shouldConfirm {
                 XCTAssertTrue(restored.waitForExistence(timeout: 5))
@@ -412,15 +449,23 @@ final class InterMEDUITests: XCTestCase {
 
     @MainActor
     private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication) {
-        let element = app.descendants(matching: .any)[picker].firstMatch
+        let form = app.navigationBars["Calculatoare de test"]
+        XCTAssertTrue(form.waitForExistence(timeout: 10), "Return to the calculator form before opening " + picker)
+        let element = app.buttons[picker]
         for _ in 0..<4 where !element.isHittable { app.swipeUp() }
-        XCTAssertTrue(element.isHittable, "Missing calculator picker: " + picker)
+        XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Calculator picker not tappable: " + picker)
         element.tap()
         let choice = app.descendants(matching: .any)[option].firstMatch
-        XCTAssertTrue(choice.waitForExistence(timeout: 5), "Missing calculator option: " + option)
-        XCTAssertTrue(choice.isHittable)
+        XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10),
+                      "Calculator option not tappable: " + option)
         choice.tap()
-        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        // The covered form can reappear in the accessibility tree before the
+        // picker destination has popped. Wait for navigation before interacting again.
+        XCTAssertTrue(choice.waitForNonExistence(timeout: 10),
+                      "Calculator options did not dismiss after selecting " + option)
+        XCTAssertTrue(form.waitForExistence(timeout: 10),
+                      "Calculator form not restored after selecting " + option)
     }
 
     @MainActor
@@ -452,6 +497,7 @@ final class InterMEDUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]

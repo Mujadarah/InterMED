@@ -6,22 +6,22 @@ team to run the simulator.
 
 ## Build and run on Brandon's Mac
 
-1. Fetch the [native-only PR #200](https://github.com/Mujadarah/InterMED/pull/200) and check out the exact commit identified in the handoff message after its native and medication-data checks pass. Use the commit SHA rather than assuming a moving branch is still verified.
+1. Fetch `origin/main` and check out the exact post-merge commit identified in
+   the handoff message after its native and medication-data checks pass.
 2. Open `apps/ios/InterMED.xcodeproj`. Select **InterMED** and an iPhone
    simulator. CI verified Xcode 26.6 and an iPhone 17 simulator on iOS 26.5.
    Press **⌘R**. The Swift package is local and needs no dependency download,
    account, or secret.
-3. In the app, go to **Stare și setări → Deschide catalogul demonstrativ** and
-   confirm. In **Catalog**, search `sirex`, open **Șirex 40**, add it to
-   **Favorite**, then return and confirm the search stays. Quit and run again;
-   the Favorite should remain even before reopening the demo catalogue.
+3. In an ordinary launch, a build without an approved catalogue shows that none
+   is available and does not offer a demo. Run the XCTest target for isolated
+   fixture-based search and Favorites coverage. This does not verify the real
+   catalogue on a signed iPhone.
 4. To reproduce CI, use `swift test` from `apps/ios` and **Product → Test** in
    Xcode with the shared scheme. See the [complete test gates](NATIVE_IOS_TESTING.md).
 
-The verified build includes demo search, backup/restore, local-data controls,
-and Debug-only calculators and fictional interaction preview. No real
-catalogue is enabled. A clean simulator run does not establish complete
-product acceptance or physical-device readiness.
+The checked-in configuration does not enable a real catalogue. A real-data
+handoff requires a reviewed exact Appwrite publication, online validation and
+offline device verification; a green simulator run does not establish those.
 
 The native target includes the existing InterMED monogram as an opaque 1024 px
 image in an [Apple app icon asset catalog](https://developer.apple.com/documentation/xcode/configuring-your-app-icon).

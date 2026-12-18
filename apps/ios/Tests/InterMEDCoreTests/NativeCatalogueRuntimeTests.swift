@@ -23,6 +23,70 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testFirstLaunchDownloadsApprovedCatalogueAndColdReopenUsesOnlyCache() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture(publication: "2025-12-31T23:00:00.121+00:00")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                          loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                          clock: { instant })
+        let initial = try await first.openOrDownload()
+        XCTAssertEqual(initial?.manifest.identity, manifest.identity)
+        XCTAssertEqual(initial?.search("FICT-CIM-0001").matches.count, 1)
+        let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                            clock: { instant })
+        let reopened = try await offline.openOrDownload()
+        XCTAssertEqual(reopened?.manifest.identity, manifest.identity)
+        XCTAssertEqual(reopened?.search("FICT-CIM-0001").matches.count, 1)
+        let disabled = NativeCatalogueRuntime(directory: directory, grants: [], loader: NoDownloadExpected(),
+                                             clock: { instant })
+        let disabledCatalogue = try await disabled.openOrDownload()
+        XCTAssertNil(disabledCatalogue)
+    }
+
+    func testOfflineCatalogueRequiresPrivateSessionAndStopsAtSessionExpiry() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let clock = TestClock(instant)
+        let sessionExpiry = instant.addingTimeInterval(10)
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                           loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                           clock: { clock.now }, privateAccessUntil: { sessionExpiry })
+        let initial = try await first.openOrDownload()
+        let catalogue = try XCTUnwrap(initial)
+        XCTAssertEqual(catalogue.validUntil, sessionExpiry)
+        XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.count, 1)
+        let signedOut = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                               loader: NoDownloadExpected(), clock: { clock.now },
+                                               privateAccessUntil: { nil })
+        let unavailable = try await signedOut.openOrDownload()
+        XCTAssertNil(unavailable)
+        clock.advance(to: sessionExpiry)
+        XCTAssertTrue(catalogue.search("FICT-CIM-0001").matches.isEmpty)
+        let expired = try await first.openOrDownload()
+        XCTAssertNil(expired)
+    }
+
+    func testSessionCookieMustBeSecureAndBelongToExactAppwriteProject() throws {
+        let appwrite = try XCTUnwrap(URL(string: "https://fra.cloud.appwrite.io/v1/account/sessions/token"))
+        let foreign = try XCTUnwrap(URL(string: "https://other.invalid/v1/account/sessions/token"))
+        let key = "a_session_" + AppleCatalogueAccount.project
+        let valid = key + "=synthetic_cookie; Path=/; Secure; HttpOnly"
+        XCTAssertEqual(AppleCatalogueAccount.sessionCookie(from: valid, for: appwrite), key + "=synthetic_cookie")
+        XCTAssertNil(AppleCatalogueAccount.sessionCookie(from: valid, for: foreign))
+        XCTAssertNil(AppleCatalogueAccount.sessionCookie(from: key + "=synthetic_cookie; Path=/", for: appwrite))
+        XCTAssertNil(AppleCatalogueAccount.sessionCookie(from: "a_session_other=synth; Secure", for: appwrite))
+    }
+
     func testColdOpenNeedsIndependentExactGrantAndKeepsSourceFields() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture()
@@ -243,6 +307,26 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         return (manifest, bytes)
     }
 }
+private struct FirstDownload: NativeCatalogueLoading {
+    let candidate: NativeCatalogueCandidate
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTAssertNil(currentIdentity)
+        XCTAssertNil(currentChecksum)
+        guard permits(candidate.manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
+        return candidate
+    }
+}
+
+private struct NoDownloadExpected: NativeCatalogueLoading {
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTFail("Opening a cached or unauthorized catalogue must not reach the network")
+        throw URLError(.notConnectedToInternet)
+    }
+}
+
 private struct InterruptedDownload: NativeCatalogueLoading {
     let current: NativeCatalogueManifest
     let candidate: NativeCatalogueManifest

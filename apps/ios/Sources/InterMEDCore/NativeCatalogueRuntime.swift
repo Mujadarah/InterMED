@@ -49,23 +49,37 @@ public actor NativeCatalogueRuntime {
         case noGrant, invalidPublicationTime, invalidStoredGeneration
     }
 
-    private static let trustedShellTestGrants: [ShellTestCatalogueApproval] = []
+    // One-account Shell Test only. The Appwrite ACL still denies anonymous or other accounts.
+    private static let trustedShellTestGrants: [ShellTestCatalogueApproval] = [
+        .init(generationID: "dv\u{1f}anmdmr.nomenclator\u{1f}dryrun-2026-12-17-personal-ios",
+              checksum: "sha256:8699099f95c9c32cf239ce17228ba445e62f75b7e1bc41f56242ab69a2180a08",
+              rightsReference: "intermed-owner-authorized-personal-evaluation-2026-12-18-no-public-redistribution",
+              clinicalReviewReference: "intermed-owner-lookup-only-review-2026-12-18-no-clinical-use",
+              validUntil: Date(timeIntervalSince1970: 1800166341))
+    ]
     private let grants: [ShellTestCatalogueApproval]
     private let store: OfflineCatalogueStore
     private let loader: any NativeCatalogueLoading
     private let clock: @Sendable () -> Date
+    private let privateAccessUntil: @Sendable () async -> Date?
     private var revision: UInt64 = 0
 
-    public init(directory: URL) {
+    public static var hasConfiguredPrivatePublication: Bool { !trustedShellTestGrants.isEmpty }
+
+    public init(directory: URL, account: AppleCatalogueAccount = AppleCatalogueAccount()) {
         self.init(directory: directory, grants: Self.trustedShellTestGrants,
-                  loader: AppleCatalogueLoader(), clock: { Date() })
+                  loader: AppleCatalogueLoader(account: account,
+                                               generationIDs: Self.trustedShellTestGrants.map(\.generationID)),
+                  clock: { Date() }, privateAccessUntil: { await account.authorizedUntil })
     }
 
     init(directory: URL, grants: [ShellTestCatalogueApproval], loader: any NativeCatalogueLoading,
-         clock: @escaping @Sendable () -> Date) {
+         clock: @escaping @Sendable () -> Date,
+         privateAccessUntil: @escaping @Sendable () async -> Date? = { .distantFuture }) {
         self.grants = grants
         self.loader = loader
         self.clock = clock
+        self.privateAccessUntil = privateAccessUntil
         self.store = OfflineCatalogueStore(directory: directory) { generation in
             _ = try Self.checkedSnapshot(generation, grants: grants, now: clock())
         }
@@ -73,18 +87,38 @@ public actor NativeCatalogueRuntime {
 
     /// The interface can identify a missing authorization without a network
     /// request or examining a previously stored catalogue.
-    public var hasCurrentGrant: Bool { grants.contains { clock() < $0.validUntil } }
+    public var hasCurrentGrant: Bool {
+        get async {
+            guard grants.contains(where: { clock() < $0.validUntil }),
+                  let expiry = await privateAccessUntil() else { return false }
+            return clock() < expiry
+        }
+    }
 
     public func current() async throws -> NativeApprovedCatalogue? {
-        guard hasCurrentGrant else { return nil }
         let started = revision
+        guard await hasCurrentGrant, revision == started else { return nil }
         guard let stored = try await store.current(), revision == started else { return nil }
         let validated = try Self.checkedSnapshot(stored.generation, grants: grants, now: clock())
         guard let manifest = stored.generation.stamp.manifest else { throw Failure.invalidStoredGeneration }
         let view = try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot)
-        guard clock() < validated.validUntil else { throw Failure.noGrant }
+        guard let privateExpiry = await privateAccessUntil(), revision == started
+        else { return nil }
+        let validUntil = min(validated.validUntil, privateExpiry)
+        guard clock() < validUntil else { throw Failure.noGrant }
         return .init(manifest: manifest, recoveredPrevious: stored.recoveredPrevious,
-                     validUntil: validated.validUntil, clock: clock, display: view)
+                     validUntil: validUntil, clock: clock, display: view)
+    }
+
+    /// Reopen a verified local catalogue without using the network. Only a
+    /// first launch with an active grant and no local copy downloads a candidate.
+    public func openOrDownload() async throws -> NativeApprovedCatalogue? {
+        let started = revision
+        guard await hasCurrentGrant, revision == started else { return nil }
+        if let cached = try await current() { return cached }
+        try Task.checkCancellation()
+        guard await hasCurrentGrant, revision == started else { return nil }
+        return try await update()
     }
 
     public func clearLocalCatalogue() async throws {
@@ -94,8 +128,8 @@ public actor NativeCatalogueRuntime {
 
     /// A failed check/download does not discard the current visible generation.
     public func update() async throws -> NativeApprovedCatalogue? {
-        guard hasCurrentGrant else { throw Failure.noGrant }
         let started = revision
+        guard await hasCurrentGrant, revision == started else { throw Failure.noGrant }
         let expected = await store.accessEpoch
         let current = try await store.current()
         guard revision == started else { throw OfflineCatalogueStore.Failure.clearedDuringUpdate }
@@ -108,6 +142,7 @@ public actor NativeCatalogueRuntime {
                 $0.checksum == manifest.checksum && now() < $0.validUntil }
         }
         guard revision == started else { throw OfflineCatalogueStore.Failure.clearedDuringUpdate }
+        guard await hasCurrentGrant, revision == started else { throw Failure.noGrant }
         if let downloaded {
             let manifest = downloaded.manifest
             guard let publishedAt = Self.publicationDate(manifest.publicationDate) else {
@@ -141,11 +176,15 @@ public actor NativeCatalogueRuntime {
     }
 
     private static func publicationDate(_ raw: String?) -> Date? {
-        guard let raw, raw.utf8.count <= 30, raw.hasSuffix("Z") else { return nil }
+        guard let raw, raw.utf8.count <= 30 else { return nil }
+        // Appwrite datetime columns return UTC as +00:00 rather than Z.
+        // Normalize only that exact offset; keep the canonical round trip.
+        let canonical = raw.hasSuffix("+00:00") ? String(raw.dropLast(6)) + "Z" : raw
+        guard canonical.hasSuffix("Z") else { return nil }
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = raw.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
+        formatter.formatOptions = canonical.contains(".") ? [.withInternetDateTime, .withFractionalSeconds] : [.withInternetDateTime]
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        guard let date = formatter.date(from: raw), formatter.string(from: date) == raw else { return nil }
+        guard let date = formatter.date(from: canonical), formatter.string(from: date) == canonical else { return nil }
         return date
     }
 }

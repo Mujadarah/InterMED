@@ -2,23 +2,44 @@
 
 The native Swift/SwiftUI client is the sole application. See the [native scope
 and parity checklist](../../plan/NATIVE_IOS.md). The current development
-revision implements native navigation and a clearly marked, optional fictional
-catalogue with local search, details, Favorites, recent searches and JSON
-backup/restore and a confirmed local-data reset in Settings. The checked-in build does not download the hosted
-catalogue or read real medication data because it has no independent grant. Debug builds have development calculators with no saved
-inputs and an opt-in interaction preview with a fixed set of fictional products
-and an optional comparison between two fictional sources. These tools are excluded from Release builds and
-are not for clinical use.
+revision implements native navigation, local search, details, Favorites, recent
+searches, JSON backup/restore and a confirmed local-data reset in Settings.
+Normal launches do not offer a fictional catalogue or interaction preview. The
+personal Shell Test build can download only its exact private ANMDMR lookup
+generation after the tester signs in. Debug simulator tests explicitly enable
+isolated fictional fixtures. They are never exposed in Release builds.
 
-The native transport can validate an anonymous Shell Test download as a
-candidate. It binds the release and bundle metadata, limits file sizes, and
+The native transport checks authenticated Shell Test downloads before activation. It binds the release and bundle metadata, limits file sizes, and
 verifies the compressed and decoded lengths and SHA-256 digests. It also checks
 the embedded generation, source set, record counts, and the same internal
 fingerprint as the published dataset contract, validates each record and checks that its links
 resolve. The offline store keeps a previous validated generation when a write
 fails or a newer download is corrupt. The iOS runtime binds storage and display
 to a separate, unexpired permission for the exact identity-only generation.
-Without a configured grant, it neither opens cached data nor makes a request.
+On first launch with a grant, the app uses the verified local catalogue if available;
+otherwise it downloads the matching Appwrite publication. Later launches use the
+verified cache offline. Without a grant, it neither opens the cache nor makes a request.
+
+## Private catalogue session
+
+An authorized personal build requires an independently approved Appwrite
+publication (manifest row, bundle row and private file) readable only by the
+dedicated personal test account. Register the actual signed beta bundle ID
+with Appwrite when platform registration is needed. No server API key or user
+email goes into the app. In Settings, the tester can supply the account email,
+request an Appwrite one-time code and enter it on that device. The client
+checks the account ID and stores the first-party session cookie in the
+device-only Keychain. No mail is sent until the user taps the request button.
+
+The app never issues an anonymous catalogue request and fetches only exact
+generation IDs named in its independent grants. It keeps the verified snapshot
+available offline on the same device until either the source permission or
+the known Appwrite session expiry. Server-side revocation is detected on the
+next authenticated request, not while the device is offline. Local sign-out
+deletes the credential and downloaded catalogue; it does not remotely revoke
+the Appwrite session on other devices. The checked-in personal grant is bound
+to one exact generation, one account, and an expiration. It does not
+authorize old snapshots, public distribution, or clinical decision support.
 
 ## Build and test
 
@@ -28,9 +49,9 @@ Without a configured grant, it neither opens cached data nor makes a request.
 - On a Mac with a supported Xcode and iOS simulator SDK, open
   `apps/ios/InterMED.xcodeproj`, select the **InterMED** scheme and a simulator.
   The project uses a local Swift package and no third-party packages.
-- On first launch, open **Stare și setări → Deschide catalogul demonstrativ**.
-  Search for `șirex` or `sirex`, inspect both strengths, save one product
-  to **Favorite**, then return to the same search.
+- On an ordinary launch, a build without an approved catalogue should show
+  that none is available, not substitute a fictional list. Run the XCTest target
+  to exercise search and Favorites with explicitly enabled test fixtures.
 - The development bundle identifier in the Xcode project is for unsigned
   simulator builds. For device tests, use a separately selected and
   team-owned beta identifier and signing configuration. This repository
