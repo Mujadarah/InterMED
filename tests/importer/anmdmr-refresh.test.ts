@@ -6,7 +6,10 @@ import {
   refreshAnmdmrCatalogue,
 } from '../../packages/importer/src/anmdmr-refresh';
 import {
+  ANMDMR_PERSONAL_APPWRITE_USER,
   publishReviewedAnmdmrCatalogue,
+  publishReviewedPersonalAnmdmrCatalogue,
+  type AnmdmrPersonalReleaseApproval,
   type AnmdmrReleaseApproval,
 } from '../../packages/importer/src/anmdmr-publication';
 import { downloadAnmdmrWorkbook } from '../../scripts/anmdmr-workbook-transport';
@@ -307,6 +310,56 @@ describe('reviewed ANMDMR publication', () => {
         status: 'present',
         value: 'Fictional test source only',
       },
+    });
+  });
+
+  it('seals a distinct account-only generation without redistribution permissions', async () => {
+    const { store, request } = await releaseScenario();
+    const approval: AnmdmrPersonalReleaseApproval = {
+      ...request.approval,
+      audience: 'personal-shell-test' as const,
+      appwriteUserId: ANMDMR_PERSONAL_APPWRITE_USER,
+      permission: {
+        ...request.approval.permission,
+        allowedUses: request.approval.permission.allowedUses.filter(
+          (use) => use !== 'redistribution',
+        ),
+        prohibitedUses: ['redistribution' as const],
+      },
+    };
+    await expect(
+      publishReviewedAnmdmrCatalogue({ ...request, approval }),
+    ).resolves.toMatchObject({ reason: 'rights-not-permitted' });
+    await expect(
+      publishReviewedPersonalAnmdmrCatalogue({
+        ...request,
+        approval: { ...approval, permission: request.approval.permission },
+      }),
+    ).resolves.toMatchObject({ reason: 'rights-not-permitted' });
+    expect(store.files.size).toBe(0);
+    const result = await publishReviewedPersonalAnmdmrCatalogue({
+      ...request,
+      approval,
+    });
+    expect(result).toMatchObject({ status: 'published' });
+    const [file] = store.files.values();
+    const payload = JSON.parse(new TextDecoder().decode(file));
+    expect(payload.datasetVersions[0].id).toMatch(/-personal-ios$/);
+    expect(payload.products[0].datasetVersionId).toBe(
+      payload.datasetVersions[0].id,
+    );
+    expect(payload.dosageForms[0].datasetVersionId).toBe(
+      payload.datasetVersions[0].id,
+    );
+    expect(payload.dataSources[0]).toMatchObject({
+      allowedUses: [
+        'retrieval',
+        'server-storage',
+        'transformation',
+        'display',
+        'offline-cache',
+      ],
+      prohibitedUses: ['redistribution'],
     });
   });
 

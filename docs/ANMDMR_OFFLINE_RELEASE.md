@@ -66,8 +66,9 @@ The checked-in build has no real-data grant. Verify the native reader with
 synthetic fixtures and the approved publication contract first. A future
 real-data build needs a separate, unexpired grant for the exact identity-only
 generation and an approved Appwrite read path. Do not embed API keys in the app.
-Grant anonymous reads only to the selected bundle, descriptor, and manifest,
-never to the bucket or tables. Verify that staged records remain private.
+For the personal evaluation, grant read only to the fixed app account on the
+selected bundle, descriptor and manifest; never grant anonymous or inherited
+access. Verify that staged records remain private.
 
 For objects served as `application/gzip`, the descriptor records compressed
 size and SHA-256, while the manifest records the SHA-256 of the exact UTF-8
@@ -80,3 +81,98 @@ app, and open a known product. Exercise an interrupted or invalid update and
 confirm the last valid generation remains usable within its grant. Follow the
 [native test plan](../plan/NATIVE_IOS_TESTING.md). Simulator evidence does not
 replace physical-device verification.
+
+### Shell Test single-account operator publication
+
+The real-data operator runner targets the existing FRA Shell Test project and fixed personal iOS account only.
+It is not a Function deployment or a scheduler. Build and verify its disabled
+default locally before considering a live run:
+
+```sh
+node scripts/build-anmdmr-shell-test-publication.mjs
+node dist/anmdmr-shell-test-publication/publish-anmdmr-shell-test.js
+```
+
+The latter prints `blocked: disabled` without any file access or network
+requests by default. A reviewed invocation requires a separately approved
+operator run with these trusted local inputs:
+
+- `INTERMED_ANMDMR_SHELL_TEST_PUBLISH_ENABLED=true`
+- `INTERMED_ANMDMR_SHELL_TEST_APPROVAL_FILE`: absolute private file (0600)
+  containing `{ "approval": AnmdmrPersonalReleaseApproval, "config": CanonicalImporterConfig }`.
+  The approval covers the exact wrapped stage SHA-256, workbook SHA-256, clinical
+  decision, attribution, authorized use and expiry, and current baseline. Set
+  the fixed personal audience and exact Appwrite account. The permission record
+  must affirm retrieval, server storage, transformation, display and offline
+  cache, and explicitly prohibit redistribution. It never asserts public reuse
+  permission. Use a strict millisecond UTC approval timestamp newer than the
+  existing generation.
+- `INTERMED_ANMDMR_SHELL_TEST_STAGE_FILE`: absolute private file (0600) from
+  the reviewed refresh stage. It contains the `PrivateAnmdmrStage` wrapper with
+  the catalogue, not just the raw catalogue JSON.
+- `INTERMED_ANMDMR_SHELL_TEST_SERVER_KEY`: least-privilege server credential
+  supplied only through protected operator environment configuration; never put
+  it in Git, an iOS build, a command line argument or approval file.
+
+Prepare and verify the private `import-runs` table before the live run. The
+existing fixed lock row uses `sourceId`, `snapshotVersion`, `importerVersion`,
+`startedAt`, `completenessStatus`, `publicationStatus` and `approvalReference`
+columns (use the checked-in Appwrite table definitions as a schema reference).
+The preflight requires row security and no table-level permissions on the lock
+and publication tables, and file security with no bucket-level permissions on
+the publication bucket. A missing table or inherited ACL blocks publication.
+Do not enable broader permissions to get around a preflight failure.
+
+Shell Test validates legacy gzip baseline bytes against the exact descriptor
+before bounded decompression and verifies the decoded manifest digest and
+catalogue evidence. Full-size new JSON bundles use Appwrite's sequential
+multipart upload with a 5 MiB maximum per request and 64 MiB total/readback
+limit. Development keeps its existing synthetic-only endpoint and size
+limits. On a partial transfer, do not advance the manifest or replace an
+existing file; inspect exact file/descriptor/manifest state under the existing
+publication lease, and get separate authorization for any cleanup.
+
+The runner returns the released canonical generation identity, decoded digest,
+approval references and expiry for the separate iOS grant. No verification in
+this document is a substitute for the live, authorized Cloud acceptance or the
+physical-device test.
+
+The operator does not grant anonymous access. Each new immutable file, descriptor
+and manifest gets exactly `read("user:intermed-personal-ios")`, with no other
+ACL entry; an already-created object's mismatched ACL prevents reuse. The new
+generation has a separate `-personal-ios` identity. Never change the ACL,
+contents or status of earlier publications as part of this run. Authenticate
+as the intended account before trying to read the new generation on a device.
+
+#### Offline connector preparation
+
+For an operator using the Appwrite console connector rather than a server key,
+set `INTERMED_ANMDMR_SHELL_TEST_PREPARE_ONLY=true` as well as the approved
+sources above, without enabling the live flag. Provide these additional local
+inputs:
+
+- `INTERMED_ANMDMR_SHELL_TEST_BASELINE_METADATA_FILE`: trusted exact current
+  Appwrite metadata from the version and descriptor queries in one private
+  0600 JSON file `{ "manifest": rawManifestRow, "descriptor": rawDescriptorRow }`.
+- `INTERMED_ANMDMR_SHELL_TEST_BASELINE_BUNDLE_FILE`: the matching existing
+  baseline file, in one private 0600 file.
+- `INTERMED_ANMDMR_SHELL_TEST_PREVIEW_DIR`: empty absolute 0700 directory.
+
+Preparation runs the reviewed publication engine against an in-memory commit
+simulation and verifies the baseline binding. It then writes the exact reviewed
+candidate as a gzip file and a `connector-plan.json` with its exact size/digests,
+fixed audience, descriptor and manifest. It never uses an Appwrite credential
+or contacts Appwrite. Preparation is not a publication receipt or a remote
+lease, and it cannot establish that the saved baseline is still current.
+
+Before manually executing the plan, inspect the real ACL/security schema,
+assert the approval is still current, acquire the exclusive private
+`import-runs` lock and independently re-read/verify that the baseline and all
+its digests still match. Under that same lock, create just the exact private
+file, verify returned ACL/size and bytes; create just the descriptor, verify its
+ACL and exact digest/file link; then recheck the baseline before atomically
+committing the manifest row last. Verify all three returned ACLs again and
+confirm an anonymous reader cannot read any of the three exact new IDs.
+Refuse existing objects with mismatched ACLs or bytes. Release only the lock
+that the operator owns; the connector preparation does not take or release a
+real lock.

@@ -12,6 +12,11 @@
  * adapter lease; a lost write response is reported as ambiguity so the core can
  * read-verify the commit point.
  */
+import { gunzipSync } from 'node:zlib';
+import {
+  MAX_SHELL_TEST_BUNDLE_BYTES,
+  SHELL_TEST_PROJECT_ID,
+} from './appwrite-store.js';
 import {
   bundleFileId,
   candidateFileId,
@@ -35,6 +40,7 @@ import {
 } from './runtime-config.js';
 
 const MAX_ARTIFACT_BYTES = 5 * 1024 * 1024;
+const MAX_SHELL_TEST_GZIP_BYTES = 8 * 1024 * 1024;
 const MAX_ISSUES = 20;
 const MAX_ISSUE_CHARS = 240;
 const MAX_JSON_CHARS = 8000;
@@ -135,6 +141,17 @@ function isInstant(value) {
     INSTANT_PATTERN.test(value) &&
     !Number.isNaN(Date.parse(value))
   );
+}
+
+/** Appwrite may serialize UTC as +00:00; do not accept other offsets or rollover dates. */
+function shellUtcMillis(value) {
+  if (typeof value !== 'string') return NaN;
+  const normalized = value.replace(/\+00:00$/, 'Z');
+  if (!isInstant(normalized)) return NaN;
+  const [whole, fraction = ''] = normalized.slice(0, -1).split('.');
+  const canonical = whole + '.' + fraction.padEnd(3, '0') + 'Z';
+  const millis = Date.parse(normalized);
+  return new Date(millis).toISOString() === canonical ? millis : NaN;
 }
 
 /** Reject empty or oversized row text with a stable bridge error. */
@@ -456,7 +473,7 @@ function verifyBaselineCounts(recordCounts, catalogue) {
 }
 
 /** Create the shared journal, private-write helpers and verified baseline reader. */
-function createSharedPorts(options) {
+function createSharedPorts(options, shellTest = false) {
   const { store, sha256, log, dataset } = options;
   const journal = {
     baseline: { baselineVersionId: null, baselineFingerprint: null },
@@ -567,9 +584,22 @@ function createSharedPorts(options) {
 
   /** Select the latest publication timestamp, breaking ties by ascending row ID. */
   function pickNewest(rows) {
+    if (
+      shellTest &&
+      rows.some((row) => !Number.isFinite(shellUtcMillis(row.publishedAt)))
+    ) {
+      throw new BridgeError(
+        'baseline-invalid',
+        'published baseline timestamp invalid',
+      );
+    }
     const sorted = rows.slice().sort((left, right) => {
-      const leftPublished = String(left.publishedAt ?? '');
-      const rightPublished = String(right.publishedAt ?? '');
+      const leftPublished = shellTest
+        ? shellUtcMillis(left.publishedAt)
+        : String(left.publishedAt ?? '');
+      const rightPublished = shellTest
+        ? shellUtcMillis(right.publishedAt)
+        : String(right.publishedAt ?? '');
       if (leftPublished !== rightPublished) {
         return leftPublished < rightPublished ? 1 : -1;
       }
@@ -612,25 +642,75 @@ function createSharedPorts(options) {
       journal.baseline = current;
       return { ...current };
     }
+    if (
+      shellTest &&
+      shellUtcMillis(manifest.publishedAt) >=
+        shellUtcMillis(options.publicationTimestamp)
+    ) {
+      throw new BridgeError(
+        'baseline-invalid',
+        'publication time must advance the baseline',
+      );
+    }
     const descriptorRows = rowsOf(
       await store.listRows(TABLES.publishedBundles, [
         queryEqual('datasetVersionId', canonicalVersionId),
-        queryLimit(1),
+        queryLimit(shellTest ? 2 : 1),
       ]),
     );
     const descriptorRow = descriptorRows[0];
-    if (!descriptorRow) {
+    if (!descriptorRow || (shellTest && descriptorRows.length !== 1)) {
       throw new Error('published baseline verification failed');
     }
-    const bytes = await blobBytes(
+    const stored = await blobBytes(
       await store.downloadFile(BUCKETS.published, descriptorRow.fileId),
     );
+    let bytes = stored;
+    if (shellTest) {
+      const descriptor = projectDescriptorRow(descriptorRow, '');
+      const limit =
+        descriptor.contentType === 'application/gzip'
+          ? MAX_SHELL_TEST_GZIP_BYTES
+          : MAX_SHELL_TEST_BUNDLE_BYTES;
+      if (
+        descriptor.datasetVersionId !== canonicalVersionId ||
+        !['application/json', 'application/gzip'].includes(
+          descriptor.contentType,
+        ) ||
+        !Number.isSafeInteger(descriptor.byteSize) ||
+        descriptor.byteSize !== stored.length ||
+        stored.length === 0 ||
+        stored.length > limit ||
+        descriptor.checksum !== `sha256:${sha256.hash(stored)}`
+      ) {
+        throw new BridgeError(
+          'baseline-invalid',
+          'published baseline descriptor verification failed',
+        );
+      }
+      if (descriptor.contentType === 'application/gzip') {
+        bytes = gunzipSync(stored, {
+          maxOutputLength: MAX_SHELL_TEST_BUNDLE_BYTES,
+        });
+      }
+    }
     if (manifest.checksum !== `sha256:${sha256.hash(bytes)}`) {
       throw new Error('published baseline verification failed');
     }
     const decoded = options.deserializeCatalogue(utf8Text(bytes));
     if (!decoded || decoded.ok !== true) {
       throw new Error('published baseline verification failed');
+    }
+    if (
+      shellTest &&
+      (decoded.snapshot.datasetVersions.length !== 1 ||
+        decoded.snapshot.datasetVersions[0]?.id !== canonicalVersionId ||
+        decoded.snapshot.datasetVersions[0]?.dataset !== dataset)
+    ) {
+      throw new BridgeError(
+        'baseline-invalid',
+        'published baseline identity verification failed',
+      );
     }
     verifyBaselineCounts(manifest.recordCounts, decoded.snapshot);
     journal.baseline = {
@@ -759,7 +839,29 @@ export function createStageBridge(options) {
  * and ambiguous-write errors; other store errors propagate.
  */
 export function createPublishBridge(options) {
-  const shared = createSharedPorts(options);
+  return createPublicationBridge(options, false);
+}
+
+/** Fixed private-only Shell Test profile, never the deployed Development function. */
+export function createPersonalShellTestPublishBridge(options) {
+  if (!Number.isFinite(shellUtcMillis(options.publicationTimestamp))) {
+    throw new BridgeError(
+      'row-invalid',
+      'immutable UTC publication time required',
+    );
+  }
+  return createPublicationBridge(
+    {
+      ...options,
+      dataset: 'anmdmr',
+      expectedPermission: 'read("user:intermed-personal-ios")',
+    },
+    true,
+  );
+}
+
+function createPublicationBridge(options, shellTest) {
+  const shared = createSharedPorts(options, shellTest);
   const {
     store,
     sha256,
@@ -771,11 +873,28 @@ export function createPublishBridge(options) {
     publicationTimestamp,
   } = options;
   const { journal } = shared;
+  function verifyAudience(resource) {
+    if (
+      options.expectedPermission &&
+      (!Array.isArray(resource.$permissions) ||
+        resource.$permissions.length !== 1 ||
+        resource.$permissions[0] !== options.expectedPermission)
+    )
+      throw new BridgeError(
+        'audience-invalid',
+        'immutable personal object audience mismatch',
+      );
+  }
   /** Resolve the canonical generation to its physical public bundle download URL. */
   function resolvePublicUrl(versionId, fileName) {
     void fileName;
     const targetFileId = bundleFileId(sha256, versionId);
-    return publicBundleDownloadUrl(targetFileId);
+    return bundleUrl(targetFileId);
+  }
+  function bundleUrl(fileId) {
+    return shellTest
+      ? `${TRUSTED_ENDPOINT}/storage/buckets/${BUCKETS.published}/files/${fileId}/download?project=${SHELL_TEST_PROJECT_ID}`
+      : publicBundleDownloadUrl(fileId);
   }
   let activeLease = null;
 
@@ -849,7 +968,18 @@ export function createPublishBridge(options) {
     /** Read bundle bytes by canonical ID, ignoring fileName; return null when missing. */
     async readPublishedBundleFile(versionId, fileName) {
       void fileName;
-      return downloadOrNull(BUCKETS.published, bundleFileId(sha256, versionId));
+      const fileId = bundleFileId(sha256, versionId);
+      if (options.expectedPermission) {
+        try {
+          verifyAudience(
+            await store.getFileMetadata(BUCKETS.published, fileId),
+          );
+        } catch (error) {
+          if (isNotFound(error)) return null;
+          throw error;
+        }
+      }
+      return downloadOrNull(BUCKETS.published, fileId);
     },
     /**
      * Read the first descriptor listed for the canonical version ID and resolve
@@ -860,12 +990,21 @@ export function createPublishBridge(options) {
       const rows = rowsOf(
         await store.listRows(TABLES.publishedBundles, [
           queryEqual('datasetVersionId', versionId),
-          queryLimit(1),
+          queryLimit(options.expectedPermission ? 2 : 1),
         ]),
       );
       const row = rows[0];
       if (!row) return null;
-      return projectDescriptorRow(row, publicBundleDownloadUrl(row.fileId));
+      if (
+        options.expectedPermission &&
+        (rows.length !== 1 || row.fileId !== bundleFileId(sha256, versionId))
+      )
+        throw new BridgeError(
+          'audience-invalid',
+          'immutable personal descriptor link mismatch',
+        );
+      verifyAudience(row);
+      return projectDescriptorRow(row, bundleUrl(row.fileId));
     },
     /**
      * Read the manifest at the physical row ID derived from the canonical ID.
@@ -883,6 +1022,7 @@ export function createPublishBridge(options) {
         if (!isNotFound(error)) throw error;
       }
       if (row === null) return null;
+      verifyAudience(row);
       return projectManifestRow(row);
     },
     /**
@@ -916,7 +1056,10 @@ export function createPublishBridge(options) {
      */
     async writeBundleFile(lease, versionId, fileName, bytes) {
       assertLease(lease);
-      if (bytes.length > MAX_ARTIFACT_BYTES) {
+      if (
+        bytes.length >
+        (shellTest ? MAX_SHELL_TEST_BUNDLE_BYTES : MAX_ARTIFACT_BYTES)
+      ) {
         throw new BridgeError(
           'artifact-too-large',
           'artifact exceeds the limit',
