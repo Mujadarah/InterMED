@@ -43,7 +43,7 @@ jobs:
         shell: bash
         run: |
           derived_data="$RUNNER_TEMP/intermed-ios-beta-derived-data"
-          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+          xcodebuild -project InterMED.xcodeproj -scheme 'InterMED Beta' \
             -configuration Beta -destination 'generic/platform=iOS' \
             -derivedDataPath "$derived_data" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build

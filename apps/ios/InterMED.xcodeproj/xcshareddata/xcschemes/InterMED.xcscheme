@@ -25,5 +25,5 @@
       </BuildableProductRunnable>
    </ProfileAction>
    <AnalyzeAction buildConfiguration="Debug"/>
-   <ArchiveAction buildConfiguration="Beta" revealArchiveInOrganizer="YES"/>
+   <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
 </Scheme>
