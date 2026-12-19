@@ -39,6 +39,20 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Build unsigned Beta for iPhone
+        shell: bash
+        run: |
+          derived_data="$RUNNER_TEMP/intermed-ios-beta-derived-data"
+          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+            -configuration Beta -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived_data" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          beta_plist="$derived_data/Build/Products/Beta-iphoneos/InterMED.app/Info.plist"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$beta_plist")"
+          if [[ "$bundle_id" != 'com.brandon.intermed.beta' ]]; then
+            printf 'Unexpected Beta bundle ID: %s\n' "$bundle_id" >&2
+            exit 1
+          fi
       - name: Run iPhone simulator smoke
         id: smoke
         shell: bash
