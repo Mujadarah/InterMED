@@ -61,6 +61,114 @@ final class OfflineCatalogueStoreTests: XCTestCase {
         XCTAssertEqual(repaired?.recoveredPrevious, false)
     }
 
+    func testUnreadableActiveSlotPropagatesIOErrorWithoutReplacingVerifiedBytes() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storage(dir)
+        let one = generation(1)
+        _ = try await store.activate(one)
+        let slot = dir.appendingPathComponent("catalogue-v1-a.json")
+        let pointer = dir.appendingPathComponent("active-v1.json")
+        let originalPointer = try Data(contentsOf: pointer)
+        let files = FileManager.default
+        do {
+            try files.setAttributes([.posixPermissions: 0], ofItemAtPath: slot.path)
+            defer { try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: slot.path) }
+            var ioError: CocoaError.Code?
+            XCTAssertThrowsError(try FileHandle(forReadingFrom: slot)) { ioError = ($0 as? CocoaError)?.code }
+            let expected = try XCTUnwrap(ioError)
+            do {
+                _ = try await store.current()
+                XCTFail("An unreadable slot must report an I/O error")
+            } catch {
+                XCTAssertEqual((error as? CocoaError)?.code, expected)
+            }
+            do {
+                _ = try await store.activate(generation(2))
+                XCTFail("An unreadable slot must block activation")
+            } catch {
+                XCTAssertEqual((error as? CocoaError)?.code, expected)
+            }
+            XCTAssertEqual(try Data(contentsOf: pointer), originalPointer)
+        }
+        XCTAssertEqual(try Data(contentsOf: slot), one.bytes)
+        let reopened = try await storage(dir).current()
+        XCTAssertEqual(reopened?.generation, one)
+    }
+
+    func testCorruptPointerCanBeReplacedWithoutOverwritingEitherExistingSlot() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storage(dir)
+        let one = generation(1)
+        let two = generation(2)
+        let three = generation(3)
+        _ = try await store.activate(one)
+        _ = try await store.activate(two)
+        let pointer = dir.appendingPathComponent("active-v1.json")
+        let damagedPointer = Data("broken pointer".utf8)
+        try damagedPointer.write(to: pointer)
+        let firstSlot = dir.appendingPathComponent("catalogue-v1-a.json")
+        let secondSlot = dir.appendingPathComponent("catalogue-v1-b.json")
+
+        do {
+            _ = try await store.current()
+            XCTFail("A malformed pointer must be detected")
+        } catch {
+            XCTAssertEqual(error as? OfflineCatalogueStore.Failure, .invalidPointer)
+        }
+        do {
+            _ = try await store.activate(.init(stamp: three.stamp, bytes: Data("broken".utf8)))
+            XCTFail("An invalid candidate must not repair the pointer")
+        } catch {
+            XCTAssertEqual(error as? CataloguePayloadError, .integrityMismatch)
+        }
+        XCTAssertEqual(try Data(contentsOf: pointer), damagedPointer)
+        XCTAssertEqual(try Data(contentsOf: firstSlot), one.bytes)
+        XCTAssertEqual(try Data(contentsOf: secondSlot), two.bytes)
+
+        let repaired = try await store.activate(three)
+        XCTAssertTrue(repaired)
+        let reopened = try await storage(dir).current()
+        XCTAssertEqual(reopened?.generation, three)
+        XCTAssertEqual(try Data(contentsOf: firstSlot), one.bytes)
+        XCTAssertEqual(try Data(contentsOf: secondSlot), two.bytes)
+        try await store.clear()
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    func testNoUsableSlotsCanRestoreExactGenerationButCannotRollbackOrConflict() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storage(dir)
+        let one = generation(1)
+        let two = generation(2)
+        _ = try await store.activate(one)
+        _ = try await store.activate(two)
+        let damaged = Data("broken".utf8)
+        try damaged.write(to: dir.appendingPathComponent("catalogue-v1-a.json"))
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("catalogue-v1-b.json"))
+
+        do {
+            _ = try await store.current()
+            XCTFail("Neither slot should be usable")
+        } catch {
+            XCTAssertEqual(error as? OfflineCatalogueStore.Failure, .cannotRecover)
+        }
+        await expect(.staleGeneration, from: store, candidate: one)
+        let changed = OfflineCatalogueGeneration(stamp: .init(identity: two.stamp.identity,
+                                                               checksum: one.stamp.checksum,
+                                                               publishedAt: two.stamp.publishedAt), bytes: one.bytes)
+        await expect(.conflictingGeneration, from: store, candidate: changed)
+        let repaired = try await store.activate(two)
+        XCTAssertTrue(repaired)
+        let reopened = try await storage(dir).current()
+        XCTAssertEqual(reopened?.generation, two)
+        XCTAssertEqual(reopened?.recoveredPrevious, false)
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent("catalogue-v1-a.json")), two.bytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("catalogue-v1-b.json").path))
+    }
+
     func testInterruptedWriteNeverBecomesVisible() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
