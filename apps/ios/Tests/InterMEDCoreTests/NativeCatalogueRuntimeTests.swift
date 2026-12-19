@@ -80,6 +80,51 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.count, 1)
     }
 
+    func testCancelledInFlightRefreshKeepsVerifiedCatalogueSearchableAfterColdRestart() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (previous, previousBytes) = try identityFixture()
+        let (next, nextBytes) = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grants = [previous, next].map { manifest in
+            ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(100))
+        }
+
+        do {
+            let first = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                               loader: FirstDownload(candidate: .init(manifest: previous, payload: previousBytes)),
+                                               clock: { instant })
+            let saved = try await first.openOrDownload()
+            XCTAssertEqual(saved?.manifest.identity, previous.identity)
+
+            let started = expectation(description: "Refresh reached the suspended download")
+            let loader = SuspendedDownload(current: previous, candidate: .init(manifest: next, payload: nextBytes),
+                                           started: started)
+            let runtime = NativeCatalogueRuntime(directory: directory, grants: grants, loader: loader, clock: { instant })
+            let refresh = Task { try await runtime.update() }
+            let signal = await XCTWaiter.fulfillment(of: [started], timeout: 5)
+            XCTAssertEqual(signal, .completed)
+            refresh.cancel()
+            await loader.release()
+            do {
+                _ = try await refresh.value
+                XCTFail("Cancelling the suspended refresh must report cancellation.")
+            } catch is CancellationError {
+            }
+        }
+
+        let cold = NativeCatalogueRuntime(directory: directory, grants: grants, loader: NoDownloadExpected(),
+                                          clock: { instant })
+        let reopened = try await cold.openOrDownload()
+        let catalogue = try XCTUnwrap(reopened)
+        XCTAssertEqual(catalogue.manifest.identity, previous.identity)
+        XCTAssertEqual(catalogue.manifest.checksum, previous.checksum)
+        XCTAssertFalse(catalogue.recoveredPrevious)
+        XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.map(\.productID), ["mp\u{1f}source.synthetic\u{1f}SP-FICTIVOL"])
+    }
+
     func testOfflineCatalogueRequiresPrivateSessionAndStopsAtSessionExpiry() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture()
@@ -380,6 +425,41 @@ private struct InterruptedDownload: NativeCatalogueLoading {
         XCTAssertEqual(currentChecksum, current.checksum)
         XCTAssertTrue(permits(candidate), "Exercise an eligible update, not a permission denial.")
         throw URLError(.networkConnectionLost)
+    }
+}
+
+private actor SuspendedDownload: NativeCatalogueLoading {
+    private let current: NativeCatalogueManifest
+    private let candidate: NativeCatalogueCandidate
+    private let started: XCTestExpectation
+    private var suspended: CheckedContinuation<Void, Never>?
+    private var released = false
+
+    init(current: NativeCatalogueManifest, candidate: NativeCatalogueCandidate, started: XCTestExpectation) {
+        self.current = current
+        self.candidate = candidate
+        self.started = started
+    }
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTAssertEqual(currentIdentity, current.identity)
+        XCTAssertEqual(currentChecksum, current.checksum)
+        XCTAssertTrue(permits(candidate.manifest))
+        if !released {
+            await withCheckedContinuation {
+                suspended = $0
+                started.fulfill()
+            }
+        }
+        try Task.checkCancellation()
+        return candidate
+    }
+
+    func release() {
+        released = true
+        suspended?.resume()
+        suspended = nil
     }
 }
 
