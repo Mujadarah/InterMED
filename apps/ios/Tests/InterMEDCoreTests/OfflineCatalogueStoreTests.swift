@@ -96,7 +96,7 @@ final class OfflineCatalogueStoreTests: XCTestCase {
         XCTAssertEqual(reopened?.generation, one)
     }
 
-    func testCorruptPointerCanBeReplacedWithoutOverwritingEitherExistingSlot() async throws {
+    func testMalformedOrMissingPointerCannotReplaceSurvivingSlots() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = storage(dir)
@@ -127,10 +127,19 @@ final class OfflineCatalogueStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: firstSlot), one.bytes)
         XCTAssertEqual(try Data(contentsOf: secondSlot), two.bytes)
 
-        let repaired = try await store.activate(three)
-        XCTAssertTrue(repaired)
-        let reopened = try await storage(dir).current()
-        XCTAssertEqual(reopened?.generation, three)
+        await expect(.invalidPointer, from: store, candidate: three)
+        XCTAssertEqual(try Data(contentsOf: pointer), damagedPointer)
+        XCTAssertEqual(try Data(contentsOf: firstSlot), one.bytes)
+        XCTAssertEqual(try Data(contentsOf: secondSlot), two.bytes)
+        try FileManager.default.removeItem(at: pointer)
+        do {
+            _ = try await store.current()
+            XCTFail("A missing pointer with surviving slots must not look like an empty cache")
+        } catch {
+            XCTAssertEqual(error as? OfflineCatalogueStore.Failure, .invalidPointer)
+        }
+        await expect(.invalidPointer, from: store, candidate: one)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pointer.path))
         XCTAssertEqual(try Data(contentsOf: firstSlot), one.bytes)
         XCTAssertEqual(try Data(contentsOf: secondSlot), two.bytes)
         try await store.clear()

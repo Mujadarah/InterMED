@@ -133,7 +133,6 @@ public actor NativeCatalogueRuntime {
         let expected = await store.accessEpoch
         let current: OfflineCatalogueRead?
         do { current = try await store.current() }
-        catch OfflineCatalogueStore.Failure.invalidPointer { current = nil }
         catch OfflineCatalogueStore.Failure.cannotRecover { current = nil }
         guard revision == started else { throw OfflineCatalogueStore.Failure.clearedDuringUpdate }
         let known = current?.generation.stamp

@@ -33,22 +33,9 @@ actor OfflineCatalogueStore {
         case staleGeneration, conflictingGeneration, invalidPointer, cannotRecover, clearedDuringUpdate
     }
 
-    private struct Slot: RawRepresentable, Codable, Equatable {
-        static let a = Self("a")
-        static let b = Self("b")
-        static func recovery() -> Self { Self(UUID().uuidString) }
-
-        let rawValue: String
-        var isRecovery: Bool { self != .a && self != .b }
+    private enum Slot: String, Codable, CaseIterable {
+        case a, b
         var other: Self { self == .a ? .b : .a }
-
-        private init(_ rawValue: String) { self.rawValue = rawValue }
-
-        init?(rawValue: String) {
-            guard rawValue == "a" || rawValue == "b" || UUID(uuidString: rawValue)?.uuidString == rawValue
-            else { return nil }
-            self.init(rawValue)
-        }
     }
 
     private struct Entry: Codable {
@@ -65,7 +52,6 @@ actor OfflineCatalogueStore {
     private let validate: @Sendable (OfflineCatalogueGeneration) throws -> Void
     private(set) var accessEpoch: UInt64 = 0
     private var pointerURL: URL { directory.appendingPathComponent("active-v1.json") }
-    private var recoveryDirectory: URL { directory.appendingPathComponent("recovery-v1", isDirectory: true) }
 
     init(directory: URL, validate: @escaping @Sendable (OfflineCatalogueGeneration) throws -> Void) {
         self.directory = directory
@@ -89,9 +75,7 @@ actor OfflineCatalogueStore {
         }
         try validate(candidate)
 
-        let pointer: Pointer?
-        do { pointer = try readPointer() }
-        catch Failure.invalidPointer { pointer = nil }
+        let pointer = try readPointer()
         let current: (entry: Entry, generation: OfflineCatalogueGeneration)?
         do { current = try pointer.map(readBest) }
         catch Failure.cannotRecover { current = nil }
@@ -106,9 +90,9 @@ actor OfflineCatalogueStore {
             }
         }
 
-        let slot = try (current?.entry.slot ?? pointer?.active.slot)?.other ?? unusedSlot()
+        let slot = (current?.entry.slot ?? pointer?.active.slot)?.other ?? .a
         let target = slotURL(slot)
-        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
         var location = directory
         var values = URLResourceValues()
@@ -125,9 +109,6 @@ actor OfflineCatalogueStore {
         try validate(read(next))
         let newPointer = Pointer(active: next, previous: current?.entry)
         try JSONEncoder().encode(newPointer).write(to: pointerURL, options: protection)
-        if !slot.isRecovery && current?.entry.slot.isRecovery != true {
-            try? removeIfPresent(recoveryDirectory)
-        }
         return true
     }
 
@@ -139,7 +120,6 @@ actor OfflineCatalogueStore {
         try removeIfPresent(pointerURL)
         try removeIfPresent(slotURL(.a))
         try removeIfPresent(slotURL(.b))
-        try removeIfPresent(recoveryDirectory)
     }
 
     private func removeIfPresent(_ url: URL) throws {
@@ -158,6 +138,11 @@ actor OfflineCatalogueStore {
         } catch let error as CocoaError where isMissing(error) {
             // FileHandle uses the generic Cocoa missing-file code on Darwin
             // and the read-specific code in swift-corelibs-foundation.
+            for slot in Slot.allCases {
+                do { _ = try FileManager.default.attributesOfItem(atPath: slotURL(slot).path) }
+                catch let error as CocoaError where isMissing(error) { continue }
+                throw Failure.invalidPointer
+            }
             return nil
         } catch CatalogueTransportError.responseTooLarge {
             throw Failure.invalidPointer
@@ -190,17 +175,8 @@ actor OfflineCatalogueStore {
         return .init(stamp: entry.stamp, bytes: bytes)
     }
 
-    private func unusedSlot() throws -> Slot {
-        for slot in [Slot.a, .b] {
-            do { _ = try FileManager.default.attributesOfItem(atPath: slotURL(slot).path) }
-            catch let error as CocoaError where isMissing(error) { return slot }
-        }
-        return .recovery()
-    }
-
     private func slotURL(_ slot: Slot) -> URL {
-        let parent = slot.isRecovery ? recoveryDirectory : directory
-        return parent.appendingPathComponent("catalogue-v1-" + slot.rawValue + ".json")
+        directory.appendingPathComponent("catalogue-v1-" + slot.rawValue + ".json")
     }
 
     private func readBounded(_ url: URL, maximum: Int) throws -> Data {
