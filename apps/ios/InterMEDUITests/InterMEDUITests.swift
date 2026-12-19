@@ -470,9 +470,11 @@ final class InterMEDUITests: XCTestCase {
 
     @MainActor
     func testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit() {
-        let app = openDevelopmentCalculator("crcl-cockcroft-gault")
-        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app)
-        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app)
+        let app = openDevelopmentCalculator("crcl-cockcroft-gault", captureClearanceFailure: true)
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app,
+                               captureClearanceFailure: true)
+        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app,
+                               captureClearanceFailure: true)
         for _ in 0..<4 { app.swipeDown() }
         enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app,
                               captureClearanceAgeKeyboardFailure: true)
@@ -480,7 +482,7 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
-    private func openDevelopmentCalculator(_ formula: String) -> XCUIApplication {
+    private func openDevelopmentCalculator(_ formula: String, captureClearanceFailure: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
@@ -493,12 +495,14 @@ final class InterMEDUITests: XCTestCase {
                       "Debug calculator entry must be reachable on Settings without swiping.")
         open.tap()
         XCTAssertTrue(app.navigationBars["Calculatoare de test"].waitForExistence(timeout: 10))
-        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app)
+        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app,
+                               captureClearanceFailure: captureClearanceFailure)
         return app
     }
 
     @MainActor
-    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication) {
+    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication,
+                                        captureClearanceFailure: Bool = false) {
         let form = app.navigationBars["Calculatoare de test"]
         XCTAssertTrue(form.waitForExistence(timeout: 10), "Return to the calculator form before opening " + picker)
         let element = app.buttons[picker]
@@ -513,12 +517,16 @@ final class InterMEDUITests: XCTestCase {
         // The covered form can reappear in the accessibility tree before the
         // picker destination has popped. Wait for navigation before interacting again.
         let dismissed = choice.waitForNonExistence(timeout: 10)
-        if !dismissed && option == "calculator-formula-crcl-cockcroft-gault" {
-            attachClearanceDiagnostics("Formula option did not dismiss", target: choice, app: app)
+        if !dismissed && captureClearanceFailure {
+            attachClearanceDiagnostics("Picker option did not dismiss: " + option, target: choice, app: app)
         }
         XCTAssertTrue(dismissed,
                       "Calculator options did not dismiss after selecting " + option)
-        XCTAssertTrue(form.waitForExistence(timeout: 10),
+        let formRestored = form.waitForExistence(timeout: 10)
+        if !formRestored && captureClearanceFailure {
+            attachClearanceDiagnostics("Picker form not restored: " + option, target: element, app: app)
+        }
+        XCTAssertTrue(formRestored,
                       "Calculator form not restored after selecting " + option)
     }
 
