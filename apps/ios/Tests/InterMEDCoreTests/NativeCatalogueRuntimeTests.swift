@@ -66,6 +66,8 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
 
         let cold = NativeCatalogueRuntime(directory: directory, grants: [grant],
                                           loader: NoNetworkDownload(current: manifest), clock: { instant })
+        let pointer = directory.appendingPathComponent("active-v1.json")
+        let originalPointer = try Data(contentsOf: pointer)
         do {
             _ = try await cold.update()
             XCTFail("The offline refresh must report a network failure.")
@@ -74,10 +76,185 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         }
 
         let reopened = try await cold.current()
+        XCTAssertEqual(try Data(contentsOf: pointer), originalPointer)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("catalogue-v1-a.json")), data)
         let catalogue = try XCTUnwrap(reopened)
         XCTAssertEqual(catalogue.manifest.identity, manifest.identity)
         XCTAssertEqual(catalogue.manifest.checksum, manifest.checksum)
         XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.count, 1)
+    }
+
+    func testExplicitUpdateRepairsDamagedCacheAndPreservesFavorites() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        for damage in ["corrupt slot", "missing slot"] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let directory = root.appendingPathComponent("InterMEDPrivateCatalogue")
+            let preferencesStore = LocalPreferencesStore(directory: root.appendingPathComponent("InterMEDNative"))
+            let runtime = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                                loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                                clock: { instant })
+            let initial = try await runtime.openOrDownload()
+            let product = try XCTUnwrap(initial?.search("FICT-CIM-0001").matches.first)
+            var preferences = LocalPreferences()
+            preferences.setFavorite(productID: product.productID, commercialName: product.commercialName, saved: true, at: instant)
+            try preferencesStore.save(preferences)
+            let slot = directory.appendingPathComponent("catalogue-v1-a.json")
+            switch damage {
+            case "corrupt slot":
+                try Data("broken".utf8).write(to: slot)
+            default:
+                try FileManager.default.removeItem(at: slot)
+            }
+
+            do {
+                let repaired = try await runtime.update()
+                XCTAssertEqual(repaired?.search("FICT-CIM-0001").matches.count, 1, damage)
+                let cold = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                                 clock: { instant })
+                let reopened = try await cold.openOrDownload()
+                XCTAssertEqual(reopened?.manifest.identity, manifest.identity, damage)
+                XCTAssertEqual(reopened?.favoriteAvailability(product.productID), .available, damage)
+            } catch {
+                XCTFail("\(damage) blocked explicit update: \(error)")
+            }
+            XCTAssertEqual(try preferencesStore.load(), preferences, damage)
+        }
+    }
+
+    func testRetryWithoutReadablePointerRejectsOlderEligibleCatalogueAndPreservesFavorites() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (older, olderBytes) = try identityFixture()
+        let (newer, newerBytes) = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        let grants = [older, newer].map {
+            ShellTestCatalogueApproval(generationID: $0.identity, checksum: $0.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(100))
+        }
+        for malformed in [true, false] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let directory = root.appendingPathComponent("InterMEDPrivateCatalogue")
+            let preferencesStore = LocalPreferencesStore(directory: root.appendingPathComponent("InterMEDNative"))
+            let olderCandidate = NativeCatalogueCandidate(manifest: older, payload: olderBytes)
+            let newerCandidate = NativeCatalogueCandidate(manifest: newer, payload: newerBytes)
+            let first = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                               loader: FirstDownload(candidate: olderCandidate), clock: { instant })
+            let initial = try await first.openOrDownload()
+            XCTAssertEqual(initial?.manifest.identity, older.identity)
+            let advance = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                                 loader: CandidateDownload(newerCandidate), clock: { instant })
+            let latest = try await advance.update()
+            XCTAssertEqual(latest?.manifest.identity, newer.identity)
+            let product = try XCTUnwrap(latest?.search("FICT-CIM-0001").matches.first)
+            var preferences = LocalPreferences()
+            preferences.setFavorite(productID: product.productID, commercialName: product.commercialName, saved: true, at: instant)
+            try preferencesStore.save(preferences)
+
+            let pointer = directory.appendingPathComponent("active-v1.json")
+            let expectedPointer = malformed ? Data("malformed pointer".utf8) : nil
+            if let expectedPointer { try expectedPointer.write(to: pointer) }
+            else { try FileManager.default.removeItem(at: pointer) }
+            let loader = CandidateDownload(olderCandidate)
+            let cold = NativeCatalogueRuntime(directory: directory, grants: grants, loader: loader, clock: { instant })
+            do {
+                let result = try await cold.update()
+                XCTFail("Retry without a readable pointer unexpectedly installed a catalogue: \(result?.manifest.version ?? "none")")
+            } catch {
+                XCTAssertEqual(error as? OfflineCatalogueStore.Failure, .invalidPointer)
+            }
+            let calls = await loader.calls
+            XCTAssertEqual(calls, 0, "Retry must not ask the loader without a high-water mark")
+            if let expectedPointer { XCTAssertEqual(try Data(contentsOf: pointer), expectedPointer) }
+            else { XCTAssertFalse(FileManager.default.fileExists(atPath: pointer.path)) }
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("catalogue-v1-a.json")), olderBytes)
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("catalogue-v1-b.json")), newerBytes)
+            XCTAssertEqual(try preferencesStore.load(), preferences)
+        }
+    }
+
+    func testRetryWithReadablePointerRejectsStaleAndConflictingCandidatesBeforeRestoringLatest() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (older, olderBytes) = try identityFixture()
+        let (latest, latestBytes) = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        let grants = [older, latest].map {
+            ShellTestCatalogueApproval(generationID: $0.identity, checksum: $0.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(100))
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let candidate = NativeCatalogueCandidate(manifest: latest, payload: latestBytes)
+        let first = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                           loader: FirstDownload(candidate: candidate), clock: { instant })
+        _ = try await first.openOrDownload()
+        let pointer = directory.appendingPathComponent("active-v1.json")
+        let originalPointer = try Data(contentsOf: pointer)
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("catalogue-v1-a.json"))
+
+        var changedFields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(latest)) as? [String: Any])
+        changedFields["publicationDate"] = "2026-01-01T00:01:00Z"
+        let changed = try JSONDecoder().decode(NativeCatalogueManifest.self,
+                                               from: JSONSerialization.data(withJSONObject: changedFields))
+        for (unacceptable, expected) in [
+            (NativeCatalogueCandidate(manifest: older, payload: olderBytes), OfflineCatalogueStore.Failure.staleGeneration),
+            (NativeCatalogueCandidate(manifest: changed, payload: latestBytes), .conflictingGeneration)
+        ] {
+            let retry = NativeCatalogueRuntime(directory: directory, grants: grants,
+                                               loader: FirstDownload(candidate: unacceptable), clock: { instant })
+            do {
+                _ = try await retry.update()
+                XCTFail("Retry must not bypass the readable pointer's generation checks")
+            } catch {
+                XCTAssertEqual(error as? OfflineCatalogueStore.Failure, expected)
+            }
+            XCTAssertEqual(try Data(contentsOf: pointer), originalPointer)
+        }
+        let restored = try await first.update()
+        XCTAssertEqual(restored?.manifest.identity, latest.identity)
+        XCTAssertEqual(restored?.search("FICT-CIM-0001").matches.count, 1)
+    }
+
+    func testExplicitUpdatePropagatesCacheIOErrorWithoutDownloadingOrDiscardingCatalogue() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                           loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                           clock: { instant })
+        _ = try await first.openOrDownload()
+
+        let cold = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                         clock: { instant })
+        let slot = directory.appendingPathComponent("catalogue-v1-a.json")
+        let pointer = directory.appendingPathComponent("active-v1.json")
+        let originalPointer = try Data(contentsOf: pointer)
+        let files = FileManager.default
+        for unreadable in [slot, pointer] {
+            try files.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
+            defer { try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadable.path) }
+            var ioError: CocoaError.Code?
+            XCTAssertThrowsError(try FileHandle(forReadingFrom: unreadable)) { ioError = ($0 as? CocoaError)?.code }
+            let expected = try XCTUnwrap(ioError)
+            do {
+                _ = try await cold.update()
+                XCTFail("Unreadable cache should block an update: \(unreadable.lastPathComponent)")
+            } catch {
+                XCTAssertEqual((error as? CocoaError)?.code, expected, unreadable.lastPathComponent)
+            }
+        }
+        XCTAssertEqual(try Data(contentsOf: pointer), originalPointer)
+        XCTAssertEqual(try Data(contentsOf: slot), data)
+        let reopened = try await cold.current()
+        XCTAssertEqual(reopened?.search("FICT-CIM-0001").matches.count, 1)
     }
 
     func testCancelledInFlightRefreshKeepsVerifiedCatalogueSearchableAfterColdRestart() async throws {
@@ -401,6 +578,20 @@ private struct NoDownloadExpected: NativeCatalogueLoading {
                           permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
         XCTFail("Opening a cached or unauthorized catalogue must not reach the network")
         throw URLError(.notConnectedToInternet)
+    }
+}
+
+private actor CandidateDownload: NativeCatalogueLoading {
+    private let candidate: NativeCatalogueCandidate
+    private(set) var calls = 0
+
+    init(_ candidate: NativeCatalogueCandidate) { self.candidate = candidate }
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        calls += 1
+        guard permits(candidate.manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
+        return candidate
     }
 }
 
