@@ -48,6 +48,38 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertNil(disabledCatalogue)
     }
 
+    func testColdRestartKeepsValidatedCatalogueSearchableAfterNoNetworkRefresh() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        do {
+            let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                               loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                               clock: { instant })
+            let saved = try await first.openOrDownload()
+            XCTAssertEqual(saved?.manifest.identity, manifest.identity)
+        }
+
+        let cold = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                          loader: NoNetworkDownload(current: manifest), clock: { instant })
+        do {
+            _ = try await cold.update()
+            XCTFail("The offline refresh must report a network failure.")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+
+        let reopened = try await cold.current()
+        let catalogue = try XCTUnwrap(reopened)
+        XCTAssertEqual(catalogue.manifest.identity, manifest.identity)
+        XCTAssertEqual(catalogue.manifest.checksum, manifest.checksum)
+        XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.count, 1)
+    }
+
     func testOfflineCatalogueRequiresPrivateSessionAndStopsAtSessionExpiry() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture()
@@ -323,6 +355,17 @@ private struct NoDownloadExpected: NativeCatalogueLoading {
     func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
                           permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
         XCTFail("Opening a cached or unauthorized catalogue must not reach the network")
+        throw URLError(.notConnectedToInternet)
+    }
+}
+
+private struct NoNetworkDownload: NativeCatalogueLoading {
+    let current: NativeCatalogueManifest
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        XCTAssertEqual(currentIdentity, current.identity)
+        XCTAssertEqual(currentChecksum, current.checksum)
         throw URLError(.notConnectedToInternet)
     }
 }
