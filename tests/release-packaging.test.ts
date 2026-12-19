@@ -344,7 +344,7 @@ describe('release-artifacts workflow contract', () => {
 
     expect(buildJob).toContain('node-version: 22.23.2');
     expect(buildJob).toContain('node-version-file: .node-version');
-    expect(buildJob).toContain('11.19.0');
+    expect(buildJob).toContain('11.21.3');
     expect(buildJob).toContain('npm ci --no-fund');
     const checkFastIdx = buildJob.indexOf('npm run check:fast');
     const packageReleaseIdx = buildJob.indexOf('npm run package:release');

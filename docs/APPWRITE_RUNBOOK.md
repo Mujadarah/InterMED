@@ -50,7 +50,7 @@ unsigned older global install.
 
 - Written maintainer approval naming: environment (development/production),
   scope (which sections below), and the release approver.
-- Pinned Node `24.21.0` for repository work; Appwrite CLI **28.1.0 or later**
+- Pinned Node `24.24.0` for repository work; Appwrite CLI **28.1.0 or later**
   (needed for `--config-file`).
 - The reviewed commit of `infra/appwrite/` that will be applied.
 - An Appwrite account in the organization that owns the Frankfurt region
@@ -63,8 +63,8 @@ unsigned older global install.
 > **Partial — local toolchain check still required at each execution**
 
 ```powershell
-node --version   # v24.21.0
-npm --version    # 11.19.0
+node --version   # v24.24.0
+npm --version    # 11.21.3
 npx --yes appwrite-cli@28.1.0 -v   # record the exact version used
 ```
 
@@ -259,7 +259,7 @@ evidence**, **checksums**, and **SLSA provenance**. Nothing in
 
 | Check / gate                                                                           | Automated or manual | Current behavior and limits                                                                                                                                                                                                                                                                                                |
 | -------------------------------------------------------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pinned runtime (`Node 22.23.2` + `.node-version` `24.21.0` / `11.19.0`)                | **Automated**       | Enforced in `release-artifacts.yml` (`build-and-package`).                                                                                                                                                                                                                                                                 |
+| Pinned runtime (`Node 22.23.2` + `.node-version` `24.24.0` / `11.21.3`)                | **Automated**       | Enforced in `release-artifacts.yml` (`build-and-package`).                                                                                                                                                                                                                                                                 |
 | Fast quality gates (`check:fast`: format, lint, tsc, tests, audit, scans)              | **Automated**       | `npm ci --no-fund` and `npm run check:fast` (including Node 22 compiled-artifact tests via `INTERMED_NODE22_RUNTIME`, `--audit-level=low` lockfile audits, and native source `scan:dist`) run in `build-and-package`.                                                                                                      |
 | Deterministic `.tar.gz` packaging, importer secret scan, and `SHA256SUMS`              | **Automated**       | `npm run package:release` scans staged `import-anmdmr` via `scanDirectory` (`scripts/scan-dist-secrets.mjs`, allowing npm `package-lock.json` SHA-512 integrity fields only) before archiving and fails closed on credential shapes; `sha256sum -c SHA256SUMS.txt` runs after packaging and again in `attest-and-publish`. |
 | SLSA build provenance attestation                                                      | **Automated**       | `actions/attest-build-provenance` attests the importer archive and `SHA256SUMS.txt` in `attest-and-publish` only after `build-and-package` succeeds.                                                                                                                                                                       |

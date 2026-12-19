@@ -67,8 +67,8 @@ jobs:
             exit 1
           fi
           actual_npm="$(npm --version | tr -d '\r')"
-          if [ "$actual_npm" != "11.19.0" ]; then
-            echo "::error::Expected npm 11.19.0, got $actual_npm"
+          if [ "$actual_npm" != "11.21.3" ]; then
+            echo "::error::Expected npm 11.21.3, got $actual_npm"
             exit 1
           fi
       - name: Reproducible install
@@ -119,8 +119,8 @@ jobs:
             exit 1
           fi
           actual_npm="$(npm --version | tr -d '\r')"
-          if [ "$actual_npm" != "11.19.0" ]; then
-            echo "::error::Expected npm 11.19.0, got $actual_npm"
+          if [ "$actual_npm" != "11.21.3" ]; then
+            echo "::error::Expected npm 11.21.3, got $actual_npm"
             exit 1
           fi
       - name: Reproducible install
