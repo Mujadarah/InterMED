@@ -24,15 +24,27 @@ final class NativeReferenceState {
     private let account: AppleCatalogueAccount
     private let runtime: NativeCatalogueRuntime?
     private(set) var hasPrivateSession = false
-    private(set) var requestedCatalogueCode = false
+    private(set) var sentCatalogueCodeAddress: String?
     private(set) var catalogueAuthBusy = false
     var showsCatalogueAuthError = false
 
     var canSignInForCatalogue: Bool { NativeCatalogueRuntime.hasConfiguredPrivatePublication }
 
+    private static var signInFixtureEnabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_SIGN_IN"] == "1"
+        #else
+        return false
+        #endif
+    }
+
     init() {
         let account = AppleCatalogueAccount()
         self.account = account
+        if Self.signInFixtureEnabled {
+            self.runtime = nil
+            return
+        }
         self.runtime = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first.map { NativeCatalogueRuntime(directory: $0.appendingPathComponent("InterMEDPrivateCatalogue", isDirectory: true),
                                                account: account) }
@@ -43,19 +55,35 @@ final class NativeReferenceState {
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         do {
-            try await account.sendEmailCode(to: address)
-            requestedCatalogueCode = true
+            if Self.signInFixtureEnabled {
+                let email = address.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard email.hasSuffix("@example.invalid") else { throw AppleCatalogueAccount.Failure.invalidEmail }
+                sentCatalogueCodeAddress = email
+            } else {
+                sentCatalogueCodeAddress = try await account.sendEmailCode(to: address)
+            }
         } catch { showsCatalogueAuthError = true }
     }
 
+    func changeCatalogueEmail() async -> String? {
+        guard canSignInForCatalogue, let address = sentCatalogueCodeAddress,
+              !catalogueAuthBusy, !hasPrivateSession, !localDataIsClearing else { return nil }
+        catalogueAuthBusy = true
+        defer { catalogueAuthBusy = false }
+        await account.cancelPendingEmailCode()
+        sentCatalogueCodeAddress = nil
+        showsCatalogueAuthError = false
+        return address
+    }
+
     func verifyCatalogueCode(_ code: String, query: String) async {
-        guard canSignInForCatalogue, requestedCatalogueCode, !catalogueAuthBusy,
+        guard !Self.signInFixtureEnabled, canSignInForCatalogue, sentCatalogueCodeAddress != nil, !catalogueAuthBusy,
               !catalogueIsUpdating, !hasPrivateSession else { return }
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         do {
             try await account.verifyEmailCode(code)
-            requestedCatalogueCode = false
+            sentCatalogueCodeAddress = nil
             didOpenOfficial = false
             hasPrivateSession = true
             await openOfficial(query: query)
@@ -63,14 +91,14 @@ final class NativeReferenceState {
     }
 
     func signOutOfCatalogue() async {
-        guard !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
+        guard !Self.signInFixtureEnabled, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         hasPrivateSession = false
         hasCatalogueGrant = false
         officialSnapshot = nil
         if !isDemoSelected { snapshot = nil; cancelSearch() }
-        requestedCatalogueCode = false
+        sentCatalogueCodeAddress = nil
         didOpenOfficial = false
         do {
             try await account.signOutLocal()
@@ -154,6 +182,7 @@ final class NativeReferenceState {
     var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
 
     func clearExpiredCatalogue() async {
+        guard !Self.signInFixtureEnabled else { return }
         hasPrivateSession = await account.authorizedUntil != nil
         guard let deadline = catalogueDeadline, deadline <= .now || !hasPrivateSession else { return }
         officialSnapshot = nil
