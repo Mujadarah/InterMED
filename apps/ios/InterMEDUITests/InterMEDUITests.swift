@@ -171,6 +171,55 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+        defer { app.terminate() }
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        settings.tap()
+
+        let openDemo = app.buttons["open-demo-catalogue"]
+        for _ in 0..<6 where !openDemo.isHittable { app.swipeUp() }
+        XCTAssertTrue(openDemo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        confirmDemo.tap()
+        app.tabBars.buttons["Catalog"].tap()
+
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        let query = "fictivol"
+        search.typeText(query + "\n")
+
+        let result = app.buttons["catalogue-product-demo-fictivol-50"]
+        for _ in 0..<4 where !result.isHittable { app.swipeUp() }
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        result.tap()
+
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Fictivol 50")
+
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, query)
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
     func testIdenticalCatalogueRowsOpenAndSaveDistinctProducts() {
         continueAfterFailure = false
         let app = XCUIApplication()
