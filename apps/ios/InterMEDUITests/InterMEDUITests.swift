@@ -474,7 +474,8 @@ final class InterMEDUITests: XCTestCase {
         chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app)
         chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app)
         for _ in 0..<4 { app.swipeDown() }
-        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app)
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app,
+                              captureClearanceAgeKeyboardFailure: true)
         assertCalculatorResult(["71 mL/min"], app: app, captureClearanceFailure: true)
     }
 
@@ -522,14 +523,19 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
-    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication) {
+    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication,
+                                       captureClearanceAgeKeyboardFailure: Bool = false) {
         for (field, sample) in values {
             let input = app.textFields["calculator-input-" + field]
             for _ in 0..<4 where !input.isHittable { app.swipeUp() }
             XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 10),
                           "Missing calculator input: " + field)
             input.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
+            let keyboardOpened = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            if !keyboardOpened && captureClearanceAgeKeyboardFailure && field == "age" {
+                attachClearanceDiagnostics("Keyboard did not open for clearance Age", target: input, app: app)
+            }
+            XCTAssertTrue(keyboardOpened,
                           "Calculator keyboard did not open: " + field)
             input.typeText(sample)
             XCTAssertEqual(input.value as? String, sample)
