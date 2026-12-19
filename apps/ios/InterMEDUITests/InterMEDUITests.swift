@@ -470,16 +470,19 @@ final class InterMEDUITests: XCTestCase {
 
     @MainActor
     func testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit() {
-        let app = openDevelopmentCalculator("crcl-cockcroft-gault")
-        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app)
-        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app)
+        let app = openDevelopmentCalculator("crcl-cockcroft-gault", captureClearanceFailure: true)
+        chooseCalculatorOption("calculator-coefficient-picker", option: "calculator-coefficient-male", app: app,
+                               captureClearanceFailure: true)
+        chooseCalculatorOption("calculator-weight-convention-picker", option: "calculator-weight-actual", app: app,
+                               captureClearanceFailure: true)
         for _ in 0..<4 { app.swipeDown() }
-        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app)
-        assertCalculatorResult(["71 mL/min"], app: app)
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("creatinine", "1.2")], app: app,
+                              captureClearanceAgeKeyboardFailure: true)
+        assertCalculatorResult(["71 mL/min"], app: app, captureClearanceFailure: true)
     }
 
     @MainActor
-    private func openDevelopmentCalculator(_ formula: String) -> XCUIApplication {
+    private func openDevelopmentCalculator(_ formula: String, captureClearanceFailure: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
@@ -492,12 +495,14 @@ final class InterMEDUITests: XCTestCase {
                       "Debug calculator entry must be reachable on Settings without swiping.")
         open.tap()
         XCTAssertTrue(app.navigationBars["Calculatoare de test"].waitForExistence(timeout: 10))
-        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app)
+        chooseCalculatorOption("calculator-formula-picker", option: "calculator-formula-" + formula, app: app,
+                               captureClearanceFailure: captureClearanceFailure)
         return app
     }
 
     @MainActor
-    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication) {
+    private func chooseCalculatorOption(_ picker: String, option: String, app: XCUIApplication,
+                                        captureClearanceFailure: Bool = false) {
         let form = app.navigationBars["Calculatoare de test"]
         XCTAssertTrue(form.waitForExistence(timeout: 10), "Return to the calculator form before opening " + picker)
         let element = app.buttons[picker]
@@ -511,21 +516,34 @@ final class InterMEDUITests: XCTestCase {
         choice.tap()
         // The covered form can reappear in the accessibility tree before the
         // picker destination has popped. Wait for navigation before interacting again.
-        XCTAssertTrue(choice.waitForNonExistence(timeout: 10),
+        let dismissed = choice.waitForNonExistence(timeout: 10)
+        if !dismissed && captureClearanceFailure {
+            attachClearanceDiagnostics("Picker option did not dismiss: " + option, target: choice, app: app)
+        }
+        XCTAssertTrue(dismissed,
                       "Calculator options did not dismiss after selecting " + option)
-        XCTAssertTrue(form.waitForExistence(timeout: 10),
+        let formRestored = form.waitForExistence(timeout: 10)
+        if !formRestored && captureClearanceFailure {
+            attachClearanceDiagnostics("Picker form not restored: " + option, target: element, app: app)
+        }
+        XCTAssertTrue(formRestored,
                       "Calculator form not restored after selecting " + option)
     }
 
     @MainActor
-    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication) {
+    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication,
+                                       captureClearanceAgeKeyboardFailure: Bool = false) {
         for (field, sample) in values {
             let input = app.textFields["calculator-input-" + field]
             for _ in 0..<4 where !input.isHittable { app.swipeUp() }
             XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 10),
                           "Missing calculator input: " + field)
             input.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
+            let keyboardOpened = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            if !keyboardOpened && captureClearanceAgeKeyboardFailure && field == "age" {
+                attachClearanceDiagnostics("Keyboard did not open for clearance Age", target: input, app: app)
+            }
+            XCTAssertTrue(keyboardOpened,
                           "Calculator keyboard did not open: " + field)
             input.typeText(sample)
             XCTAssertEqual(input.value as? String, sample)
@@ -533,16 +551,48 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
-    private func assertCalculatorResult(_ expected: [String], app: XCUIApplication) {
+    private func assertCalculatorResult(_ expected: [String], app: XCUIApplication, captureClearanceFailure: Bool = false) {
         let submit = app.buttons["calculator-submit"]
         for _ in 0..<4 where !submit.isHittable { app.swipeUp() }
         XCTAssertTrue(submit.isHittable)
         submit.tap()
         let value = app.staticTexts["calculator-result-value"]
         for _ in 0..<4 where !value.isHittable { app.swipeUp() }
-        XCTAssertTrue(value.exists)
+        let resultExists = value.exists
+        if !resultExists && captureClearanceFailure {
+            attachClearanceDiagnostics("Result missing after Calculate", target: submit, app: app)
+        }
+        XCTAssertTrue(resultExists)
         XCTAssertTrue(expected.contains(value.label), "Unexpected calculator result: " + value.label)
         XCTAssertFalse(app.staticTexts["calculator-validation"].exists)
+    }
+
+    @MainActor
+    private func attachClearanceDiagnostics(_ name: String, target: XCUIElement, app: XCUIApplication) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "\(name) — Screenshot"
+        add(screenshot)
+
+        let targetExists = target.exists
+        let frame = targetExists ? target.frame : .null
+        let keyboard = app.keyboards.firstMatch
+        let keyboardExists = keyboard.exists
+        let validation = app.staticTexts["calculator-validation"]
+        let details = XCTAttachment(string: """
+            Post-failure state (midpoint is not the synthesized tap location):
+            Target exists: \(targetExists)
+            Target type: \(targetExists ? String(describing: target.elementType) : "unavailable")
+            Target hittable: \(targetExists && target.isHittable)
+            Target frame: \(targetExists ? String(describing: frame) : "unavailable")
+            Target midpoint: \(targetExists ? String(describing: CGPoint(x: frame.midX, y: frame.midY)) : "unavailable")
+            Keyboard exists: \(keyboardExists)
+            Keyboard frame: \(keyboardExists ? String(describing: keyboard.frame) : "unavailable")
+            Validation: \(validation.exists ? validation.label : "absent")
+
+            \(app.debugDescription)
+            """)
+        details.name = "\(name) — Accessibility state"
+        add(details)
     }
 
     @MainActor
