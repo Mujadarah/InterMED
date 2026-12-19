@@ -57,6 +57,26 @@ final class LocalReferenceTests: XCTestCase {
         XCTAssertEqual(reopened.visibleRecents(at: now.addingTimeInterval(1)).map(\.query), ["șir FORTE"])
     }
 
+    func testOfflineFavoriteRemovalPersistsAfterReopeningStore() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let originalStore = LocalPreferencesStore(directory: folder)
+        var original = LocalPreferences()
+        original.setFavorite(productID: "fictional-remove", commercialName: "Fictional A", saved: true, at: now)
+        original.setFavorite(productID: "fictional-keep", commercialName: "Fictional B", saved: true, at: now)
+        try originalStore.save(original)
+
+        let offlineStore = LocalPreferencesStore(directory: folder)
+        var preferences = try offlineStore.load()
+        XCTAssertEqual(preferences.favorites.map(\.productID), ["fictional-remove", "fictional-keep"])
+        preferences.setFavorite(productID: "fictional-remove", commercialName: "Fictional A", saved: false, at: now)
+        try offlineStore.save(preferences)
+
+        let reopened = try LocalPreferencesStore(directory: folder).load()
+        XCTAssertEqual(reopened.favorites, original.favorites.filter { $0.productID == "fictional-keep" })
+    }
+
     func testReasonablyBoundedRecentHistoryAndPlainlyEmptyFavorites() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var preferences = LocalPreferences()
