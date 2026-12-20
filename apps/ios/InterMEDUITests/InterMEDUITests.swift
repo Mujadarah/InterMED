@@ -129,6 +129,111 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCatalogueRetryRecoversCorruptCacheAfterFailedDownload() {
+        assertCatalogueRecovery(fromSettings: false)
+    }
+
+    @MainActor
+    func testCheckForUpdatesRecoversCorruptCacheAfterFailedDownload() {
+        assertCatalogueRecovery(fromSettings: true)
+    }
+
+    @MainActor
+    private func assertCatalogueRecovery(fromSettings: Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launch()
+
+        let productID = "mp\u{1f}fictional\u{1f}cache-recovery"
+        let query = "fictivol"
+        let search = app.textFields["catalogue-search"]
+        let product = app.buttons["catalogue-product-" + productID]
+        let settings = app.tabBars.buttons["Stare și setări"]
+        let catalog = app.tabBars.buttons["Catalog"]
+        let favorites = app.tabBars.buttons["Favorite"]
+        let favorite = app.descendants(matching: .any)["favorite-" + productID].firstMatch
+        let retry = app.buttons["retry-official-catalogue"]
+        let check = app.buttons["Verifică actualizările"]
+        let ready = app.descendants(matching: .any)["official-catalogue-offline-ready"].firstMatch
+        let unavailable = app.staticTexts["official-catalogue-unavailable"]
+
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText(query)
+        XCTAssertTrue(product.waitForExistence(timeout: 5))
+        product.tap()
+        let save = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        favorites.tap()
+        XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+        app.terminate()
+
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = fromSettings ? "warm-damage" : "cold-damage"
+        app.launch()
+        if fromSettings {
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            settings.tap()
+            XCTAssertTrue(ready.waitForExistence(timeout: 5))
+            XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            check.tap()
+        } else {
+            XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertFalse(search.exists)
+            retry.tap()
+            settings.tap()
+        }
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
+        XCTAssertFalse(ready.exists)
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        attachRecoveryScreenshot(app, name: "Failed download – no verified offline catalogue")
+
+        favorites.tap()
+        XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+        XCTAssertTrue(favorite.label.contains("Fictivol Recovery"), favorite.label)
+        XCTAssertTrue(favorite.label.contains("Disponibilitatea nu poate fi verificată"), favorite.label)
+        catalog.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(search.exists)
+        if fromSettings { settings.tap() }
+        let recover = fromSettings ? check : retry
+        XCTAssertTrue(recover.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        recover.tap()
+        if !fromSettings {
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            settings.tap()
+        }
+        XCTAssertTrue(ready.waitForExistence(timeout: 10))
+        XCTAssertFalse(unavailable.exists)
+        attachRecoveryScreenshot(app, name: "Verified replacement ready offline")
+        app.terminate()
+
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "offline"
+        app.launch()
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        let recent = app.buttons[query]
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        XCTAssertTrue(product.waitForExistence(timeout: 5))
+        favorites.tap()
+        XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+        favorite.tap()
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Fictivol Recovery")
+    }
+
+    @MainActor
+    private func attachRecoveryScreenshot(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
     func testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
