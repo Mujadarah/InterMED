@@ -191,7 +191,12 @@ final class InterMEDUITests: XCTestCase {
         attachRecoveryScreenshot(app, name: "Failed download – no verified offline catalogue")
 
         favorites.tap()
-        XCTAssertTrue(favorite.waitForExistence(timeout: 5))
+        recordFavoritesBoundary(app, phase: "after failed update: after tap")
+        let favoriteFound = favorite.waitForExistence(timeout: 5)
+        if !favoriteFound {
+            recordFavoritesBoundary(app, phase: "after failed update: saved row missing")
+        }
+        XCTAssertTrue(favoriteFound)
         XCTAssertTrue(favorite.label.contains("Fictivol Recovery"), favorite.label)
         XCTAssertTrue(favorite.label.contains("Disponibilitatea nu poate fi verificată"), favorite.label)
         catalog.tap()
@@ -494,10 +499,42 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Favorites must be reachable after opening both search results.")
         favorites.tap()
+        recordFavoritesBoundary(app, phase: "after saving twins: after tap")
         for suffix in ["A", "B"] {
             let row = app.descendants(matching: .any)["favorite-test-twin-" + suffix].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            let rowFound = row.waitForExistence(timeout: 5)
+            if !rowFound {
+                recordFavoritesBoundary(app, phase: "after saving twins: saved row \(suffix) missing")
+            }
+            XCTAssertTrue(rowFound)
             XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+        }
+    }
+
+    @MainActor
+    private func recordFavoritesBoundary(_ app: XCUIApplication, phase: String) {
+        // DIAGNOSTIC ONLY
+        let timestamp = Date.now.formatted(.iso8601)
+        let settings = app.tabBars.buttons["Stare și setări"].isSelected
+        let catalog = app.tabBars.buttons["Catalog"].isSelected
+        let favorites = app.tabBars.buttons["Favorite"].isSelected
+        let screen = app.navigationBars["Favorite"].exists
+        let observation = "\(timestamp) \(phase): Settings=\(settings), Catalog=\(catalog), Favorite=\(favorites), Favorites screen=\(screen)"
+        XCTContext.runActivity(named: "DIAGNOSTIC ONLY: \(observation)") { activity in
+            let state = XCTAttachment(string: observation)
+            state.name = "Favorites tab state: \(phase)"
+            state.lifetime = .keepAlways
+            activity.add(state)
+
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Favorites hierarchy: \(phase)"
+            hierarchy.lifetime = .keepAlways
+            activity.add(hierarchy)
+
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Favorites screenshot: \(phase)"
+            screenshot.lifetime = .keepAlways
+            activity.add(screenshot)
         }
     }
 
