@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const NODE_VERSION = '24.24.0';
-export const NPM_VERSION = '11.21.3';
+export const NPM_VERSION = '11.19.0';
 export const LINUX_X64_MUSL_ARTIFACT = Object.freeze({
   url: 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64-musl.tar.gz',
   sha256: 'd1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6',
@@ -343,7 +343,7 @@ export async function downloadAndExtractLinuxMuslNode({
   return join(prefix, artifact.topFolder);
 }
 
-function hostNpmCliPath() {
+export function hostNpmCliPath() {
   const configured = process.env.npm_execpath;
   if (configured && isAbsolute(configured)) return configured;
 
