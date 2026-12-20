@@ -51,6 +51,9 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
+      - name: Install npm from the pinned bootstrap lock
+        shell: bash
+        run: node scripts/install-repository-npm.mjs >> "$GITHUB_PATH"
       - name: Verify pinned runtime
         shell: bash
         run: |

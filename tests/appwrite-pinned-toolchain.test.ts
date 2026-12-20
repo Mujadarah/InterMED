@@ -219,7 +219,7 @@ describe('Appwrite pinned toolchain launcher', () => {
         APPWRITE_PINNED_NPM_CLI: fixtureNpmCliPath,
         APPWRITE_NODE_VERSION: '22.23.2',
       }),
-    ).toThrow(/24\.21\.0/);
+    ).toThrow(/24\.24\.0/);
   });
 
   it('bootstraps the direct Windows Node binary package via lockfile-verified npm ci without lifecycle hooks', () => {
@@ -249,10 +249,10 @@ describe('Appwrite pinned toolchain launcher', () => {
 
   it('pins the official Node musl artifact and lockfile-verified npm ci for Linux x64', () => {
     expect(LINUX_X64_MUSL_ARTIFACT).toEqual({
-      url: 'https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64-musl.tar.gz',
+      url: 'https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64-musl.tar.gz',
       sha256:
-        '3d63405fc65a0d2d2976c1f0bc2fd27bb0bd07212469e705aac3f03ae5ab4c9c',
-      topFolder: 'node-v24.21.0-linux-x64-musl',
+        'd1925d6e631a2182b4982b0fd694e4e8a5aedee3dae26c82d5f47b13acc616b6',
+      topFolder: 'node-v24.24.0-linux-x64-musl',
     });
     const spec = bootstrapInstallSpec('linux', 'x64');
     expect(spec.packages).toEqual([`npm@${NPM_VERSION}`]);
@@ -269,7 +269,7 @@ describe('Appwrite pinned toolchain launcher', () => {
     ]);
     expect(spec.npmArgs).not.toContain('--package-lock=false');
     expect(spec.nodePath).toMatch(
-      /node-v24\.21\.0-linux-x64-musl[/\\]bin[/\\]node$/,
+      /node-v24\.24\.0-linux-x64-musl[/\\]bin[/\\]node$/,
     );
   });
 
@@ -569,8 +569,8 @@ describe('Appwrite pinned toolchain launcher', () => {
     expect(() =>
       assertSafeArchiveEntries(
         [
-          'node-v24.21.0-linux-x64-musl/bin/node',
-          'node-v24.21.0-linux-x64-musl/../../outside',
+          'node-v24.24.0-linux-x64-musl/bin/node',
+          'node-v24.24.0-linux-x64-musl/../../outside',
         ],
         LINUX_X64_MUSL_ARTIFACT.topFolder,
       ),
