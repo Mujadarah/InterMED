@@ -28,7 +28,7 @@
         };
         A10000000000000000000002 = {
             isa = XCConfigurationList;
-            buildConfigurations = (A1000000000000000000000B, A1000000000000000000000C,);
+            buildConfigurations = (A1000000000000000000000B, A1000000000000000000000C, A1000000000000000000003A,);
             defaultConfigurationIsVisible = 0;
             defaultConfigurationName = Release;
         };
@@ -76,7 +76,7 @@
         };
         A1000000000000000000000A = {
             isa = XCConfigurationList;
-            buildConfigurations = (A1000000000000000000000D, A1000000000000000000000E,);
+            buildConfigurations = (A1000000000000000000000D, A1000000000000000000000E, A1000000000000000000003B,);
             defaultConfigurationIsVisible = 0;
             defaultConfigurationName = Release;
         };
@@ -190,7 +190,7 @@
         };
         A10000000000000000000021 = {
             isa = XCConfigurationList;
-            buildConfigurations = (A10000000000000000000028, A10000000000000000000029,);
+            buildConfigurations = (A10000000000000000000028, A10000000000000000000029, A1000000000000000000003C,);
             defaultConfigurationIsVisible = 0;
             defaultConfigurationName = Release;
         };
@@ -285,6 +285,52 @@
             sourceTree = "<group>";
         };
         A10000000000000000000035 = { isa = PBXBuildFile; fileRef = A10000000000000000000034; };
+        A1000000000000000000003A = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SDKROOT = iphoneos;
+                SWIFT_COMPILATION_MODE = wholemodule;
+                SWIFT_VERSION = 6.0;
+            };
+            name = Beta;
+        };
+        A1000000000000000000003B = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 2;
+                DEVELOPMENT_TEAM = JN24JD42L3;
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = InterMED;
+                INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.medical";
+                INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+                INTERMED_BUNDLE_ID = "com.brandon.intermed.beta";
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = "$(INTERMED_BUNDLE_ID)";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+            };
+            name = Beta;
+        };
+        A1000000000000000000003C = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                GENERATE_INFOPLIST_FILE = YES;
+                PRODUCT_BUNDLE_IDENTIFIER = "org.intermed.reference.development.uitests";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphonesimulator";
+                TARGETED_DEVICE_FAMILY = "1,2";
+                TEST_TARGET_NAME = InterMED;
+            };
+            name = Beta;
+        };
     };
     rootObject = A10000000000000000000001;
 }

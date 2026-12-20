@@ -33,6 +33,102 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCatalogueSignInCanCorrectEmailFromEitherEntryPoint() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_SIGN_IN"] = "1"
+        app.launch()
+
+        let firstAddress = "first@example.invalid"
+        let secondAddress = "second@example.invalid"
+        let email = app.textFields["E-mailul contului privat"]
+        let send = app.buttons["Trimite cod prin e-mail"]
+        let code = app.secureTextFields["Cod din e-mail"]
+        let change = app.buttons["Schimbă adresa de e-mail"]
+        let verify = app.buttons["Verifică codul"]
+        XCTAssertTrue(email.waitForExistence(timeout: 10))
+        email.tap()
+        email.typeText(firstAddress)
+        send.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(firstAddress)."].exists)
+        XCTAssertTrue(change.isHittable)
+        attachSignInScreenshot("intermed-signin-code-sent")
+
+        code.tap()
+        code.typeText("123456")
+        XCTAssertTrue(verify.isEnabled)
+        change.tap()
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertEqual(email.value as? String, firstAddress)
+        XCTAssertFalse(code.exists)
+        attachSignInScreenshot("intermed-signin-change-email")
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        settings.tap()
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        email.tap()
+        email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: firstAddress.count) + secondAddress)
+        send.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(secondAddress)."].exists)
+        XCTAssertFalse(verify.isEnabled, "The previous code must not carry over to the corrected address.")
+        change.tap()
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertEqual(email.value as? String, secondAddress)
+        XCTAssertFalse(code.exists)
+    }
+
+    @MainActor
+    private func attachSignInScreenshot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    func testFailedCatalogueCodeResendReturnsToEmailAndClearsCode() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RESEND_FAILURE"] = "1"
+        app.launch()
+
+        let address = "resend@example.invalid"
+        let email = app.textFields["E-mailul contului privat"]
+        let send = app.buttons["Trimite cod prin e-mail"]
+        let resend = app.buttons["Trimite alt cod"]
+        let code = app.secureTextFields["Cod din e-mail"]
+        let verify = app.buttons["Verifică codul"]
+
+        XCTAssertTrue(email.waitForExistence(timeout: 10))
+        email.tap()
+        email.typeText(address)
+        send.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        code.tap()
+        code.typeText("123456")
+        XCTAssertTrue(verify.isEnabled)
+
+        for _ in 0..<4 where !resend.isHittable { app.swipeUp() }
+        XCTAssertTrue(resend.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        resend.tap()
+        let failure = app.alerts["Codul nu a putut fi trimis"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        failure.buttons["OK"].tap()
+
+        XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertEqual(email.value as? String, address)
+        XCTAssertFalse(code.exists)
+
+        send.tap()
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        XCTAssertFalse(verify.isEnabled, "A fresh challenge must not reuse the previous code.")
+    }
+
+    @MainActor
     func testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -505,7 +601,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Calculator picker not tappable: " + picker)
         element.tap()
-        let choice = app.descendants(matching: .any)[option].firstMatch
+        let choice = app.buttons.matching(NSPredicate(format: "identifier == %@", option)).firstMatch
         XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Calculator option not tappable: " + option)
         choice.tap()

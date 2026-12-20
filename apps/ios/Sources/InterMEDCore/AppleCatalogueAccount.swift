@@ -40,7 +40,7 @@ public actor AppleCatalogueAccount {
 
     public init() {}
 
-    public func sendEmailCode(to email: String) async throws {
+    public func sendEmailCode(to email: String) async throws -> String {
         pendingToken = nil
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard address.utf8.count <= 254, address.contains("@"),
@@ -52,7 +52,10 @@ public actor AppleCatalogueAccount {
         let token = try JSONDecoder().decode(EmailToken.self, from: bytes)
         guard !token.id.isEmpty, token.id.utf8.count <= 128 else { throw Failure.invalidResponse }
         pendingToken = token.id
+        return address
     }
+
+    public func cancelPendingEmailCode() { pendingToken = nil }
 
     public func verifyEmailCode(_ code: String) async throws {
         guard let token = pendingToken, code.utf8.count == 6,

@@ -55,10 +55,19 @@ authorize old snapshots, public distribution, or clinical decision support.
 - On an ordinary launch, a build without an approved catalogue should show
   that none is available, not substitute a fictional list. Run the XCTest target
   to exercise search and Favorites with explicitly enabled test fixtures.
-- The development bundle identifier in the Xcode project is for unsigned
-  simulator builds. For device tests, use a separately selected and
-  team-owned beta identifier and signing configuration. This repository
-  does not register identifiers, perform signing, or upload builds.
+- Use **InterMED** for ordinary local development and tests; its Archive
+  action uses **Release**. The separate **InterMED Beta** scheme archives
+  only the iOS app using **Beta** with bundle ID `com.brandon.intermed.beta`.
+  CI builds this Beta app without signing and checks its bundle ID.
+
+## Private beta archives
+
+For an authorized private beta, manually start the Xcode Cloud workflow
+whose iOS **Archive** action selects **InterMED Beta**. Use only the internal
+TestFlight group **InterMED Private**. Record the actual Xcode Cloud build
+number separately from the repository version. See the
+[build handoff](../../plan/NATIVE_IOS_BUILD_HANDOFF.md#manual-xcode-cloud-beta-archive)
+for checks before starting the workflow.
 
 Keep signing keys, account credentials, proprietary data and patient
 information out of source, fixtures and CI logs.

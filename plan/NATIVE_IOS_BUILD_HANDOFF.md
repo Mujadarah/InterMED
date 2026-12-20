@@ -27,12 +27,24 @@ The native target includes the existing InterMED monogram as an opaque 1024 px
 image in an [Apple app icon asset catalog](https://developer.apple.com/documentation/xcode/configuring-your-app-icon).
 iOS applies the icon shape. It doesn't require any Apple kit art or third-party assets.
 
-## Separate device build
+## Manual Xcode Cloud Beta Archive
 
-Use the separately agreed beta bundle identifier and the authorized Apple
-team before building for a physical device. Keep team-specific settings local.
+The standard **InterMED** scheme is for local development and tests, and its
+Archive action uses **Release**. The shared **InterMED Beta** scheme archives
+only the iOS app, using the existing **Beta** configuration and bundle ID
+`com.brandon.intermed.beta`. CI verifies that identifier in an unsigned iPhone
+build; it does not test Cloud signing or distribution.
+
+1. Before starting anything, have the authorized Apple team verify that the
+   Xcode Cloud Beta workflow is manual-only, that its iOS **Archive** action
+   selects **InterMED Beta**, and that the Default workflow cannot trigger an
+   unintended archive. Those settings cannot be verified from this repo.
+2. With separate approval, manually start the Beta workflow for the verified
+   commit. Limit TestFlight distribution to the internal **InterMED Private**
+   group; do not use external testing or App Store distribution.
+3. Record the commit and actual Xcode Cloud build number. The live Cloud build
+   number is separate from the version and build settings in the repository.
+   Record the iPhone model and iOS version with any device test results.
+
 Never commit credentials, a signing certificate, or provisioning material.
-Record the commit, iPhone model and iOS version with device results. TestFlight
-upload and release are separate from the simulator handoff and require their
-own approval. No individual registration, signing, or upload has been
-performed by this draft.
+This handoff does not authorize signing, uploading, or release.
