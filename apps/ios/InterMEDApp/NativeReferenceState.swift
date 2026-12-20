@@ -27,12 +27,21 @@ final class NativeReferenceState {
     private(set) var sentCatalogueCodeAddress: String?
     private(set) var catalogueAuthBusy = false
     var showsCatalogueAuthError = false
+    var showsCatalogueCodeRequestError = false
 
     var canSignInForCatalogue: Bool { NativeCatalogueRuntime.hasConfiguredPrivatePublication }
 
     private static var signInFixtureEnabled: Bool {
         #if DEBUG && targetEnvironment(simulator)
-        return ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_SIGN_IN"] == "1"
+        return ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_SIGN_IN"] == "1" || resendFailureFixtureEnabled
+        #else
+        return false
+        #endif
+    }
+
+    private static var resendFailureFixtureEnabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_RESEND_FAILURE"] == "1"
         #else
         return false
         #endif
@@ -55,14 +64,29 @@ final class NativeReferenceState {
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         do {
-            if Self.signInFixtureEnabled {
-                let email = address.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard email.hasSuffix("@example.invalid") else { throw AppleCatalogueAccount.Failure.invalidEmail }
-                sentCatalogueCodeAddress = email
-            } else {
-                sentCatalogueCodeAddress = try await account.sendEmailCode(to: address)
-            }
-        } catch { showsCatalogueAuthError = true }
+            sentCatalogueCodeAddress = try await sendCatalogueEmailCode(to: address)
+        } catch {
+            // The account clears the pending token before requesting another one.
+            sentCatalogueCodeAddress = nil
+            showsCatalogueCodeRequestError = true
+        }
+    }
+
+    private func sendCatalogueEmailCode(to address: String) async throws -> String {
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.resendFailureFixtureEnabled {
+            // The simulator fixture never sends mail or creates an account session.
+            guard address == "resend@example.invalid" else { throw AppleCatalogueAccount.Failure.invalidEmail }
+            if sentCatalogueCodeAddress != nil { throw AppleCatalogueAccount.Failure.transport }
+            return address
+        }
+        if Self.signInFixtureEnabled {
+            let email = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard email.hasSuffix("@example.invalid") else { throw AppleCatalogueAccount.Failure.invalidEmail }
+            return email
+        }
+        #endif
+        return try await account.sendEmailCode(to: address)
     }
 
     func changeCatalogueEmail() async -> String? {
