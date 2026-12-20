@@ -656,7 +656,8 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     func testDevelopmentBSAUsesMostellerFixture() {
         let app = openDevelopmentCalculator("bsa-mosteller")
-        enterCalculatorFields([("age", "52"), ("weight", "70"), ("height", "175")], app: app)
+        enterCalculatorFields([("age", "52"), ("weight", "70"), ("height", "175")], app: app,
+                              diagnoseMissingAgeKeyboard: true)
         assertCalculatorResult(["1.84 m²", "1,84 m²"], app: app)
     }
 
@@ -719,17 +720,69 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
-    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication) {
+    private func enterCalculatorFields(_ values: [(String, String)], app: XCUIApplication,
+                                       diagnoseMissingAgeKeyboard: Bool = false) {
         for (field, sample) in values {
             let input = app.textFields["calculator-input-" + field]
             for _ in 0..<4 where !input.isHittable { app.swipeUp() }
             XCTAssertTrue(input.wait(for: \.isHittable, toEqual: true, timeout: 10),
                           "Missing calculator input: " + field)
             input.tap()
-            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5),
+            let keyboardAppeared = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+            if !keyboardAppeared, diagnoseMissingAgeKeyboard, field == "age" {
+                diagnoseBSAAgeKeyboard(input, app: app)
+            }
+            XCTAssertTrue(keyboardAppeared,
                           "Calculator keyboard did not open: " + field)
             input.typeText(sample)
             XCTAssertEqual(input.value as? String, sample)
+        }
+    }
+
+    @MainActor
+    private func diagnoseBSAAgeKeyboard(_ input: XCUIElement, app: XCUIApplication) {
+        // DIAGNOSTIC ONLY: record a probe error without aborting before the original keyboard assertion.
+        let originalContinueAfterFailure = continueAfterFailure
+        continueAfterFailure = true
+        defer { continueAfterFailure = originalContinueAfterFailure }
+
+        XCTContext.runActivity(named: "DIAGNOSTIC ONLY: Mosteller Age keyboard wait returned false") { activity in
+            let ageHittable = input.exists && input.isHittable
+            let before = ageHittable ? String(reflecting: input.value) : "unavailable"
+            let keyboardBeforeProbe = app.keyboards.firstMatch.exists
+            let initial = XCTAttachment(string: """
+                Keyboard wait returned false.
+                Keyboard exists before probe: \(keyboardBeforeProbe)
+                Age hittable: \(ageHittable)
+                Age value before probe: \(before)
+                """)
+            initial.name = "Mosteller Age keyboard and value before probe"
+            initial.lifetime = .keepAlways
+            activity.add(initial)
+
+            if ageHittable {
+                input.typeText("7")
+            }
+
+            let after = input.exists ? String(reflecting: input.value) : "unavailable"
+            let outcome = XCTAttachment(string: """
+                Probe attempted with literal "7": \(ageHittable)
+                Age value after probe: \(after)
+                Keyboard exists after probe: \(app.keyboards.firstMatch.exists)
+                """)
+            outcome.name = "Mosteller Age keyboard and value after probe"
+            outcome.lifetime = .keepAlways
+            activity.add(outcome)
+
+            let screenshot = XCTAttachment(screenshot: app.screenshot())
+            screenshot.name = "Mosteller Age after probe"
+            screenshot.lifetime = .keepAlways
+            activity.add(screenshot)
+
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "Mosteller Age hierarchy after probe"
+            hierarchy.lifetime = .keepAlways
+            activity.add(hierarchy)
         }
     }
 
