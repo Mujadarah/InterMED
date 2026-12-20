@@ -27,6 +27,7 @@ final class NativeReferenceState {
     private(set) var requestedCatalogueCode = false
     private(set) var catalogueAuthBusy = false
     var showsCatalogueAuthError = false
+    var showsCatalogueCodeRequestError = false
 
     var canSignInForCatalogue: Bool { NativeCatalogueRuntime.hasConfiguredPrivatePublication }
 
@@ -43,9 +44,25 @@ final class NativeReferenceState {
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         do {
-            try await account.sendEmailCode(to: address)
+            try await sendCatalogueEmailCode(to: address)
             requestedCatalogueCode = true
-        } catch { showsCatalogueAuthError = true }
+        } catch {
+            // The account clears the pending token before requesting another one.
+            requestedCatalogueCode = false
+            showsCatalogueCodeRequestError = true
+        }
+    }
+
+    private func sendCatalogueEmailCode(to address: String) async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_RESEND_FAILURE"] == "1" {
+            // The simulator fixture never sends mail or creates an account session.
+            guard address == "resend@example.invalid" else { throw AppleCatalogueAccount.Failure.invalidEmail }
+            if requestedCatalogueCode { throw AppleCatalogueAccount.Failure.transport }
+            return
+        }
+        #endif
+        try await account.sendEmailCode(to: address)
     }
 
     func verifyCatalogueCode(_ code: String, query: String) async {

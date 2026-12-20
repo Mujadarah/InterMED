@@ -130,6 +130,11 @@ private struct InterMEDHome: View {
         } message: {
             Text("Verifică adresa, codul și conexiunea, apoi încearcă din nou.")
         }
+        .alert("Codul nu a putut fi trimis", isPresented: $catalogue.showsCatalogueCodeRequestError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Verifică adresa și conexiunea, apoi solicită un cod nou.")
+        }
         .alert("Preferințele locale nu sunt disponibile", isPresented: $catalogue.showsPreferencesError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -681,6 +686,7 @@ private struct InterMEDHome: View {
                 .autocorrectionDisabled()
         }
         Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
+            catalogueCode = ""
             Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
         }
         .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
