@@ -544,7 +544,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(element.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Calculator picker not tappable: " + picker)
         element.tap()
-        let choice = app.descendants(matching: .any)[option].firstMatch
+        let choice = app.buttons.matching(NSPredicate(format: "identifier == %@", option)).firstMatch
         XCTAssertTrue(choice.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Calculator option not tappable: " + option)
         choice.tap()
