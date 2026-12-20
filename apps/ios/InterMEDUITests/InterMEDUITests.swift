@@ -112,6 +112,7 @@ final class InterMEDUITests: XCTestCase {
         code.typeText("123456")
         XCTAssertTrue(verify.isEnabled)
 
+        for _ in 0..<4 where !resend.isHittable { app.swipeUp() }
         XCTAssertTrue(resend.wait(for: \.isHittable, toEqual: true, timeout: 5))
         resend.tap()
         let failure = app.alerts["Codul nu a putut fi trimis"]
