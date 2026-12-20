@@ -665,7 +665,18 @@ private struct InterMEDHome: View {
 
     @ViewBuilder
     private var privateCatalogueSignInFields: some View {
-        if catalogue.requestedCatalogueCode {
+        let sentAddress = catalogue.sentCatalogueCodeAddress
+        if let sentAddress {
+            Text("Codul a fost trimis la \(sentAddress).")
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Schimbă adresa de e-mail") {
+                Task {
+                    guard let previousAddress = await catalogue.changeCatalogueEmail() else { return }
+                    catalogueEmail = previousAddress
+                    catalogueCode = ""
+                }
+            }
+            .disabled(catalogue.catalogueAuthBusy)
             SecureField("Cod din e-mail", text: $catalogueCode)
                 .keyboardType(.numberPad)
                 .textContentType(.oneTimeCode)
@@ -685,13 +696,14 @@ private struct InterMEDHome: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
         }
-        Button(catalogue.requestedCatalogueCode ? "Trimite alt cod" : "Trimite cod prin e-mail") {
+        let address = sentAddress ?? catalogueEmail
+        Button(sentAddress == nil ? "Trimite cod prin e-mail" : "Trimite alt cod") {
             catalogueCode = ""
-            Task { await catalogue.requestCatalogueCode(address: catalogueEmail) }
+            Task { await catalogue.requestCatalogueCode(address: address) }
         }
-        .disabled(catalogue.catalogueAuthBusy || catalogueEmail.isEmpty)
+        .disabled(catalogue.catalogueAuthBusy || address.isEmpty)
         if catalogue.catalogueAuthBusy {
-            ProgressView(catalogue.requestedCatalogueCode ? "Se verifică codul" : "Se solicită codul")
+            ProgressView(sentAddress == nil ? "Se solicită codul" : "Se verifică codul")
         }
         Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
             .font(.footnote)
