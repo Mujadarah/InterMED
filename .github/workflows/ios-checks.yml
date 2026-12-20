@@ -84,12 +84,29 @@ jobs:
           # A specific simulator runs on the runner architecture. Xcode may
           # otherwise request an x86_64 app while building SwiftPM for arm64.
           architecture="$(uname -m)"
-          xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+          # DIAGNOSTICS ONLY for PR #211 (temporary, remove before merge):
+          # this workflow version only exists on the PR #211 branch, and the
+          # watcher additionally self-disables unless the pull request number
+          # is 211. xcodebuild output passes through unchanged, the arguments
+          # are identical, and the exit code is propagated exactly. The watcher
+          # only observes output and, at most once, samples process stacks.
+          INTERMED_STALL_WATCH_ACTIVE="${{ github.event.pull_request.number == 211 }}" \
+            python3 "$GITHUB_WORKSPACE/.github/ios-stall-watch.py" \
+            "$RUNNER_TEMP/intermed-stall-diagnostics" -- \
+            xcodebuild -project InterMED.xcodeproj -scheme InterMED \
             -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
             -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
             -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
             "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
+      - name: Upload simulator stall diagnostics (PR #211 only, temporary)
+        if: always() && steps.smoke.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios-stall-diagnostics-pr211
+          path: ${{ runner.temp }}/intermed-stall-diagnostics
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Preserve synthetic simulator failure diagnostics
         if: failure() && steps.smoke.conclusion == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
