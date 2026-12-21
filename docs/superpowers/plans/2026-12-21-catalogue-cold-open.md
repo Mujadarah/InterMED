@@ -8,9 +8,11 @@
 **Spec:** [Cold-open measurement](../specs/2026-12-21-catalogue-cold-open-design.md).
 
 ## Global Constraints
+
 Synthetic fixtures only. No timing-based pass/fail threshold. No changes to shipping code, data permissions, or release workflows in the baseline.
 
 ## Review Focus
+
 Wrong record count, missing final record, unexpected network access, incorrectly timed setup, and conflating macOS runtime initialization with iPhone process or filesystem cold start.
 
 - [ ] Extend the existing identity fixture to generate unique synthetic products; keep default fixtures unchanged.
