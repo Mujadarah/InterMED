@@ -59,9 +59,22 @@ actor OfflineCatalogueStore {
     }
 
     func current() throws -> OfflineCatalogueRead? {
+        let validate = self.validate
+        guard let result = try current(validating: { generation in
+            try validate(generation)
+            return generation
+        }) else { return nil }
+        return .init(generation: result.value, recoveredPrevious: result.recoveredPrevious)
+    }
+
+    /// The caller supplies its complete verifier and gets its typed result,
+    /// not raw bytes that it would need to validate a second time.
+    func current<Value: Sendable>(
+        validating verify: @Sendable (OfflineCatalogueGeneration) throws -> Value
+    ) throws -> (value: Value, recoveredPrevious: Bool)? {
         guard let pointer = try readPointer() else { return nil }
-        let best = try readBest(pointer)
-        return .init(generation: best.generation, recoveredPrevious: best.entry.slot != pointer.active.slot)
+        let best = try readBest(pointer, validating: verify)
+        return (best.value, best.entry.slot != pointer.active.slot)
     }
 
     /// The public result is read back from disk and revalidated before the
@@ -155,19 +168,30 @@ actor OfflineCatalogueStore {
     }
 
     private func readBest(_ pointer: Pointer) throws -> (entry: Entry, generation: OfflineCatalogueGeneration) {
-        if let active = try readUsable(pointer.active) { return (pointer.active, active) }
-        if let previous = pointer.previous, let generation = try readUsable(previous) { return (previous, generation) }
+        let best = try readBest(pointer, validating: { generation in
+            try validate(generation)
+            return generation
+        })
+        return (best.entry, best.value)
+    }
+
+    private func readBest<Value>(_ pointer: Pointer, validating verify: (OfflineCatalogueGeneration) throws -> Value)
+        throws -> (entry: Entry, value: Value) {
+        if let active = try readUsable(pointer.active, validating: verify) { return (pointer.active, active) }
+        if let previous = pointer.previous, let value = try readUsable(previous, validating: verify) {
+            return (previous, value)
+        }
         throw Failure.cannotRecover
     }
 
-    private func readUsable(_ entry: Entry) throws -> OfflineCatalogueGeneration? {
+    private func readUsable<Value>(_ entry: Entry, validating verify: (OfflineCatalogueGeneration) throws -> Value)
+        throws -> Value? {
         let stored: OfflineCatalogueGeneration
         do { stored = try read(entry) }
         catch let error as CocoaError where isMissing(error) { return nil }
         catch CatalogueTransportError.responseTooLarge { return nil }
-        do { try validate(stored) }
+        do { return try verify(stored) }
         catch { return nil }
-        return stored
     }
 
     private func read(_ entry: Entry) throws -> OfflineCatalogueGeneration {

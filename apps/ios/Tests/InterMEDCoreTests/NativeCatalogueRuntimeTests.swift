@@ -493,8 +493,52 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertEqual(after?.search("FICT-CIM-0001").matches.count, 1)
     }
 
+    func testMeasureFullSizeOfflineCatalogueReopen() async throws {
+        guard ProcessInfo.processInfo.environment["INTERMED_MEASURE_CATALOGUE"] == "1" else {
+            throw XCTSkip("Opt-in release-mode catalogue benchmark")
+        }
+        let count = 32_873
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture(syntheticProductCount: count)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(
+            generationID: manifest.identity, checksum: manifest.checksum,
+            rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+            validUntil: instant.addingTimeInterval(100)
+        )
+        do {
+            let installer = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                                  loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                                  clock: { instant })
+            let installed = try await installer.openOrDownload()
+            XCTAssertEqual(installed?.manifest.identity, manifest.identity)
+        }
+
+        let clock = ContinuousClock()
+        var samples: [Double] = []
+        for _ in 0..<5 {
+            let started = clock.now
+            let offline = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                                 loader: NoDownloadExpected(), clock: { instant })
+            let reopened = try await offline.openOrDownload()
+            let snapshot = try XCTUnwrap(reopened)
+            let lookup = snapshot.search("FICT-SCALE-32872")
+            let duration = started.duration(to: clock.now).components
+            samples.append(Double(duration.seconds) + Double(duration.attoseconds) / 1e18)
+            XCTAssertEqual(snapshot.manifest.identity, manifest.identity)
+            XCTAssertEqual(snapshot.manifest.checksum, manifest.checksum)
+            XCTAssertEqual(snapshot.search("Fictivscale").total, count)
+            XCTAssertEqual(lookup.total, 1)
+            XCTAssertEqual(lookup.matches.first?.productID, "mp\u{1f}source.synthetic\u{1f}SCALE-32872")
+        }
+        let formatted = samples.map { String(format: "%.3f", $0) }.joined(separator: ", ")
+        let median = String(format: "%.3f", samples.sorted()[samples.count / 2])
+        print("CATALOGUE_REOPEN products=\(count) bytes=\(data.count) samples_s=[\(formatted)] median_s=\(median)")
+    }
+
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
-                                 overrideName: String? = nil)
+                                 overrideName: String? = nil, syntheticProductCount: Int? = nil)
         throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
@@ -510,6 +554,18 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
             }
             for field in ["atcCodeIds", "manufacturerIds", "regulatoryDocumentIds"] {
                 root["products"]?[index][field] = [String]()
+            }
+        }
+        if let syntheticProductCount {
+            let template = try XCTUnwrap(root["products"]?.first)
+            root["products"] = (0..<syntheticProductCount).map { index in
+                let token = String(format: "%05d", index)
+                var row = template
+                row["id"] = "mp\u{1f}source.synthetic\u{1f}SCALE-" + token
+                row["sourceProductId"] = "SCALE-" + token
+                row["commercialName"] = "Fictivscale " + token
+                row["cim"] = ["status": "present", "value": "FICT-SCALE-" + token]
+                return row
             }
         }
         if let overrideName { root["products"]?[0]["commercialName"] = overrideName }

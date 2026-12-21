@@ -61,6 +61,25 @@ final class OfflineCatalogueStoreTests: XCTestCase {
         XCTAssertEqual(repaired?.recoveredPrevious, false)
     }
 
+    func testPreparedReadUsesOnlyTheVerifiedFallbackBytes() async throws {
+        let dir = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = storage(dir)
+        let one = generation(1)
+        let two = generation(2)
+        _ = try await store.activate(one)
+        _ = try await store.activate(two)
+        try Data("corrupt".utf8).write(to: dir.appendingPathComponent("catalogue-v1-b.json"), options: .atomic)
+
+        let read = try await store.current(validating: { candidate in
+            let text = String(decoding: candidate.bytes, as: UTF8.self)
+            guard text == candidate.stamp.checksum else { throw CataloguePayloadError.integrityMismatch }
+            return text
+        })
+        XCTAssertEqual(read?.value, String(decoding: one.bytes, as: UTF8.self))
+        XCTAssertEqual(read?.recoveredPrevious, true)
+    }
+
     func testUnreadableActiveSlotPropagatesIOErrorWithoutReplacingVerifiedBytes() async throws {
         let dir = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
