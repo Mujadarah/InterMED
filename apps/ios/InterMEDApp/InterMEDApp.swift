@@ -233,6 +233,7 @@ private struct InterMEDHome: View {
     }
 
     private func refreshCatalogue() {
+        catalogue.probeMark("|btn")
         Task {
             await catalogue.refreshOfficial(query: query)
             catalogue.search(query)
@@ -773,6 +774,14 @@ private struct InterMEDHome: View {
                         Text("Nu s-a putut deschide un catalog oficial verificat. Căutarea în catalogul oficial nu este disponibilă.")
                             .accessibilityIdentifier("official-catalogue-unavailable")
                     }
+                    #if DEBUG && targetEnvironment(simulator)
+                    if let probe = catalogue.fixtureFlowProbeText {
+                        Text(probe)
+                            .font(.system(size: 8))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityIdentifier("fixture-flow-state")
+                    }
+                    #endif
                     if NativeReferenceState.fixtureCatalogueEnabled {
                         Text("Catalogul demonstrativ este fictiv. Nu include date de pacienți și nu este potrivit pentru decizii clinice.")
                     }

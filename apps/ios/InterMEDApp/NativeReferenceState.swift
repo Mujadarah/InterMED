@@ -26,6 +26,29 @@ final class NativeReferenceState {
     private let usesRecoveryFixture: Bool
     #if DEBUG && targetEnvironment(simulator)
     private var damageFixtureSlotOnRefresh: URL?
+    // DIAGNOSTICS ONLY – do not merge. Ordered wall-clock breadcrumbs for the
+    // synthetic recovery flow so a failed-test accessibility hierarchy can show
+    // whether the update action fired, was guarded out, or never ran.
+    private var fixtureProbeEvents: [String] = []
+    #endif
+
+    #if DEBUG && targetEnvironment(simulator)
+    var fixtureFlowProbeText: String? {
+        guard usesRecoveryFixture, !fixtureProbeEvents.isEmpty else { return nil }
+        return fixtureProbeEvents.suffix(40).joined(separator: " ")
+    }
+
+    func probeMark(_ code: String) {
+        guard usesRecoveryFixture else { return }
+        let epoch = Date().timeIntervalSince1970
+        let day = epoch.truncatingRemainder(dividingBy: 86400)
+        let stamp = String(format: "%02d:%02d:%04.1f", Int(day) / 3600, Int(day) % 3600 / 60,
+                           day.truncatingRemainder(dividingBy: 60))
+        fixtureProbeEvents.append(stamp + code)
+    }
+    #else
+    var fixtureFlowProbeText: String? { nil }
+    func probeMark(_ code: String) {}
     #endif
     private(set) var hasPrivateSession = false
     private(set) var sentCatalogueCodeAddress: String?
@@ -183,40 +206,54 @@ final class NativeReferenceState {
     }
 
     func openOfficial(query: String) async {
-        guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else { return }
+        probeMark("|op-enter")
+        guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else {
+            probeMark("|op-guardout")
+            return
+        }
         didOpenOfficial = true
         catalogueIsUpdating = true
-        defer { catalogueIsUpdating = false }
+        defer { catalogueIsUpdating = false; probeMark("|op-exit") }
         hasCatalogueGrant = await runtime.hasCurrentGrant
         hasPrivateSession = await privateSessionIsActive
         do {
             officialSnapshot = try await runtime.openOrDownload().map(NativeCatalogueSnapshot.init)
+            probeMark("|op-snap")
             if !isDemoSelected { snapshot = officialSnapshot; search(query) }
         } catch is CancellationError {
             didOpenOfficial = false
         } catch {
             catalogueProblem = true
+            probeMark("|op-error")
         }
         hasCatalogueGrant = await runtime.hasCurrentGrant
         hasPrivateSession = await privateSessionIsActive
     }
 
     func refreshOfficial(query: String) async {
-        guard let runtime, !catalogueIsUpdating else { return }
+        probeMark("|rf-enter")
+        guard let runtime, !catalogueIsUpdating else {
+            probeMark("|rf-guardout")
+            return
+        }
         catalogueIsUpdating = true
         catalogueProblem = false
-        defer { catalogueIsUpdating = false }
+        defer { catalogueIsUpdating = false; probeMark("|rf-exit") }
         do {
             #if DEBUG && targetEnvironment(simulator)
             if let slot = damageFixtureSlotOnRefresh {
                 damageFixtureSlotOnRefresh = nil
                 try Data("corrupt".utf8).write(to: slot, options: .atomic)
+                probeMark("|rf-damage")
             }
             #endif
             officialSnapshot = try await runtime.update().map(NativeCatalogueSnapshot.init)
+            probeMark(officialSnapshot == nil ? "|rf-upd-nil" : "|rf-upd-valid")
         } catch {
             catalogueProblem = true
+            probeMark("|rf-throw")
             officialSnapshot = (try? await runtime.current()).map(NativeCatalogueSnapshot.init)
+            probeMark(officialSnapshot == nil ? "|rf-cur-nil" : "|rf-cur-valid")
         }
         if !isDemoSelected { snapshot = officialSnapshot; search(query) }
         hasCatalogueGrant = await runtime.hasCurrentGrant
