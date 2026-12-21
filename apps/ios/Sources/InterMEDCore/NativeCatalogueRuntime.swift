@@ -131,7 +131,9 @@ public actor NativeCatalogueRuntime {
         let started = revision
         guard await hasCurrentGrant, revision == started else { throw Failure.noGrant }
         let expected = await store.accessEpoch
-        let current = try await store.current()
+        let current: OfflineCatalogueRead?
+        do { current = try await store.current() }
+        catch OfflineCatalogueStore.Failure.cannotRecover { current = nil }
         guard revision == started else { throw OfflineCatalogueStore.Failure.clearedDuringUpdate }
         let known = current?.generation.stamp
         let eligibleGrants = grants

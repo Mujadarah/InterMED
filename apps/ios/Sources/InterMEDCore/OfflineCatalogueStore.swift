@@ -33,7 +33,7 @@ actor OfflineCatalogueStore {
         case staleGeneration, conflictingGeneration, invalidPointer, cannotRecover, clearedDuringUpdate
     }
 
-    private enum Slot: String, Codable {
+    private enum Slot: String, Codable, CaseIterable {
         case a, b
         var other: Self { self == .a ? .b : .a }
     }
@@ -76,7 +76,9 @@ actor OfflineCatalogueStore {
         try validate(candidate)
 
         let pointer = try readPointer()
-        let current = try pointer.map(readBest)
+        let current: (entry: Entry, generation: OfflineCatalogueGeneration)?
+        do { current = try pointer.map(readBest) }
+        catch Failure.cannotRecover { current = nil }
         if let latest = pointer?.active.stamp {
             if latest.identity == candidate.stamp.identity {
                 guard latest == candidate.stamp else { throw Failure.conflictingGeneration }
@@ -88,7 +90,8 @@ actor OfflineCatalogueStore {
             }
         }
 
-        let slot = current?.entry.slot.other ?? .a
+        let slot = (current?.entry.slot ?? pointer?.active.slot)?.other ?? .a
+        let target = slotURL(slot)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
         var location = directory
@@ -101,9 +104,9 @@ actor OfflineCatalogueStore {
         #else
         let protection: Data.WritingOptions = .atomic
         #endif
-        try candidate.bytes.write(to: slotURL(slot), options: protection)
+        try candidate.bytes.write(to: target, options: protection)
         let next = Entry(slot: slot, stamp: candidate.stamp)
-        _ = try read(next)
+        try validate(read(next))
         let newPointer = Pointer(active: next, previous: current?.entry)
         try JSONEncoder().encode(newPointer).write(to: pointerURL, options: protection)
         return true
@@ -121,17 +124,28 @@ actor OfflineCatalogueStore {
 
     private func removeIfPresent(_ url: URL) throws {
         do { try FileManager.default.removeItem(at: url) }
-        catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
+        catch let error as CocoaError where isMissing(error) {}
+    }
+
+    private func isMissing(_ error: CocoaError) -> Bool {
+        error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile
     }
 
     private func readPointer() throws -> Pointer? {
         let data: Data
         do {
             data = try readBounded(pointerURL, maximum: ShellTestCatalogueTransport.maxMetadataBytes)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+        } catch let error as CocoaError where isMissing(error) {
             // FileHandle uses the generic Cocoa missing-file code on Darwin
             // and the read-specific code in swift-corelibs-foundation.
+            for slot in Slot.allCases {
+                do { _ = try FileManager.default.attributesOfItem(atPath: slotURL(slot).path) }
+                catch let error as CocoaError where isMissing(error) { continue }
+                throw Failure.invalidPointer
+            }
             return nil
+        } catch CatalogueTransportError.responseTooLarge {
+            throw Failure.invalidPointer
         }
         guard let pointer = try? JSONDecoder().decode(Pointer.self, from: data),
               pointer.active.slot != pointer.previous?.slot,
@@ -141,16 +155,24 @@ actor OfflineCatalogueStore {
     }
 
     private func readBest(_ pointer: Pointer) throws -> (entry: Entry, generation: OfflineCatalogueGeneration) {
-        if let active = try? read(pointer.active) { return (pointer.active, active) }
-        if let previous = pointer.previous, let generation = try? read(previous) { return (previous, generation) }
+        if let active = try readUsable(pointer.active) { return (pointer.active, active) }
+        if let previous = pointer.previous, let generation = try readUsable(previous) { return (previous, generation) }
         throw Failure.cannotRecover
+    }
+
+    private func readUsable(_ entry: Entry) throws -> OfflineCatalogueGeneration? {
+        let stored: OfflineCatalogueGeneration
+        do { stored = try read(entry) }
+        catch let error as CocoaError where isMissing(error) { return nil }
+        catch CatalogueTransportError.responseTooLarge { return nil }
+        do { try validate(stored) }
+        catch { return nil }
+        return stored
     }
 
     private func read(_ entry: Entry) throws -> OfflineCatalogueGeneration {
         let bytes = try readBounded(slotURL(entry.slot), maximum: ShellTestCatalogueTransport.maxCatalogueBytes)
-        let stored = OfflineCatalogueGeneration(stamp: entry.stamp, bytes: bytes)
-        try validate(stored)
-        return stored
+        return .init(stamp: entry.stamp, bytes: bytes)
     }
 
     private func slotURL(_ slot: Slot) -> URL {

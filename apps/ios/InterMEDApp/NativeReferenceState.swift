@@ -23,6 +23,10 @@ final class NativeReferenceState {
 
     private let account: AppleCatalogueAccount
     private let runtime: NativeCatalogueRuntime?
+    private let usesRecoveryFixture: Bool
+    #if DEBUG && targetEnvironment(simulator)
+    private var damageFixtureSlotOnRefresh: URL?
+    #endif
     private(set) var hasPrivateSession = false
     private(set) var sentCatalogueCodeAddress: String?
     private(set) var catalogueAuthBusy = false
@@ -50,6 +54,22 @@ final class NativeReferenceState {
     init() {
         let account = AppleCatalogueAccount()
         self.account = account
+        #if DEBUG && targetEnvironment(simulator)
+        let environment = ProcessInfo.processInfo.environment
+        if let mode = environment["INTERMED_TEST_CATALOGUE_RECOVERY"],
+           let id = environment["INTERMED_TEST_PREFERENCES_ID"].flatMap(UUID.init(uuidString:)) {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("InterMEDUITest-Catalogue-" + id.uuidString, isDirectory: true)
+            let slot = directory.appendingPathComponent("catalogue-v1-a.json")
+            if mode == "cold-damage" { try? Data("corrupt".utf8).write(to: slot, options: .atomic) }
+            if mode == "warm-damage" { damageFixtureSlotOnRefresh = slot }
+            runtime = try? NativeCatalogueRuntime.recoveryFixture(directory: directory, failFirstDownload: mode != "online")
+            usesRecoveryFixture = true
+            hasPrivateSession = true
+            return
+        }
+        #endif
+        usesRecoveryFixture = false
         if Self.signInFixtureEnabled {
             self.runtime = nil
             return
@@ -115,7 +135,7 @@ final class NativeReferenceState {
     }
 
     func signOutOfCatalogue() async {
-        guard !Self.signInFixtureEnabled, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
+        guard !Self.signInFixtureEnabled, !usesRecoveryFixture, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         hasPrivateSession = false
@@ -168,7 +188,7 @@ final class NativeReferenceState {
         catalogueIsUpdating = true
         defer { catalogueIsUpdating = false }
         hasCatalogueGrant = await runtime.hasCurrentGrant
-        hasPrivateSession = await account.authorizedUntil != nil
+        hasPrivateSession = await privateSessionIsActive
         do {
             officialSnapshot = try await runtime.openOrDownload().map(NativeCatalogueSnapshot.init)
             if !isDemoSelected { snapshot = officialSnapshot; search(query) }
@@ -178,7 +198,7 @@ final class NativeReferenceState {
             catalogueProblem = true
         }
         hasCatalogueGrant = await runtime.hasCurrentGrant
-        hasPrivateSession = await account.authorizedUntil != nil
+        hasPrivateSession = await privateSessionIsActive
     }
 
     func refreshOfficial(query: String) async {
@@ -187,11 +207,20 @@ final class NativeReferenceState {
         catalogueProblem = false
         defer { catalogueIsUpdating = false }
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if let slot = damageFixtureSlotOnRefresh {
+                damageFixtureSlotOnRefresh = nil
+                try Data("corrupt".utf8).write(to: slot, options: .atomic)
+            }
+            #endif
             officialSnapshot = try await runtime.update().map(NativeCatalogueSnapshot.init)
-            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
-        } catch { catalogueProblem = true }
+        } catch {
+            catalogueProblem = true
+            officialSnapshot = (try? await runtime.current()).map(NativeCatalogueSnapshot.init)
+        }
+        if !isDemoSelected { snapshot = officialSnapshot; search(query) }
         hasCatalogueGrant = await runtime.hasCurrentGrant
-        hasPrivateSession = await account.authorizedUntil != nil
+        hasPrivateSession = await privateSessionIsActive
         if !hasCatalogueGrant {
             officialSnapshot = nil
             if !isDemoSelected { snapshot = nil; cancelSearch() }
@@ -205,9 +234,16 @@ final class NativeReferenceState {
 
     var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
 
+    private var privateSessionIsActive: Bool {
+        get async {
+            if usesRecoveryFixture { return true }
+            return await account.authorizedUntil != nil
+        }
+    }
+
     func clearExpiredCatalogue() async {
         guard !Self.signInFixtureEnabled else { return }
-        hasPrivateSession = await account.authorizedUntil != nil
+        hasPrivateSession = await privateSessionIsActive
         guard let deadline = catalogueDeadline, deadline <= .now || !hasPrivateSession else { return }
         officialSnapshot = nil
         if !isDemoSelected { snapshot = nil; cancelSearch() }
