@@ -98,15 +98,23 @@ public actor NativeCatalogueRuntime {
     public func current() async throws -> NativeApprovedCatalogue? {
         let started = revision
         guard await hasCurrentGrant, revision == started else { return nil }
-        guard let stored = try await store.current(), revision == started else { return nil }
-        let validated = try Self.checkedSnapshot(stored.generation, grants: grants, now: clock())
-        guard let manifest = stored.generation.stamp.manifest else { throw Failure.invalidStoredGeneration }
-        let view = try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot)
+        let grants = self.grants
+        let now = clock
+        let stored = try await store.current(validating: { generation in
+            let validated = try Self.checkedSnapshot(generation, grants: grants, now: now())
+            guard let manifest = generation.stamp.manifest else { throw Failure.invalidStoredGeneration }
+            // Projection errors remain separate from slot validation: they do not
+            // turn an otherwise valid active generation into a fallback.
+            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot) }
+            return (manifest: manifest, validUntil: validated.validUntil, view: view)
+        })
+        guard let stored, revision == started else { return nil }
+        let view = try stored.value.view.get()
         guard let privateExpiry = await privateAccessUntil(), revision == started
         else { return nil }
-        let validUntil = min(validated.validUntil, privateExpiry)
+        let validUntil = min(stored.value.validUntil, privateExpiry)
         guard clock() < validUntil else { throw Failure.noGrant }
-        return .init(manifest: manifest, recoveredPrevious: stored.recoveredPrevious,
+        return .init(manifest: stored.value.manifest, recoveredPrevious: stored.recoveredPrevious,
                      validUntil: validUntil, clock: clock, display: view)
     }
 
