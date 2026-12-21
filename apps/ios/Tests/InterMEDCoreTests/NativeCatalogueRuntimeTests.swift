@@ -537,6 +537,30 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         print("CATALOGUE_REOPEN products=\(count) bytes=\(data.count) samples_s=[\(formatted)] median_s=\(median)")
     }
 
+    func testOfflineReopenReportsHonestLoadingStages() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        do {
+            let installer = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                                  loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                                  clock: { instant })
+            _ = try await installer.openOrDownload()
+        }
+
+        let recorder = CatalogueLoadStageRecorder()
+        let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                            clock: { instant })
+        await offline.setProgressHandler { recorder.record($0) }
+        let reopened = try await offline.openOrDownload()
+        XCTAssertNotNil(reopened)
+        XCTAssertEqual(recorder.events, [.openingLocalCopy, .validatingLocalCopy, .preparingSearch])
+    }
+
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
                                  overrideName: String? = nil, syntheticProductCount: Int? = nil)
         throws -> (NativeCatalogueManifest, Data) {
@@ -617,6 +641,15 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         return (manifest, bytes)
     }
 }
+
+private final class CatalogueLoadStageRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [NativeCatalogueLoadStage] = []
+
+    var events: [NativeCatalogueLoadStage] { lock.withLock { recorded } }
+    func record(_ stage: NativeCatalogueLoadStage) { lock.withLock { recorded.append(stage) } }
+}
+
 private struct FirstDownload: NativeCatalogueLoading {
     let candidate: NativeCatalogueCandidate
 

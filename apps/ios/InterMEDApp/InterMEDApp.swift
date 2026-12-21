@@ -204,7 +204,7 @@ private struct InterMEDHome: View {
             if let snapshot = catalogue.snapshot {
                 resultsSection(snapshot)
             } else if catalogue.catalogueIsUpdating {
-                ProgressView("Se pregătește catalogul ANMDMR")
+                ProgressView(catalogue.catalogueLoadingTitle)
                     .accessibilityIdentifier("official-catalogue-loading")
             } else if catalogue.canSignInForCatalogue && !catalogue.hasPrivateSession {
                 Section {
@@ -750,7 +750,7 @@ private struct InterMEDHome: View {
                             .disabled(catalogue.catalogueIsUpdating)
                         if catalogue.catalogueIsUpdating {
                             ProgressView(catalogue.snapshot == nil
-                                ? "Se pregătește catalogul ANMDMR"
+                                ? catalogue.catalogueLoadingTitle
                                 : "Se verifică actualizările")
                         }
                     } else if !catalogue.canSignInForCatalogue {

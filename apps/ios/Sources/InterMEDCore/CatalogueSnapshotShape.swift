@@ -13,15 +13,14 @@ struct CatalogueSnapshotShape {
         case text, searchableProductName, utc, count, trueOnly, unit
         case id(String), oneOf(Set<String>), list(Rule), field(Rule), object([String: Rule])
 
-        func accepts(_ value: Any, clock: ISO8601DateFormatter) -> Bool {
+        func accepts(_ value: Any) -> Bool {
             switch self {
             case .text: return (value as? String).map { !$0.isEmpty } == true
             case .searchableProductName:
                 return (value as? String).map { !CatalogueSearchIndex.normalize($0).isEmpty } == true
             case .utc:
-                guard let raw = value as? String, raw.utf8.count == 20,
-                      let date = clock.date(from: raw) else { return false }
-                return clock.string(from: date) == raw
+                guard let raw = value as? String, raw.utf8.count == 20 else { return false }
+                return CatalogueSnapshotShape.validUTC(raw)
             case .count:
                 guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { return false }
                 return n.doubleValue >= 0 && n.doubleValue <= 9_007_199_254_740_991 &&
@@ -33,18 +32,18 @@ struct CatalogueSnapshotShape {
                 return (value as? String).map { CatalogueSnapshotReferences.validID($0, prefix: prefix) } == true
             case .oneOf(let choices): return (value as? String).map(choices.contains) == true
             case .list(let rule):
-                return (value as? [Any])?.allSatisfy { rule.accepts($0, clock: clock) } == true
+                return (value as? [Any])?.allSatisfy { rule.accepts($0) } == true
             case .object(let schema):
                 guard let record = value as? [String: Any], record.count == schema.count else { return false }
                 return schema.allSatisfy { key, rule in
-                    record[key].map { rule.accepts($0, clock: clock) } == true
+                    record[key].map { rule.accepts($0) } == true
                 }
             case .field(let rule):
                 guard let field = value as? [String: Any], let status = field["status"] as? String else { return false }
                 switch status {
                 case "missing": return field.count == 1
                 case "unknown": return field.count == 2 && Self.knownUnknown(field["reason"])
-                case "present": return field.count == 2 && field["value"].map { rule.accepts($0, clock: clock) } == true
+                case "present": return field.count == 2 && field["value"].map { rule.accepts($0) } == true
                 default: return false
                 }
             case .unit:
@@ -69,6 +68,34 @@ struct CatalogueSnapshotShape {
                 "conflicting-values", "not-determinable"
             ].contains(reason)
         }
+    }
+
+    /// Equivalent to the strict zero-padded UTC round trip, without lenient date normalization.
+    static func validUTC(_ raw: String) -> Bool {
+        let bytes = Array(raw.utf8)
+        guard bytes.count == 20, bytes[4] == 45, bytes[7] == 45, bytes[10] == 84,
+              bytes[13] == 58, bytes[16] == 58, bytes[19] == 90 else { return false }
+        func digit(_ byte: UInt8) -> Int? {
+            guard byte >= 48, byte <= 57 else { return nil }
+            return Int(byte - 48)
+        }
+        func number(_ positions: ClosedRange<Int>) -> Int? {
+            var value = 0
+            for position in positions {
+                guard let digit = digit(bytes[position]) else { return nil }
+                value = value * 10 + digit
+            }
+            return value
+        }
+        guard let year = number(0...3), year >= 1,
+              let month = number(5...6), (1...12).contains(month),
+              let day = number(8...9), day >= 1,
+              let hour = number(11...12), hour <= 23,
+              let minute = number(14...15), minute <= 59,
+              let second = number(17...18), second <= 59 else { return false }
+        let leap = year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
+        let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        return day <= days[month - 1]
     }
 
     private static let textField = Rule.field(.text)
@@ -149,16 +176,13 @@ struct CatalogueSnapshotShape {
     ]
 
     static func verify(_ snapshot: [String: [[String: Any]]]) throws {
-        let clock = ISO8601DateFormatter()
-        clock.formatOptions = [.withInternetDateTime]
-        clock.timeZone = TimeZone(secondsFromGMT: 0)
         // Verify all required keys even if a collection is empty or absent.
         guard Set(snapshot.keys) == Set(schema.keys) else {
             throw InvalidRecord(collection: "catalogue", index: -1)
         }
         for (collection, records) in snapshot {
             guard let rule = schema[collection] else { throw InvalidRecord(collection: "catalogue", index: -1) }
-            for (index, record) in records.enumerated() where !rule.accepts(record, clock: clock) {
+            for (index, record) in records.enumerated() where !rule.accepts(record) {
                 throw InvalidRecord(collection: collection, index: index)
             }
         }
