@@ -7,6 +7,7 @@ on:
       - '.swiftlint.yml'
       - 'scripts/swift-lint.mjs'
       - 'tests/fixtures/swiftlint/**'
+      - 'tests/swift-lint.test.ts'
       - '.github/workflows/swift-lint.yml'
   push:
     branches:
@@ -16,6 +17,7 @@ on:
       - '.swiftlint.yml'
       - 'scripts/swift-lint.mjs'
       - 'tests/fixtures/swiftlint/**'
+      - 'tests/swift-lint.test.ts'
       - '.github/workflows/swift-lint.yml'
 
 permissions:
@@ -47,8 +49,15 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/swift-lint.mjs tests/fixtures/swiftlint/CleanLintFixture.swift
-          if node scripts/swift-lint.mjs tests/fixtures/swiftlint/ViolatingLintFixture.swift; then
+          out=''
+          if out="$(node scripts/swift-lint.mjs tests/fixtures/swiftlint/ViolatingLintFixture.swift 2>&1)"; then
             echo 'violating fixture produced no violations; toolchain broken'
+            exit 1
+          fi
+          echo "$out"
+          count="$(printf '%s' "$out" | grep -c 'force_cast' || true)"
+          if [ "$count" -ne 2 ]; then
+            echo "expected exactly 2 force_cast violations in the violating fixture, got $count"
             exit 1
           fi
       # Advisory only: reports violations in changed Swift files without

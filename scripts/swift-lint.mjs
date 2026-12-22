@@ -42,6 +42,7 @@ import {
   writeFileSync,
   chmodSync,
   lstatSync,
+  realpathSync,
   rmSync,
 } from 'node:fs';
 import { promisify } from 'node:util';
@@ -85,26 +86,65 @@ function gitLines(args, cwd) {
  */
 export function validateExplicitSwiftFiles(files, repoRoot = defaultRepoRoot) {
   const root = path.resolve(repoRoot);
-  return files.map((file) => {
-    if (file.startsWith('-')) {
-      throw new Error(`Refusing option-like file argument: ${file}`);
+  const realRoot = realpathSync(root);
+  return files.map((rawFile) => {
+    if (rawFile.startsWith('-')) {
+      throw new Error(`Refusing option-like file argument: ${rawFile}`);
     }
+    // Portable path contract: backslashes are accepted as separators on input
+    // (Windows shells); every path inside the wrapper and every returned path
+    // is a repo-relative forward-slash path, matching git output.
+    const file = rawFile.replaceAll('\\', '/');
     if (!file.endsWith('.swift')) {
-      throw new Error(`Refusing non-Swift file argument: ${file}`);
+      throw new Error(`Refusing non-Swift file argument: ${rawFile}`);
     }
     const resolved = path.resolve(root, file);
     const relative = path.relative(root, resolved);
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
-      throw new Error(`Refusing out-of-repository file argument: ${file}`);
+      throw new Error(`Refusing out-of-repository file argument: ${rawFile}`);
     }
     if (!existsSync(resolved)) {
-      throw new Error(`File does not exist: ${file}`);
+      throw new Error(`File does not exist: ${rawFile}`);
     }
     if (lstatSync(resolved).isSymbolicLink()) {
-      throw new Error(`Refusing symlinked file argument: ${file}`);
+      throw new Error(`Refusing symlinked file argument: ${rawFile}`);
     }
-    return relative;
+    // A symlinked parent directory inside the repository can otherwise smuggle
+    // the resolution outside the repo while passing the lexical checks above.
+    const realRelative = path.relative(realRoot, realpathSync(resolved));
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+      throw new Error(
+        `Refusing file escaping the repository through a symlinked parent: ${rawFile}`,
+      );
+    }
+    return relative.split(path.sep).join('/');
   });
+}
+
+/**
+ * Screen already-selected files (implicit or explicit): every lint target
+ * must exist, must not be a symlink and must physically resolve inside the
+ * repository. Tracked symlinks or symlinked parent directories otherwise pass
+ * git-derived selection unchecked.
+ */
+export function screenSelectedFiles(files, repoRoot = defaultRepoRoot) {
+  const root = path.resolve(repoRoot);
+  const realRoot = realpathSync(root);
+  for (const file of files) {
+    const resolved = path.resolve(root, file);
+    if (!existsSync(resolved)) {
+      throw new Error(`Selected file does not exist: ${file}`);
+    }
+    if (lstatSync(resolved).isSymbolicLink()) {
+      throw new Error(`Refusing symlinked lint target: ${file}`);
+    }
+    const realRelative = path.relative(realRoot, realpathSync(resolved));
+    if (realRelative.startsWith('..') || path.isAbsolute(realRelative)) {
+      throw new Error(
+        `Refusing lint target escaping the repository through a symlinked parent: ${file}`,
+      );
+    }
+  }
 }
 
 export function trackedSwiftFiles(repoRoot = defaultRepoRoot) {
@@ -161,6 +201,36 @@ function ensureCacheLayout(repoRoot) {
   };
 }
 
+function lstatOrNull(target) {
+  try {
+    return lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The cache is recursively removed and rewritten on verification failure, so
+ * no ancestor of the cache directory may be a symlink: a symlinked `.tools`
+ * or version directory would redirect the recursive delete and the download
+ * writes outside the repository. Refuse before touching anything.
+ */
+export function assertSafeCacheLayout(repoRoot = defaultRepoRoot) {
+  const root = path.resolve(repoRoot);
+  const segments = ['.tools', 'swiftlint', SWIFTLINT_VERSION];
+  let current = root;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    const stat = lstatOrNull(current);
+    if (stat && stat.isSymbolicLink()) {
+      throw new Error(
+        `Refusing to use the SwiftLint cache: ${path.relative(root, current)} is a symlink. ` +
+          'Remove it and re-run.',
+      );
+    }
+  }
+}
+
 async function downloadZip(zipPath) {
   console.log(
     `Downloading SwiftLint ${SWIFTLINT_VERSION} (pinned release artifact)...`,
@@ -187,6 +257,7 @@ export async function ensureSwiftLint(repoRoot = defaultRepoRoot) {
       'The pinned SwiftLint artifact is the macOS portable build; run on macOS.',
     );
   }
+  assertSafeCacheLayout(repoRoot);
   const { cacheDir, zipPath, binaryPath } = ensureCacheLayout(repoRoot);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -234,10 +305,30 @@ export async function ensureSwiftLint(repoRoot = defaultRepoRoot) {
 
 function parseLintJson(stdout) {
   try {
-    return JSON.parse(stdout);
+    const parsed = JSON.parse(stdout);
+    return Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Interpret one read-only lint run. Unparseable output is never a success,
+ * even when the process exit code is zero: with the JSON reporter SwiftLint
+ * always emits an array, so malformed output means the result is unknown.
+ */
+export function summarizeLintRun(stdout, exitCode) {
+  const violations = parseLintJson(stdout);
+  if (!violations) {
+    return { kind: 'malformed', violations: null };
+  }
+  if (violations.length > 0) {
+    return { kind: 'violations', violations };
+  }
+  if (exitCode !== 0) {
+    return { kind: 'failed', violations };
+  }
+  return { kind: 'clean', violations };
 }
 
 async function runLint(binary, configPath, files, repoRoot, extraArgs) {
@@ -303,25 +394,29 @@ export async function main(
 
   const positional = args;
 
+  // Mode contradictions are rejected before any git or filesystem selection,
+  // so the refusal never depends on the state of the checkout.
+  if (lintAll && positional.length > 0) {
+    throw new Error(
+      '--all cannot be combined with explicitly named files; choose one selection mode.',
+    );
+  }
+  if (fix && positional.length === 0) {
+    throw new Error(
+      '--fix requires explicitly named, tracked Swift files; it is refused with --all or implicit diff selection.',
+    );
+  }
+
   let files;
-  let mode;
   if (positional.length > 0) {
     files = validateExplicitSwiftFiles(positional, repoRoot);
-    mode = 'explicit';
   } else if (lintAll) {
     files = trackedSwiftFiles(repoRoot);
-    mode = 'all';
   } else {
     files = changedSwiftFiles(baseRef, repoRoot);
-    mode = 'changed';
   }
 
   if (fix) {
-    if (mode !== 'explicit') {
-      throw new Error(
-        '--fix requires explicitly named, tracked Swift files; it is refused with --all or implicit diff selection.',
-      );
-    }
     const tracked = new Set(gitLines(['ls-files'], repoRoot));
     for (const file of files) {
       if (!tracked.has(file)) {
@@ -329,6 +424,7 @@ export async function main(
       }
     }
   }
+  screenSelectedFiles(files, repoRoot);
 
   if (files.length === 0) {
     console.log('No Swift files selected; nothing to lint.');
@@ -366,8 +462,16 @@ export async function main(
   );
   if (stderr.trim()) console.error(stderr.trim());
 
-  const violations = parseLintJson(stdout);
-  if (violations && violations.length > 0) {
+  const summary = summarizeLintRun(stdout, exitCode);
+  if (summary.kind === 'malformed') {
+    console.error(
+      'SwiftLint produced unparseable output; refusing to treat the result as clean.',
+    );
+    if (stdout.trim()) console.error(stdout.trim().slice(0, 2000));
+    return exitCode === 0 ? 3 : exitCode;
+  }
+  if (summary.kind === 'violations') {
+    const violations = summary.violations;
     reportViolations(violations);
     const errors = violations.filter((v) => v.severity === 'Error').length;
     const warnings = violations.length - errors;

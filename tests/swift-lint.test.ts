@@ -1,5 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,23 +15,21 @@ import {
   SAFE_FIX_RULES,
   SWIFTLINT_BINARY_SHA256,
   SWIFTLINT_ZIP_SHA256,
+  assertSafeCacheLayout,
   changedSwiftFiles,
   ensureSwiftLint,
   main,
   sha256File,
-  trackedSwiftFiles,
+  summarizeLintRun,
   validateExplicitSwiftFiles,
 } from '../scripts/swift-lint.mjs';
 
 const repositoryRoot = resolve(import.meta.dirname, '..');
 
-function execGit(args: string[]) {
-  execFileSync('git', args, { cwd: repositoryRoot });
-}
-
 const cleanFixture = 'tests/fixtures/swiftlint/CleanLintFixture.swift';
 const violatingFixture = 'tests/fixtures/swiftlint/ViolatingLintFixture.swift';
 const onMac = process.platform === 'darwin';
+const canSymlink = process.platform !== 'win32';
 
 const tempDirs: string[] = [];
 afterAll(async () => {
@@ -34,11 +38,61 @@ afterAll(async () => {
   }
 });
 
+async function makeTempDir(prefix: string) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+interface TempRepo {
+  dir: string;
+  git: (args: string[]) => void;
+  write: (relative: string, content: string) => void;
+}
+
+/**
+ * Hermetic git fixture: selection semantics are tested against an isolated
+ * repository with explicit refs and history, never against the checkout the
+ * test suite itself runs in (CI uses shallow detached checkouts without
+ * origin/main, and the runner checkout must never be mutated).
+ */
+async function makeTempRepo(): Promise<TempRepo> {
+  const dir = await makeTempDir('swiftlint-repo-');
+  const git = (args: string[]) => {
+    execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
+  };
+  git(['init', '-b', 'main']);
+  git(['config', 'user.email', 'fixture@example.invalid']);
+  git(['config', 'user.name', 'Fixture']);
+  git(['config', 'commit.gpgsign', 'false']);
+  const write = (relative: string, content: string) => {
+    const target = join(dir, relative);
+    mkdirSync(join(target, '..'), { recursive: true });
+    writeFileSync(target, content);
+  };
+  return { dir, git, write };
+}
+
 describe('explicit file argument validation', () => {
   it('accepts a real repo-relative Swift file', () => {
     expect(validateExplicitSwiftFiles([cleanFixture], repositoryRoot)).toEqual([
       cleanFixture,
     ]);
+  });
+
+  it('returns portable forward-slash repo-relative paths on every platform', () => {
+    const [result] = validateExplicitSwiftFiles([cleanFixture], repositoryRoot);
+    expect(result).not.toContain('\\');
+    expect(result).toBe('tests/fixtures/swiftlint/CleanLintFixture.swift');
+  });
+
+  it('normalizes backslash separators on input to the portable contract', () => {
+    expect(
+      validateExplicitSwiftFiles(
+        ['tests\\fixtures\\swiftlint\\CleanLintFixture.swift'],
+        repositoryRoot,
+      ),
+    ).toEqual([cleanFixture]);
   });
 
   it('rejects option-like arguments', () => {
@@ -71,75 +125,129 @@ describe('explicit file argument validation', () => {
     ).toThrow(/does not exist/);
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'rejects symlinked files',
+  it.skipIf(!canSymlink)('rejects symlinked files', async () => {
+    const dir = await makeTempDir('swiftlint-link-');
+    const target = join(dir, 'real.swift');
+    writeFileSync(target, 'import Foundation\n');
+    const link = join(dir, 'repo', 'link.swift');
+    mkdirSync(join(dir, 'repo'), { recursive: true });
+    symlinkSync(target, link);
+    expect(() =>
+      validateExplicitSwiftFiles(['link.swift'], join(dir, 'repo')),
+    ).toThrow(/symlink/);
+  });
+
+  it.skipIf(!canSymlink)(
+    'rejects paths escaping through a symlinked parent directory',
     async () => {
-      const dir = await mkdtemp(join(tmpdir(), 'swiftlint-link-'));
-      tempDirs.push(dir);
-      const target = join(dir, 'real.swift');
-      writeFileSync(target, 'import Foundation\n');
-      const link = join(
-        repositoryRoot,
-        'tests/fixtures/swiftlint/TempLink.swift',
-      );
-      try {
-        symlinkSync(target, link);
-        expect(() =>
-          validateExplicitSwiftFiles(
-            ['tests/fixtures/swiftlint/TempLink.swift'],
-            repositoryRoot,
-          ),
-        ).toThrow(/symlink/);
-      } finally {
-        await rm(link, { force: true });
-      }
+      const outside = await makeTempDir('swiftlint-outside-');
+      writeFileSync(join(outside, 'evil.swift'), 'import Foundation\n');
+      const repo = join(outside, 'repo');
+      mkdirSync(repo, { recursive: true });
+      symlinkSync(outside, join(repo, 'parent-link'));
+      expect(() =>
+        validateExplicitSwiftFiles(['parent-link/evil.swift'], repo),
+      ).toThrow(/symlinked parent/);
     },
   );
 });
 
-describe('implicit file selection', () => {
-  it('never selects synthetic lint fixtures', () => {
-    for (const file of trackedSwiftFiles(repositoryRoot)) {
-      expect(file.startsWith(FIXTURE_PREFIX)).toBe(false);
+describe('implicit file selection in an isolated git fixture', () => {
+  it('selects committed, staged, unstaged and untracked changes vs the merge base', async () => {
+    const repo = await makeTempRepo();
+    repo.write('src/Base.swift', 'import Foundation\n');
+    repo.write('src/Unchanged.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'base']);
+    repo.git(['checkout', '-b', 'feature']);
+
+    repo.write('src/Committed.swift', 'import Foundation\n');
+    repo.git(['add', 'src/Committed.swift']);
+    repo.git(['commit', '-m', 'committed change']);
+
+    repo.write('src/Staged.swift', 'import Foundation\n');
+    repo.git(['add', 'src/Staged.swift']);
+
+    repo.write('src/Base.swift', 'import Foundation\n// unstaged edit\n');
+
+    repo.write('src/Untracked.swift', 'import Foundation\n');
+
+    const files = changedSwiftFiles('main', repo.dir);
+    expect(files).toContain('src/Committed.swift');
+    expect(files).toContain('src/Staged.swift');
+    expect(files).toContain('src/Base.swift');
+    expect(files).toContain('src/Untracked.swift');
+    expect(files).not.toContain('src/Unchanged.swift');
+    for (const file of files) {
+      expect(file).not.toContain('\\');
     }
   });
 
-  it('changed-file selection uses the origin/main merge base and excludes fixtures', () => {
-    const files = changedSwiftFiles('origin/main', repositoryRoot);
-    for (const file of files) {
-      expect(file.endsWith('.swift')).toBe(true);
-      expect(file.startsWith(FIXTURE_PREFIX)).toBe(false);
-    }
+  it('accepts an explicit commit sha as the base ref', async () => {
+    const repo = await makeTempRepo();
+    repo.write('One.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'base']);
+    const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+    }).trim();
+    repo.write('Two.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'second']);
+    expect(changedSwiftFiles(baseSha, repo.dir)).toEqual(['Two.swift']);
+  });
+
+  it('excludes synthetic lint fixtures even when changed or untracked', async () => {
+    const repo = await makeTempRepo();
+    repo.write('Real.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'base']);
+    repo.git(['checkout', '-b', 'feature']);
+    repo.write(`${FIXTURE_PREFIX}TrackedFixture.swift`, 'import Foundation\n');
+    repo.git(['add', `${FIXTURE_PREFIX}TrackedFixture.swift`]);
+    repo.git(['commit', '-m', 'fixture change']);
+    repo.write(
+      `${FIXTURE_PREFIX}UntrackedFixture.swift`,
+      'import Foundation\n',
+    );
+    repo.write('Real.swift', 'import Foundation\n// edit\n');
+    const files = changedSwiftFiles('main', repo.dir);
+    expect(files).toEqual(['Real.swift']);
   });
 });
 
 describe('--fix guards', () => {
-  it('refuses implicit diff selection', async () => {
+  it('refuses implicit diff selection before touching git', async () => {
     await expect(main(['--fix'], repositoryRoot)).rejects.toThrow(
       /explicitly named/,
     );
   });
 
-  it('refuses --all', async () => {
+  it('refuses --all without positional files', async () => {
     await expect(main(['--fix', '--all'], repositoryRoot)).rejects.toThrow(
       /explicitly named/,
     );
   });
 
-  it('refuses untracked files', async () => {
-    const dir = join(repositoryRoot, 'tests/fixtures/swiftlint');
-    const untracked = join(dir, 'TempUntrackedGuard.swift');
-    writeFileSync(untracked, 'import Foundation\n');
-    try {
-      await expect(
-        main(
-          ['--fix', 'tests/fixtures/swiftlint/TempUntrackedGuard.swift'],
-          repositoryRoot,
-        ),
-      ).rejects.toThrow(/not tracked/);
-    } finally {
-      await rm(untracked, { force: true });
-    }
+  it('refuses the contradictory combination of --all with positional files', async () => {
+    await expect(
+      main(['--fix', '--all', cleanFixture], repositoryRoot),
+    ).rejects.toThrow(/cannot be combined/);
+    await expect(main(['--all', cleanFixture], repositoryRoot)).rejects.toThrow(
+      /cannot be combined/,
+    );
+  });
+
+  it('refuses untracked files in an isolated fixture', async () => {
+    const repo = await makeTempRepo();
+    repo.write('Seed.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'base']);
+    repo.write('Untracked.swift', 'import Foundation\n');
+    await expect(main(['--fix', 'Untracked.swift'], repo.dir)).rejects.toThrow(
+      /not tracked/,
+    );
   });
 
   it('only ever autocorrects whitespace-pure rules', () => {
@@ -150,6 +258,77 @@ describe('--fix guards', () => {
         'vertical_whitespace',
       ]).toContain(rule);
     }
+  });
+});
+
+describe('lint target screening', () => {
+  it.skipIf(!canSymlink)(
+    'refuses a tracked symlink reached through implicit selection',
+    async () => {
+      const repo = await makeTempRepo();
+      repo.write('Real.swift', 'import Foundation\n');
+      repo.git(['add', '.']);
+      repo.git(['commit', '-m', 'base']);
+      repo.git(['checkout', '-b', 'feature']);
+      const outside = await makeTempDir('swiftlint-target-');
+      writeFileSync(join(outside, 'outside.swift'), 'import Foundation\n');
+      symlinkSync(
+        join(outside, 'outside.swift'),
+        join(repo.dir, 'Linked.swift'),
+      );
+      repo.git(['add', 'Linked.swift']);
+      repo.git(['commit', '-m', 'add symlink']);
+      await expect(main(['--base', 'main'], repo.dir)).rejects.toThrow(
+        /symlink/,
+      );
+    },
+  );
+});
+
+describe('cache layout safety', () => {
+  it('accepts the real repository cache layout', () => {
+    expect(() => assertSafeCacheLayout(repositoryRoot)).not.toThrow();
+  });
+
+  it.skipIf(!canSymlink)('refuses symlinked cache ancestors', async () => {
+    const dir = await makeTempDir('swiftlint-cache-');
+    const elsewhere = join(dir, 'elsewhere');
+    mkdirSync(elsewhere, { recursive: true });
+    mkdirSync(join(dir, '.tools'), { recursive: true });
+    symlinkSync(elsewhere, join(dir, '.tools', 'swiftlint'));
+    expect(() => assertSafeCacheLayout(dir)).toThrow(/symlink/);
+  });
+});
+
+describe('lint output interpretation', () => {
+  it('never treats malformed output with exit code zero as clean', () => {
+    expect(summarizeLintRun('not json at all', 0).kind).toBe('malformed');
+    expect(summarizeLintRun('', 0).kind).toBe('malformed');
+    expect(summarizeLintRun('{"not": "an array"}', 0).kind).toBe('malformed');
+  });
+
+  it('treats an empty violation array with exit zero as clean', () => {
+    expect(summarizeLintRun('[]', 0).kind).toBe('clean');
+  });
+
+  it('counts violations even when the exit code is zero (warning severity)', () => {
+    const warning = JSON.stringify([
+      {
+        rule_id: 'todo',
+        severity: 'Warning',
+        reason: 'TODOs should be resolved',
+        file: 'A.swift',
+        line: 1,
+        character: 1,
+      },
+    ]);
+    const summary = summarizeLintRun(warning, 0);
+    expect(summary.kind).toBe('violations');
+    expect(summary.violations).toHaveLength(1);
+  });
+
+  it('distinguishes a failed run with no violations from a clean one', () => {
+    expect(summarizeLintRun('[]', 2).kind).toBe('failed');
   });
 });
 
@@ -171,31 +350,35 @@ describe.skipIf(!onMac)('warnings and safe autocorrect on macOS', () => {
   }, 180_000);
 
   it('--fix rewrites only whitespace-pure rules on an explicitly named tracked file', async () => {
-    const tempName = 'tests/fixtures/swiftlint/TempFixTarget.swift';
-    const tempPath = join(repositoryRoot, tempName);
+    // Hermetic fixture: an isolated git repository seeded with the verified
+    // cache, so the test neither mutates the real checkout nor re-downloads.
+    const verifiedBinary = await ensureSwiftLint(repositoryRoot);
+    expect(sha256File(verifiedBinary)).toBe(SWIFTLINT_BINARY_SHA256);
+    const repo = await makeTempRepo();
+    cpSync(join(repositoryRoot, '.tools'), join(repo.dir, '.tools'), {
+      recursive: true,
+    });
+    cpSync(
+      join(repositoryRoot, '.swiftlint.yml'),
+      join(repo.dir, '.swiftlint.yml'),
+    );
+
     const semanticLine =
       'func badCast(_ x: Any) -> Int {\n    return x as! Int\n}\n';
-    writeFileSync(
-      tempPath,
+    repo.write(
+      'FixTarget.swift',
       `import Foundation\n\nlet spaced = 1   \n${semanticLine}\n\n\n`,
     );
-    try {
-      execGit(['add', tempName]);
-      const code = await main(['--fix', tempName], repositoryRoot);
-      expect(code).not.toBe(0); // the force cast remains a finding afterwards
-      const fixed = readFileSync(tempPath, 'utf8');
-      expect(fixed).toContain('let spaced = 1\n');
-      expect(fixed).not.toContain('let spaced = 1   \n');
-      expect(fixed).toContain('return x as! Int');
-      expect(fixed.endsWith('}\n')).toBe(true);
-    } finally {
-      try {
-        execGit(['rm', '--cached', '-f', tempName]);
-      } catch {
-        // already untracked
-      }
-      await rm(tempPath, { force: true });
-    }
+    repo.git(['add', 'FixTarget.swift']);
+    repo.git(['commit', '-m', 'tracked target']);
+
+    const code = await main(['--fix', 'FixTarget.swift'], repo.dir);
+    expect(code).not.toBe(0); // the force cast remains a finding afterwards
+    const fixed = readFileSync(join(repo.dir, 'FixTarget.swift'), 'utf8');
+    expect(fixed).toContain('let spaced = 1\n');
+    expect(fixed).not.toContain('let spaced = 1   \n');
+    expect(fixed).toContain('return x as! Int');
+    expect(fixed.endsWith('}\n')).toBe(true);
   }, 240_000);
 });
 
