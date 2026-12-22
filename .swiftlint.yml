@@ -1,0 +1,36 @@
+# SwiftLint configuration — conservative, correctness-first adoption.
+#
+# Scope policy: only rules the existing codebase already satisfies are active.
+# Style and size rules with widespread legacy violations are disabled below so
+# that no existing file needs to be mass-edited; they are documented candidates
+# for future opt-in cleanup, file by file, if the maintainers choose.
+#
+# Run through scripts/swift-lint.mjs, which pins the SwiftLint release and
+# verifies the artifact checksum before executing. Never run unpinned binaries.
+
+# Correctness-oriented default rules stay enabled (force_try, force_cast,
+# force_unwrapping, empty_count, unused_optional_binding, duplicate_imports,
+# and the rest of the default set the current sources already pass).
+
+disabled_rules:
+  # Legacy style/size violations exist across current sources; enabling these
+  # would force mass edits, which is explicitly out of scope. Revisit per-file.
+  - line_length # 119 legacy violations
+  - statement_position # 16 legacy violations
+  - identifier_name # 13 legacy violations
+  - function_body_length # 11 legacy violations
+  - cyclomatic_complexity # 7 legacy violations
+  - type_body_length # 5 legacy violations
+  - file_length # 4 legacy violations
+  - optional_data_string_conversion # 7 legacy violations; correctness-adjacent cleanup candidate
+  - implicit_optional_initialization # 7 legacy violations
+  - vertical_whitespace # 2 legacy violations
+  - private_over_fileprivate # 2 legacy violations
+  - nesting # 2 legacy violations
+  - vertical_parameter_alignment # 1 legacy violation
+  - for_where # 1 legacy violation
+
+excluded:
+  # Generated and build output only; all hand-written sources are linted.
+  - apps/ios/.build
+  - apps/ios/DerivedData

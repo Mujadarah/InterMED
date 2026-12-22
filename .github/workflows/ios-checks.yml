@@ -26,6 +26,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history is needed for the changed-file SwiftLint merge-base.
+          fetch-depth: 0
+      # Advisory only: reports SwiftLint violations in Swift files changed by
+      # this PR without blocking the gate (continue-on-error). Read-only; the
+      # runner downloads the pinned, checksum-verified release artifact.
+      - name: Advisory SwiftLint on changed Swift files
+        continue-on-error: true
+        env:
+          SWIFT_LINT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node ../../scripts/swift-lint.mjs --base "${SWIFT_LINT_BASE:-origin/main}"
       - run: xcodebuild -version && swift --version
       - run: swift test
       - run: |

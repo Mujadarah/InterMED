@@ -60,6 +60,29 @@ authorize old snapshots, public distribution, or clinical decision support.
   only the iOS app using **Beta** with bundle ID `com.brandon.intermed.beta`.
   CI builds this Beta app without signing and checks its bundle ID.
 
+## Swift lint
+
+Swift sources are linted with [SwiftLint](https://github.com/realm/SwiftLint)
+(free, open source, Apache-2.0). `scripts/swift-lint.mjs` downloads exactly one
+pinned release artifact into the gitignored `.tools/` cache and verifies its
+SHA-256 before first execution; never run unpinned binaries or remote install
+scripts. The configuration in `.swiftlint.yml` is deliberately conservative:
+only rules the existing codebase already passes are active, so no legacy file
+needs mass edits. Read-only linting never modifies files.
+
+- `node scripts/swift-lint.mjs` — lint Swift files changed on the current branch.
+- `node scripts/swift-lint.mjs --all` — lint every tracked Swift file.
+- `node scripts/swift-lint.mjs --fix <files>` — developer-invoked safe
+  autocorrect, scoped to the given files only; diff-review the result before
+  committing. There is no auto-fix in CI.
+
+CI runs the same changed-file lint as an advisory step (`continue-on-error`)
+in the native iOS job; it never blocks the gate. Known limits: the pinned
+artifact is the macOS portable build, so the runner requires macOS; in
+changed-file mode, pre-existing violations inside a file you touch are
+reported along with new ones; the disabled legacy style rules in
+`.swiftlint.yml` are documented candidates for future per-file opt-in.
+
 ## Private beta archives
 
 For an authorized private beta, manually start the Xcode Cloud workflow
