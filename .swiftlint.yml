@@ -8,9 +8,12 @@
 # Run through scripts/swift-lint.mjs, which pins the SwiftLint release and
 # verifies the artifact checksum before executing. Never run unpinned binaries.
 
-# Correctness-oriented default rules stay enabled (force_try, force_cast,
-# force_unwrapping, empty_count, unused_optional_binding, duplicate_imports,
-# and the rest of the default set the current sources already pass).
+# Correctness-oriented default rules stay enabled even where legacy sources
+# violate them: they are real findings, reported honestly when the affected
+# files are touched. The only disabled rules below are style/size/formatting
+# rules whose widespread legacy violations would otherwise force mass edits,
+# which are explicitly out of scope; each is a documented candidate for future
+# per-file opt-in cleanup. Correctness rules are never disabled to reach zero.
 
 disabled_rules:
   # Legacy style/size violations exist across current sources; enabling these
@@ -22,7 +25,6 @@ disabled_rules:
   - cyclomatic_complexity # 7 legacy violations
   - type_body_length # 5 legacy violations
   - file_length # 4 legacy violations
-  - optional_data_string_conversion # 7 legacy violations; correctness-adjacent cleanup candidate
   - implicit_optional_initialization # 7 legacy violations
   - vertical_whitespace # 2 legacy violations
   - private_over_fileprivate # 2 legacy violations
