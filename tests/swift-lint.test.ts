@@ -101,6 +101,17 @@ describe('explicit file argument validation', () => {
     ).toThrow(/option-like/);
   });
 
+  it('rejects canonicalized paths that become option-like SwiftLint arguments', async () => {
+    // `./--config=evil.swift` does not start with a dash, but its canonical
+    // repo-relative form `--config=evil.swift` would be passed verbatim to
+    // SwiftLint and parsed as a flag.
+    const repo = await makeTempRepo();
+    repo.write('--config=evil.swift', 'import Foundation\n');
+    expect(() =>
+      validateExplicitSwiftFiles(['./--config=evil.swift'], repo.dir),
+    ).toThrow(/option-like/);
+  });
+
   it('rejects non-Swift files', () => {
     expect(() =>
       validateExplicitSwiftFiles(['README.md'], repositoryRoot),
@@ -262,6 +273,20 @@ describe('--fix guards', () => {
 });
 
 describe('lint target screening', () => {
+  it('refuses git-derived option-like filenames before tool execution', async () => {
+    const repo = await makeTempRepo();
+    repo.write('Real.swift', 'import Foundation\n');
+    repo.git(['add', '.']);
+    repo.git(['commit', '-m', 'base']);
+    repo.git(['checkout', '-b', 'feature']);
+    repo.write('--strict-evil.swift', 'import Foundation\n');
+    repo.git(['add', './--strict-evil.swift']);
+    repo.git(['commit', '-m', 'add dash-prefixed file']);
+    await expect(main(['--base', 'main'], repo.dir)).rejects.toThrow(
+      /option-like/,
+    );
+  });
+
   it.skipIf(!canSymlink)(
     'refuses a tracked symlink reached through implicit selection',
     async () => {

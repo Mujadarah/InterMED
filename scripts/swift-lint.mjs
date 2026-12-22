@@ -117,7 +117,15 @@ export function validateExplicitSwiftFiles(files, repoRoot = defaultRepoRoot) {
         `Refusing file escaping the repository through a symlinked parent: ${rawFile}`,
       );
     }
-    return relative.split(path.sep).join('/');
+    const canonical = relative.split(path.sep).join('/');
+    // The canonicalized relative path is what SwiftLint receives verbatim.
+    // `./--config=evil.swift` dodges the raw prefix check above but
+    // canonicalizes to a leading-dash argument SwiftLint would parse as a
+    // flag, so the normalized form is rejected as well.
+    if (canonical.startsWith('-')) {
+      throw new Error(`Refusing option-like file argument: ${rawFile}`);
+    }
+    return canonical;
   });
 }
 
@@ -131,6 +139,11 @@ export function screenSelectedFiles(files, repoRoot = defaultRepoRoot) {
   const root = path.resolve(repoRoot);
   const realRoot = realpathSync(root);
   for (const file of files) {
+    // Git can track filenames with a leading dash; passed verbatim they
+    // would be parsed as SwiftLint flags, so they are never linted.
+    if (file.startsWith('-')) {
+      throw new Error(`Refusing option-like lint target: ${file}`);
+    }
     const resolved = path.resolve(root, file);
     if (!existsSync(resolved)) {
       throw new Error(`Selected file does not exist: ${file}`);
