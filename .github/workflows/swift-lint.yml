@@ -1,0 +1,77 @@
+name: Swift lint
+
+on:
+  pull_request:
+    paths:
+      - '**.swift'
+      - '.swiftlint.yml'
+      - 'scripts/swift-lint.mjs'
+      - 'tests/fixtures/swiftlint/**'
+      - 'tests/swift-lint.test.ts'
+      - '.github/workflows/swift-lint.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - '**.swift'
+      - '.swiftlint.yml'
+      - 'scripts/swift-lint.mjs'
+      - 'tests/fixtures/swiftlint/**'
+      - 'tests/swift-lint.test.ts'
+      - '.github/workflows/swift-lint.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-lint-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Advisory SwiftLint (pinned, checksum-verified)
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Full history is needed for the changed-file merge base.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+      # Blocking smoke of the tooling itself on committed synthetic fixtures:
+      # proves download, checksum verification and read-only lint end to end
+      # even when a change touches no production Swift source.
+      - name: Fixture smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/swift-lint.mjs tests/fixtures/swiftlint/CleanLintFixture.swift
+          out=''
+          if out="$(node scripts/swift-lint.mjs tests/fixtures/swiftlint/ViolatingLintFixture.swift 2>&1)"; then
+            echo 'violating fixture produced no violations; toolchain broken'
+            exit 1
+          fi
+          echo "$out"
+          count="$(printf '%s' "$out" | grep -c 'force_cast' || true)"
+          if [ "$count" -ne 2 ]; then
+            echo "expected exactly 2 force_cast violations in the violating fixture, got $count"
+            exit 1
+          fi
+      # Advisory only: reports violations in changed Swift files without
+      # blocking anything. No existing required check is advisory or changed.
+      - name: Advisory lint of changed Swift files
+        continue-on-error: true
+        shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            base="origin/main"
+          fi
+          node scripts/swift-lint.mjs --base "$base"

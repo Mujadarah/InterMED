@@ -60,6 +60,60 @@ authorize old snapshots, public distribution, or clinical decision support.
   only the iOS app using **Beta** with bundle ID `com.brandon.intermed.beta`.
   CI builds this Beta app without signing and checks its bundle ID.
 
+## Swift lint
+
+Swift sources are linted with [SwiftLint](https://github.com/realm/SwiftLint)
+(free, open source, Apache-2.0). `scripts/swift-lint.mjs` downloads exactly one
+pinned release artifact into the gitignored `.tools/` cache. The pinned
+archive digest is verified before extraction and the pinned executable digest
+is verified on every invocation, including cache hits; a tampered, replaced
+or symlinked cached binary is never executed — the cache is wiped and
+refetched once, and a second mismatch aborts the run. Never run unpinned
+binaries or remote install scripts. The configuration in `.swiftlint.yml` is
+deliberately conservative: correctness rules stay enabled even where legacy
+sources violate them (those findings are reported honestly), and only
+style/size/formatting rules with widespread legacy violations are disabled,
+each documented as a candidate for future per-file opt-in. Read-only linting
+never modifies files.
+
+- `node scripts/swift-lint.mjs` — lint Swift files changed vs the `origin/main`
+  merge base, including staged, unstaged and untracked working-tree files.
+- `node scripts/swift-lint.mjs --base <ref>` — same, against an explicit ref.
+- `node scripts/swift-lint.mjs --all` — lint every tracked Swift file.
+- `node scripts/swift-lint.mjs --fix file.swift ...` — developer-invoked safe
+  autocorrect. It requires explicitly named, tracked Swift files (never
+  `--all`, never the implicit diff) and applies only whitespace-pure rules
+  (`trailing_whitespace`, `trailing_newline`, `vertical_whitespace`), so
+  semantic, correctness, clinical or test logic cannot be rewritten; it then
+  re-lints read-only and reports any remaining violations. Diff-review the
+  result before committing. There is no auto-fix in CI.
+
+Any violation — error or warning — is reported with its severity and exits
+non-zero; warnings are never silently passed, and unparseable linter output
+is never treated as a clean result even when the process exit code is zero.
+File arguments follow a portable contract: backslashes are accepted as
+separators on input, and every path inside the runner is a repo-relative
+forward-slash path. Symlinked lint targets, paths escaping the repository
+through symlinked parent directories and symlinked `.tools` cache ancestors
+are all refused before any linting, deleting or downloading happens.
+Synthetic fixtures under `tests/fixtures/swiftlint/` are never selected
+implicitly; they exist for toolchain smoke tests and durable vitest
+regression coverage (`tests/swift-lint.test.ts`) of the path guards,
+integrity verification, selection semantics, output interpretation,
+read-only behavior and fix guards. The git-dependent regression tests use
+isolated temporary repositories with explicit refs rather than the checkout
+they run in, so they pass identically in shallow detached CI checkouts.
+
+CI runs the lint in the isolated `Swift lint` workflow (only for changes
+touching Swift sources or the lint tooling), never inside the native iOS job:
+a blocking fixture smoke validates the toolchain end to end, and the
+changed-file lint step is advisory (`continue-on-error`). No existing
+required check is advisory or otherwise changed. Known limits: the pinned
+artifact is the macOS portable build, so linting requires macOS; in
+changed-file mode, pre-existing violations inside a file you touch are
+reported along with new ones; the disabled style rules in `.swiftlint.yml`
+are documented candidates for future per-file opt-in.
+
 ## Private beta archives
 
 For an authorized private beta, manually start the Xcode Cloud workflow
