@@ -178,6 +178,9 @@ final class InterMEDUITests: XCTestCase {
             settings.tap()
             XCTAssertTrue(ready.waitForExistence(timeout: 5))
             XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            // The button stays hittable while disabled during the opening
+            // catalogue load, and a tap then is swallowed without effect.
+            XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
             check.tap()
         } else {
             XCTAssertTrue(retry.wait(for: \.isHittable, toEqual: true, timeout: 10))
