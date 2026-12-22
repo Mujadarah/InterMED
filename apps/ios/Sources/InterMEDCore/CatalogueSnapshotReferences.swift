@@ -111,10 +111,43 @@ struct CatalogueSnapshotReferences {
     }
 
     static func validID(_ value: String, prefix: String) -> Bool {
-        let pieces = value.split(separator: "\u{1f}", omittingEmptySubsequences: false)
-        return pieces.count == 3 && pieces[0] == prefix && pieces.dropFirst().allSatisfy {
-            !$0.isEmpty && $0.trimmingCharacters(in: .whitespacesAndNewlines) == $0 &&
-                $0.unicodeScalars.allSatisfy { $0.value > 0x1f && $0.value != 0x7f }
+        let whitespace = CharacterSet.whitespacesAndNewlines
+        let prefixScalars = prefix.unicodeScalars
+        var prefixIndex = prefixScalars.startIndex
+        var prefixMatches = true
+        var piece = 0
+        var pieceLength = 0
+        var leadingWhitespace = false
+        var trailingWhitespace = false
+
+        func pieceIsValid() -> Bool {
+            if piece == 0 {
+                return prefixMatches && prefixIndex == prefixScalars.endIndex
+            }
+            return pieceLength > 0 && !leadingWhitespace && !trailingWhitespace
         }
+
+        for scalar in value.unicodeScalars {
+            if scalar.value == 0x1f {
+                guard pieceIsValid(), piece < 2 else { return false }
+                piece += 1
+                pieceLength = 0
+                leadingWhitespace = false
+                trailingWhitespace = false
+                continue
+            }
+            guard scalar.value > 0x1f, scalar.value != 0x7f else { return false }
+            if piece == 0, prefixMatches {
+                if prefixIndex != prefixScalars.endIndex, prefixScalars[prefixIndex] == scalar {
+                    prefixIndex = prefixScalars.index(after: prefixIndex)
+                } else {
+                    prefixMatches = false
+                }
+            }
+            if pieceLength == 0 { leadingWhitespace = whitespace.contains(scalar) }
+            trailingWhitespace = whitespace.contains(scalar)
+            pieceLength += 1
+        }
+        return piece == 2 && pieceIsValid()
     }
 }

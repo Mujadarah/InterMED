@@ -10,6 +10,14 @@ func appleCatalogueDigest(_ data: Data) -> String {
     return "sha256:" + String(decoding: hex, as: UTF8.self)
 }
 
+public enum NativeCatalogueLoadStage: Equatable, Sendable {
+    case openingLocalCopy
+    case validatingLocalCopy
+    case preparingSearch
+    case checkingCatalogueSource
+    case savingVerifiedCopy
+}
+
 public struct NativeApprovedCatalogue: Sendable {
     public let manifest: NativeCatalogueManifest
     public let recoveredPrevious: Bool
@@ -62,6 +70,7 @@ public actor NativeCatalogueRuntime {
     private let loader: any NativeCatalogueLoading
     private let clock: @Sendable () -> Date
     private let privateAccessUntil: @Sendable () async -> Date?
+    private var progressHandler: (@Sendable (NativeCatalogueLoadStage) -> Void)?
     private var revision: UInt64 = 0
 
     public static var hasConfiguredPrivatePublication: Bool { !trustedShellTestGrants.isEmpty }
@@ -95,14 +104,22 @@ public actor NativeCatalogueRuntime {
         }
     }
 
+    public func setProgressHandler(_ handler: (@Sendable (NativeCatalogueLoadStage) -> Void)?) {
+        progressHandler = handler
+    }
+
     public func current() async throws -> NativeApprovedCatalogue? {
         let started = revision
         guard await hasCurrentGrant, revision == started else { return nil }
         let grants = self.grants
         let now = clock
+        let report = progressHandler
+        report?(.openingLocalCopy)
         let stored = try await store.current(validating: { generation in
+            report?(.validatingLocalCopy)
             let validated = try Self.checkedSnapshot(generation, grants: grants, now: now())
             guard let manifest = generation.stamp.manifest else { throw Failure.invalidStoredGeneration }
+            report?(.preparingSearch)
             // Projection errors remain separate from slot validation: they do not
             // turn an otherwise valid active generation into a fallback.
             let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot) }
@@ -146,6 +163,8 @@ public actor NativeCatalogueRuntime {
         let known = current?.generation.stamp
         let eligibleGrants = grants
         let now = clock
+        let report = progressHandler
+        report?(.checkingCatalogueSource)
         let downloaded = try await loader.checkAndDownload(currentIdentity: known?.identity,
                                                            currentChecksum: known?.checksum) { manifest in
             eligibleGrants.contains { $0.generationID.utf8.elementsEqual(manifest.identity.utf8) &&
@@ -154,6 +173,7 @@ public actor NativeCatalogueRuntime {
         guard revision == started else { throw OfflineCatalogueStore.Failure.clearedDuringUpdate }
         guard await hasCurrentGrant, revision == started else { throw Failure.noGrant }
         if let downloaded {
+            report?(.savingVerifiedCopy)
             let manifest = downloaded.manifest
             guard let publishedAt = Self.publicationDate(manifest.publicationDate) else {
                 throw Failure.invalidPublicationTime

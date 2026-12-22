@@ -112,10 +112,89 @@ final class CatalogueSnapshotRecordsTests: XCTestCase {
         expect(.missingReference, root)
     }
 
+    func testStrictUTCValidationKeepsRoundTripBoundaries() {
+        for valid in [
+            "0001-01-01T00:00:00Z", "0999-01-01T00:00:00Z", "2000-02-29T00:00:00Z",
+            "2024-02-29T23:59:59Z", "9999-12-31T23:59:59Z"
+        ] {
+            XCTAssertTrue(CatalogueSnapshotShape.validUTC(valid), valid)
+        }
+        for invalid in [
+            "0000-01-01T00:00:00Z", "1900-02-29T00:00:00Z", "2026-02-29T00:00:00Z",
+            "2026-00-01T00:00:00Z", "2026-13-01T00:00:00Z", "2026-01-00T00:00:00Z",
+            "2026-01-32T00:00:00Z", "2026-01-01T24:00:00Z", "2026-01-01T00:00:60Z",
+            "2026-01-01T00:00:00z", "2026-1-01T00:00:00Z"
+        ] {
+            XCTAssertFalse(CatalogueSnapshotShape.validUTC(invalid), invalid)
+        }
+
+        var state: UInt64 = 0x243f6a8885a308d3
+        func next(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+        for _ in 0..<1_000 {
+            let year = next(10_000)
+            let month = next(15)
+            let day = next(35)
+            let hour = next(26)
+            let minute = next(62)
+            let second = next(62)
+            let raw = String(format: "%04d-%02d-%02dT%02d:%02d:%02dZ", year, month, day, hour, minute, second)
+            XCTAssertEqual(CatalogueSnapshotShape.validUTC(raw), legacyValidUTC(raw), raw)
+        }
+    }
+
+    func testExactIdentifierValidationMatchesLegacyCharacterRules() {
+        let cases = [
+            "mp\u{1f}source\u{1f}product", "mp\u{1f}source\u{1f}prod uct",
+            "mp\u{1f}source\u{1f}", "mp\u{1f}\u{1f}product", "\u{1f}source\u{1f}product",
+            "mp\u{1f}source\u{1f}product\u{1f}extra", "mp source product",
+            "mp\u{1f} source\u{1f}product", "mp\u{1f}source \u{1f}product",
+            "mp\u{1f}\u{00a0}source\u{1f}product", "mp\u{1f}source\u{1f}product\u{2000}",
+            "mp\u{1f}sou rce\u{1f}pro duct", "mp\u{1f}source\u{1f}prod\u{200b}uct",
+            "mp\u{1f}source\u{1f}șprod\u{0306}uct", "mp\u{1f}source\u{1f}prod\u{7f}uct",
+            "mp\u{1f}source\u{1f}prod\u{1e}uct"
+        ]
+        for id in cases {
+            XCTAssertEqual(CatalogueSnapshotReferences.validID(id, prefix: "mp"), legacyValidID(id, prefix: "mp"), id)
+        }
+
+        let scalars: [Unicode.Scalar] = ["a", "0", "ș", "\u{1f}", " ", "\t", "\u{00a0}", "\u{200b}", "\u{7f}"]
+        var state: UInt64 = 0x9e3779b97f4a7c15
+        for length in 0...80 {
+            for _ in 0..<20 {
+                var id = "mp\u{1f}"
+                for position in 0..<length {
+                    state = state &* 6364136223846793005 &+ 1442695040888963407
+                    if position == length / 2 { id.append("\u{1f}") }
+                    id.unicodeScalars.append(scalars[Int((state >> 33) % UInt64(scalars.count))])
+                }
+                XCTAssertEqual(CatalogueSnapshotReferences.validID(id, prefix: "mp"), legacyValidID(id, prefix: "mp"), id)
+            }
+        }
+    }
+
+    private func legacyValidID(_ value: String, prefix: String) -> Bool {
+        let pieces = value.split(separator: "\u{1f}", omittingEmptySubsequences: false)
+        return pieces.count == 3 && pieces[0] == prefix && pieces.dropFirst().allSatisfy {
+            !$0.isEmpty && $0.trimmingCharacters(in: .whitespacesAndNewlines) == $0 &&
+                $0.unicodeScalars.allSatisfy { $0.value > 0x1f && $0.value != 0x7f }
+        }
+    }
+
     private func fixtureData() throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue",
                                                  withExtension: "fixture", subdirectory: "Fixtures"))
         return try Data(contentsOf: url)
+    }
+
+    private func legacyValidUTC(_ raw: String) -> Bool {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime]
+        clock.timeZone = TimeZone(secondsFromGMT: 0)
+        guard raw.utf8.count == 20, let date = clock.date(from: raw) else { return false }
+        return clock.string(from: date) == raw
     }
 
     private func fixtureRoot() throws -> [String: [[String: Any]]] {

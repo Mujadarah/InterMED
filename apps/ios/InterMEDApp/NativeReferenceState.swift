@@ -14,6 +14,7 @@ final class NativeReferenceState {
     var showsPreferencesError = false
     private(set) var hasCatalogueGrant = false
     private(set) var catalogueIsUpdating = false
+    private(set) var catalogueLoadStage: NativeCatalogueLoadStage?
     private(set) var catalogueProblem = false
     private(set) var localDataIsClearing = false
     var showsClearError = false
@@ -186,7 +187,16 @@ final class NativeReferenceState {
         guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else { return }
         didOpenOfficial = true
         catalogueIsUpdating = true
-        defer { catalogueIsUpdating = false }
+        catalogueLoadStage = nil
+        defer {
+            catalogueIsUpdating = false
+            catalogueLoadStage = nil
+        }
+        await runtime.setProgressHandler { [weak self] stage in
+            Task { @MainActor in
+                self?.catalogueLoadStage = stage
+            }
+        }
         hasCatalogueGrant = await runtime.hasCurrentGrant
         hasPrivateSession = await privateSessionIsActive
         do {
@@ -205,7 +215,16 @@ final class NativeReferenceState {
         guard let runtime, !catalogueIsUpdating else { return }
         catalogueIsUpdating = true
         catalogueProblem = false
-        defer { catalogueIsUpdating = false }
+        catalogueLoadStage = nil
+        defer {
+            catalogueIsUpdating = false
+            catalogueLoadStage = nil
+        }
+        await runtime.setProgressHandler { [weak self] stage in
+            Task { @MainActor in
+                self?.catalogueLoadStage = stage
+            }
+        }
         do {
             #if DEBUG && targetEnvironment(simulator)
             if let slot = damageFixtureSlotOnRefresh {
@@ -271,6 +290,17 @@ final class NativeReferenceState {
         isDemoSelected = false
         snapshot = officialSnapshot
         search(query)
+    }
+
+    var catalogueLoadingTitle: String {
+        switch catalogueLoadStage {
+        case .openingLocalCopy: return "Se citește catalogul local"
+        case .validatingLocalCopy: return "Se validează catalogul local"
+        case .preparingSearch: return "Se pregătește căutarea în catalog"
+        case .checkingCatalogueSource: return "Se verifică sursa catalogului"
+        case .savingVerifiedCopy: return "Se salvează catalogul verificat"
+        case nil: return "Se pregătește catalogul ANMDMR"
+        }
     }
 
     func search(_ query: String) {
