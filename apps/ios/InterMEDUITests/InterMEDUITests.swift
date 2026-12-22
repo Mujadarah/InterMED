@@ -375,6 +375,52 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let openDemo = app.buttons["open-demo-catalogue"]
+        for _ in 0..<4 where !openDemo.isHittable { app.swipeUp() }
+        XCTAssertTrue(openDemo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        app.tabBars.buttons["Catalog"].tap()
+
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("sirex")
+        let selectedProduct = app.buttons["catalogue-product-demo-sirex-40"]
+        XCTAssertTrue(selectedProduct.waitForExistence(timeout: 5))
+        selectedProduct.tap()
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+
+        let reference = app.descendants(matching: .any)["anmdmr-nomenclator-reference"].firstMatch
+        let copy = app.buttons["copy-medication-cim"]
+        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(reference.exists)
+        XCTAssertTrue(reference.label.contains("Deschide Nomenclatorul ANMDMR"), reference.label)
+        XCTAssertEqual(app.staticTexts["anmdmr-nomenclator-url"].label, "https://nomenclator.anm.ro/medicamente")
+        XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
+        XCTAssertTrue(copy.exists)
+        XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
+        XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
     func testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -480,6 +526,9 @@ final class InterMEDUITests: XCTestCase {
                 let noDocuments = app.staticTexts["regulatory-documents-empty"]
                 for _ in 0..<5 where !noDocuments.exists { app.swipeUp() }
                 XCTAssertTrue(noDocuments.exists)
+                XCTAssertTrue(app.descendants(matching: .any)["generic-anmdmr-reference"].firstMatch.exists)
+                XCTAssertTrue(app.staticTexts["copy-medication-cim-unavailable"].exists)
+                XCTAssertFalse(app.buttons["copy-medication-cim"].exists)
             }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
             XCTAssertEqual(toggle.label, "Adaugă la Favorite")

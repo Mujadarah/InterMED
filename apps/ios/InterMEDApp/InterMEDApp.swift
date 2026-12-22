@@ -1,6 +1,7 @@
 import Foundation
 import InterMEDCore
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 @main
@@ -15,6 +16,7 @@ struct InterMEDApp: App {
 @MainActor
 private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
+    private static let anmdmrNomenclatorURL = "https://nomenclator.anm.ro/medicamente"
 
     private struct PendingBackupRestore {
         let filename: String
@@ -38,6 +40,7 @@ private struct InterMEDHome: View {
     @State private var emptyBackup = false
     @State private var backupError = false
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
+    @State private var copiedCIMProductID: String?
     @State private var catalogueEmail = ""
     @State private var catalogueCode = ""
 
@@ -427,13 +430,16 @@ private struct InterMEDHome: View {
             }
             Section("Documente de reglementare") {
                 if medicine.regulatoryDocuments.isEmpty {
-                    Text("Catalogul nu oferă documente asociate acestui produs.")
+                    Text("Catalogul nu oferă documente specifice verificate pentru produsul selectat.")
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("regulatory-documents-empty")
                 } else {
                     ForEach(medicine.regulatoryDocuments, id: \.identity) { document in
                         regulatoryDocumentRow(document)
                     }
+                }
+                if !hasValidatedProductSpecificDocumentLink(medicine) {
+                    genericNomenclatorReference(for: medicine)
                 }
             }
             Section("Sursă") {
@@ -462,6 +468,63 @@ private struct InterMEDHome: View {
         }
     }
 
+    private func hasValidatedProductSpecificDocumentLink(_ medicine: NativeMedicine) -> Bool {
+        // `.notEnabled` means the source URL passed validation; rights still do not activate it.
+        medicine.regulatoryDocuments.contains { $0.linkState == .notEnabled }
+    }
+
+    private func genericNomenclatorReference(for medicine: NativeMedicine) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Referință oficială generică ANMDMR", systemImage: "link")
+                .font(.headline)
+                .accessibilityIdentifier("generic-anmdmr-reference")
+            Text("Referința este generală, nu un RCP sau un prospect specific pentru produsul selectat.")
+                .font(.footnote)
+            if let url = URL(string: Self.anmdmrNomenclatorURL) {
+                Link("Deschide Nomenclatorul ANMDMR", destination: url)
+                    .accessibilityIdentifier("anmdmr-nomenclator-reference")
+            } else {
+                Text("Referința externă nu poate fi construită în această versiune.")
+                    .foregroundStyle(.secondary)
+            }
+            Text(verbatim: Self.anmdmrNomenclatorURL)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("anmdmr-nomenclator-url")
+            Text("Link extern; necesită conectivitate. Nu este descărcat pentru utilizare offline.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("anmdmr-reference-connectivity")
+            if let cim = medicine.cim, !cim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    UIPasteboard.general.string = cim
+                    copiedCIMProductID = medicine.id
+                } label: {
+                    Label {
+                        Text(verbatim: "Copiază CIM \(cim)")
+                    } icon: {
+                        Image(systemName: "doc.on.doc")
+                    }
+                }
+                .accessibilityIdentifier("copy-medication-cim")
+                .accessibilityHint("Copiază identificatorul exact pentru căutare în Nomenclator.")
+                if copiedCIMProductID == medicine.id {
+                    Text("CIM copiat pentru produsul selectat.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("copy-medication-cim-confirmation")
+                }
+            } else {
+                Text("CIM indisponibil; copierea nu este oferită pentru acest produs.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("copy-medication-cim-unavailable")
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
     private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             detailValue("Titlu", field: document.title)
@@ -482,9 +545,9 @@ private struct InterMEDHome: View {
                 Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
             }
             switch document.linkState {
-            case .missing: Text("Sursa nu oferă un link.")
-            case .invalid: Text("Linkul furnizat de sursă nu este valid.")
-            case .notEnabled: Text("Deschiderea linkului nu este activată în această versiune.")
+            case .missing: Text("Sursa nu oferă un link. Documentul nu este descărcat pentru utilizare offline.")
+            case .invalid: Text("Linkul furnizat de sursă nu este valid. Documentul nu este descărcat pentru utilizare offline.")
+            case .notEnabled: Text("Linkul extern are o structură validă. Deschiderea linkului nu este activată în această versiune; documentul nu este descărcat pentru utilizare offline.")
             }
         }
         .accessibilityElement(children: .combine)
