@@ -541,7 +541,9 @@ final class InterMEDUITests: XCTestCase {
                 for _ in 0..<5 where !noDocuments.exists { app.swipeUp() }
                 XCTAssertTrue(noDocuments.exists)
                 XCTAssertTrue(app.descendants(matching: .any)["generic-anmdmr-reference"].firstMatch.exists)
-                XCTAssertTrue(app.staticTexts["copy-medication-cim-unavailable"].exists)
+                let unavailableCIM = app.staticTexts["copy-medication-cim-unavailable"]
+                for _ in 0..<4 where !unavailableCIM.exists { app.swipeUp() }
+                XCTAssertTrue(unavailableCIM.exists)
                 XCTAssertFalse(app.buttons["copy-medication-cim"].exists)
             }
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
