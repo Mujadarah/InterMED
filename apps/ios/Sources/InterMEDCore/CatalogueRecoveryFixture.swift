@@ -6,7 +6,7 @@ private enum RecoveryFixtureFailure: Error {
 }
 
 extension NativeCatalogueRuntime {
-    public static func recoveryFixture(directory: URL, failFirstDownload: Bool) throws -> Self {
+    public static func recoveryFixture(directory: URL, failFirstDownload: Bool, validUntil: Date = .distantFuture) throws -> Self {
         let publication = "2026-01-01T00:00:00Z"
         let sourceID = "ds\u{1f}fictional\u{1f}cache-recovery"
         let generationID = "dv\u{1f}fictional\u{1f}cache-recovery"
@@ -73,7 +73,7 @@ extension NativeCatalogueRuntime {
         ]
         let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))
         let grant = ShellTestCatalogueApproval(generationID: generationID, checksum: checksum, rightsReference: rights,
-                                              clinicalReviewReference: review, validUntil: .distantFuture)
+                                              clinicalReviewReference: review, validUntil: validUntil)
         return Self(directory: directory, grants: [grant],
                     loader: RecoveryFixtureLoader(candidate: .init(manifest: manifest, payload: bytes),
                                                   failNextDownload: failFirstDownload), clock: { Date() })

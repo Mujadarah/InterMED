@@ -70,10 +70,13 @@ private struct InterMEDHome: View {
             guard let deadline = catalogue.catalogueDeadline else { return }
             do { try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow))) }
             catch { return }
-            await catalogue.clearExpiredCatalogue()
+            await catalogue.clearExpiredCatalogue(query: query)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await catalogue.clearExpiredCatalogue() } }
+            if phase == .active { Task { await catalogue.clearExpiredCatalogue(query: query) } }
+        }
+        .onChange(of: catalogue.snapshot == nil) { _, catalogueUnavailable in
+            if catalogueUnavailable { showsCatalogueFilters = false }
         }
         .sheet(isPresented: $confirmsLocalClear) {
             NavigationStack {
@@ -841,7 +844,7 @@ private struct InterMEDHome: View {
                 Label("Cont verificat pe acest dispozitiv", systemImage: "lock")
                 Button("Deconectează și șterge catalogul local", role: .destructive) {
                     Task {
-                        await catalogue.signOutOfCatalogue()
+                        await catalogue.signOutOfCatalogue(query: query)
                         route.removeAll()
                     }
                 }

@@ -5,25 +5,30 @@ import XCTest
 @MainActor
 final class CatalogueFilterTests: XCTestCase {
     func testFacetValuesAreVerbatimAndMissingFieldsAreUnavailable() throws {
+        let composed = "Șirexină"
+        let decomposed = "S\u{0326}irexina\u{0306}"
+        XCTAssertEqual(composed, decomposed, "The fixture pair must be canonically equivalent Swift strings.")
+        XCTAssertFalse(composed.utf8.elementsEqual(decomposed.utf8), "The fixture pair must remain byte-distinct.")
+
         let index = try CatalogueSearchIndex([
-            record(id: "composed", activeSubstance: "Șirexină", strength: "10 mg", form: "Comprimat"),
-            record(id: "decomposed", activeSubstance: "S\u{0326}irexina\u{0303}", strength: "10 mg/ml", form: "Comprimat demonstrativ"),
+            record(id: "composed", activeSubstance: composed, strength: "10 mg", form: "Comprimat"),
+            record(id: "decomposed", activeSubstance: decomposed, strength: "10 mg/ml", form: "Comprimat demonstrativ"),
             record(id: "ascii", activeSubstance: "Sirexina", strength: "100 mg", form: "Capsulă"),
             record(id: "missing", activeSubstance: nil, strength: nil, form: nil)
         ])
 
         XCTAssertEqual(index.filterFacets.activeSubstances.count, 3)
-        XCTAssertTrue(index.filterFacets.activeSubstances.contains("Șirexină"))
-        XCTAssertTrue(index.filterFacets.activeSubstances.contains("S\u{0326}irexina\u{0303}"))
+        XCTAssertEqual(index.filterFacets.activeSubstances.filter { $0.utf8.elementsEqual(composed.utf8) }, [composed])
+        XCTAssertEqual(index.filterFacets.activeSubstances.filter { $0.utf8.elementsEqual(decomposed.utf8) }, [decomposed])
         XCTAssertTrue(index.filterFacets.activeSubstances.contains("Sirexina"))
         XCTAssertEqual(index.filterFacets.strengths, ["10 mg", "10 mg/ml", "100 mg"])
         XCTAssertEqual(index.filterFacets.forms, ["Capsulă", "Comprimat", "Comprimat demonstrativ"])
         XCTAssertEqual(index.filterFacets.values(for: .form, matching: "caps"), ["Capsulă"])
         XCTAssertEqual(index.filterFacets.values(for: .strength, matching: "/ml"), ["10 mg/ml"])
-        let composedOnly = index.search("", filters: CatalogueSearchFilters(activeSubstance: "Șirexină"))
+        let composedOnly = index.search("", filters: CatalogueSearchFilters(activeSubstance: composed))
         XCTAssertEqual(composedOnly.matches.map(\.productID), ["composed"])
         XCTAssertEqual(composedOnly.total, 1)
-        let decomposedOnly = index.search("", filters: CatalogueSearchFilters(activeSubstance: "S\u{0326}irexina\u{0303}"))
+        let decomposedOnly = index.search("", filters: CatalogueSearchFilters(activeSubstance: decomposed))
         XCTAssertEqual(decomposedOnly.matches.map(\.productID), ["decomposed"])
         XCTAssertEqual(decomposedOnly.total, 1)
     }
