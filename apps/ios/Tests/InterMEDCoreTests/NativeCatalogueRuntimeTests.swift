@@ -516,7 +516,14 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         }
 
         let clock = ContinuousClock()
+        let elapsed: (ContinuousClock.Instant) -> Double = { started in
+            let duration = started.duration(to: clock.now).components
+            return Double(duration.seconds) + Double(duration.attoseconds) / 1e18
+        }
         var samples: [Double] = []
+        var querySamples: [Double] = []
+        var filteredQuerySamples: [Double] = []
+        let filters = CatalogueSearchFilters(activeSubstance: "Fictivolinum", strength: "500 mg", form: "fictional tablet iOS-Fixture-1")
         for _ in 0..<5 {
             let started = clock.now
             let offline = NativeCatalogueRuntime(directory: directory, grants: [grant],
@@ -524,17 +531,33 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
             let reopened = try await offline.openOrDownload()
             let snapshot = try XCTUnwrap(reopened)
             let lookup = snapshot.search("FICT-SCALE-32872")
-            let duration = started.duration(to: clock.now).components
-            samples.append(Double(duration.seconds) + Double(duration.attoseconds) / 1e18)
+            samples.append(elapsed(started))
             XCTAssertEqual(snapshot.manifest.identity, manifest.identity)
             XCTAssertEqual(snapshot.manifest.checksum, manifest.checksum)
-            XCTAssertEqual(snapshot.search("Fictivscale").total, count)
             XCTAssertEqual(lookup.total, 1)
             XCTAssertEqual(lookup.matches.first?.productID, "mp\u{1f}source.synthetic\u{1f}SCALE-32872")
+
+            let queryStarted = clock.now
+            let unfiltered = snapshot.search("Fictivscale")
+            querySamples.append(elapsed(queryStarted))
+            XCTAssertEqual(unfiltered.total, count)
+            XCTAssertEqual(unfiltered.matches.count, 50)
+
+            let filteredStarted = clock.now
+            let filtered = snapshot.search("Fictivscale", filters: filters)
+            filteredQuerySamples.append(elapsed(filteredStarted))
+            XCTAssertEqual(filtered.total, count)
+            XCTAssertEqual(filtered.matches.count, 50)
         }
         let formatted = samples.map { String(format: "%.3f", $0) }.joined(separator: ", ")
         let median = String(format: "%.3f", samples.sorted()[samples.count / 2])
         print("CATALOGUE_REOPEN products=\(count) bytes=\(data.count) samples_s=[\(formatted)] median_s=\(median)")
+        let queryFormatted = querySamples.map { String(format: "%.3f", $0) }.joined(separator: ", ")
+        let queryMedian = String(format: "%.3f", querySamples.sorted()[querySamples.count / 2])
+        print("CATALOGUE_QUERY products=\(count) samples_s=[\(queryFormatted)] median_s=\(queryMedian)")
+        let filteredFormatted = filteredQuerySamples.map { String(format: "%.3f", $0) }.joined(separator: ", ")
+        let filteredMedian = String(format: "%.3f", filteredQuerySamples.sorted()[filteredQuerySamples.count / 2])
+        print("CATALOGUE_FILTERED_QUERY products=\(count) samples_s=[\(filteredFormatted)] median_s=\(filteredMedian)")
     }
 
     func testOfflineReopenReportsHonestLoadingStages() async throws {
@@ -588,6 +611,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
                 row["id"] = "mp\u{1f}source.synthetic\u{1f}SCALE-" + token
                 row["sourceProductId"] = "SCALE-" + token
                 row["commercialName"] = "Fictivscale " + token
+                row["originalDciText"] = ["status": "present", "value": "Fictivolinum"]
                 row["cim"] = ["status": "present", "value": "FICT-SCALE-" + token]
                 return row
             }
@@ -628,7 +652,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
 
         let bytes = try JSONSerialization.data(withJSONObject: root)
         let version = try XCTUnwrap(root["datasetVersions"]?.first)
-        let encodedCounts = String(decoding: try JSONSerialization.data(withJSONObject: counts), as: UTF8.self)
+        let encodedCounts = try XCTUnwrap(String(bytes: JSONSerialization.data(withJSONObject: counts), encoding: .utf8))
         let row: [String: Any] = [
             "$id": "public-v" + String(generation), "datasetVersionId": try XCTUnwrap(version["id"]), "dataset": "anmdmr",
             "version": try XCTUnwrap(version["version"]), "sourceIds": try XCTUnwrap(version["sourceIds"]),

@@ -102,7 +102,8 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     var searchRecord: CatalogueSearchRecord {
         .init(productID: id, commercialName: name,
               searchText: [originalDCI.value].compactMap { $0 } + ingredientNames + manufacturers,
-              searchCodes: [cim.value].compactMap { $0 } + atcCodes)
+              searchCodes: [cim.value].compactMap { $0 } + atcCodes,
+              activeSubstance: originalDCI.value, strength: strength.value, form: form.value)
     }
 }
 

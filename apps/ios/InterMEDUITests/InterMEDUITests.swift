@@ -435,6 +435,113 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCatalogueFiltersPreserveExactProductAndClearWithoutReplacingRows() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let openDemo = app.buttons["open-demo-catalogue"]
+        for _ in 0..<4 where !openDemo.isHittable { app.swipeUp() }
+        XCTAssertTrue(openDemo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        openDemo.tap()
+        let confirmDemo = app.buttons["Deschide datele fictive"]
+        XCTAssertTrue(confirmDemo.waitForExistence(timeout: 5))
+        confirmDemo.tap()
+        app.tabBars.buttons["Catalog"].tap()
+
+        let search = app.textFields["catalogue-search"]
+        let filtersButton = app.buttons["open-catalogue-filters"]
+        let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
+        let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
+        let otherProduct = app.buttons["catalogue-product-demo-fictivol-50"]
+        let closeFilters = app.buttons["close-catalogue-filters"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        filtersButton.tap()
+
+        let substance = app.buttons["catalogue-filter-activeSubstance-Șirexină"]
+        XCTAssertTrue(substance.waitForExistence(timeout: 5))
+        substance.tap()
+        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        closeFilters.tap()
+        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(smallProduct.exists)
+        XCTAssertTrue(largeProduct.exists)
+        XCTAssertFalse(otherProduct.exists)
+        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("DCI: Șirexină"))
+
+        filtersButton.tap()
+        let strength = app.buttons["catalogue-filter-strength-40 unități fictive"]
+        XCTAssertTrue(strength.waitForExistence(timeout: 5))
+        strength.tap()
+        let form = app.buttons["catalogue-filter-form-Capsulă demonstrativă"]
+        for _ in 0..<4 where !form.exists { app.swipeUp() }
+        XCTAssertTrue(form.exists)
+        form.tap()
+        closeFilters.tap()
+        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
+        XCTAssertFalse(smallProduct.exists)
+        XCTAssertTrue(largeProduct.exists)
+
+        search.tap()
+        search.typeText("sirex")
+        XCTAssertTrue(largeProduct.waitForExistence(timeout: 5))
+        largeProduct.tap()
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+        let favoriteToggle = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(favoriteToggle.waitForExistence(timeout: 5))
+        favoriteToggle.tap()
+        XCTAssertEqual(favoriteToggle.label, "Elimină din Favorite")
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(largeProduct.waitForExistence(timeout: 5))
+        XCTAssertFalse(smallProduct.exists)
+        XCTAssertEqual(search.value as? String, "sirex")
+        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Concentrație: 40 unități fictive"))
+        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Formă farmaceutică: Capsulă demonstrativă"))
+
+        app.tabBars.buttons["Favorite"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["favorite-demo-sirex-40"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["favorite-demo-sirex-20"].firstMatch.exists)
+        app.tabBars.buttons["Catalog"].tap()
+
+        let clearFilters = app.buttons["clear-catalogue-filters"]
+        XCTAssertTrue(clearFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearFilters.tap()
+        XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(smallProduct.exists)
+        XCTAssertTrue(largeProduct.exists)
+
+        filtersButton.tap()
+        let incompatibleStrength = app.buttons["catalogue-filter-strength-50 unități fictive"]
+        XCTAssertTrue(incompatibleStrength.waitForExistence(timeout: 5))
+        incompatibleStrength.tap()
+        closeFilters.tap()
+        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["catalogue-filtered-empty"].waitForExistence(timeout: 5))
+        XCTAssertFalse(smallProduct.exists)
+        XCTAssertFalse(largeProduct.exists)
+        let clearEmpty = app.buttons["clear-catalogue-filters-empty"]
+        XCTAssertTrue(clearEmpty.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearEmpty.tap()
+        XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
+        XCTAssertTrue(smallProduct.exists)
+        XCTAssertTrue(largeProduct.exists)
+    }
+
+    @MainActor
     func testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL() {
         continueAfterFailure = false
         let app = XCUIApplication()

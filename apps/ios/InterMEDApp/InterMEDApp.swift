@@ -43,6 +43,7 @@ private struct InterMEDHome: View {
     @State private var copiedCIMProductID: String?
     @State private var catalogueEmail = ""
     @State private var catalogueCode = ""
+    @State private var showsCatalogueFilters = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -102,6 +103,17 @@ private struct InterMEDHome: View {
                             .accessibilityIdentifier("cancel-local-data-reset")
                     }
                 }
+            }
+        }
+        .sheet(isPresented: $showsCatalogueFilters) {
+            if let snapshot = catalogue.snapshot {
+                CatalogueFilterSheet(
+                    facets: snapshot.filterFacets,
+                    filters: Binding(
+                        get: { catalogue.searchFilters },
+                        set: { catalogue.updateSearchFilters($0, query: query) }
+                    )
+                )
             }
         }
         .sheet(item: $removingFavorite) { favorite in
@@ -166,33 +178,68 @@ private struct InterMEDHome: View {
         // search presentation that can cover tab navigation on iPhone.
         VStack(spacing: 0) {
             if catalogue.snapshot != nil {
-                HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("Denumire, substanță sau CIM", text: $query)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-                        .focused($catalogueSearchFocused)
-                        .onSubmit { catalogueSearchFocused = false }
-                        .accessibilityLabel("Caută în catalog")
-                        .accessibilityIdentifier("catalogue-search")
-                    if !query.isEmpty {
-                        Button {
-                            query = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(minWidth: 44, minHeight: 44)
+                VStack(spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        TextField("Denumire, substanță sau CIM", text: $query)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.search)
+                            .focused($catalogueSearchFocused)
+                            .onSubmit { catalogueSearchFocused = false }
+                            .accessibilityLabel("Caută în catalog")
+                            .accessibilityIdentifier("catalogue-search")
+                        if !query.isEmpty {
+                            Button {
+                                query = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(.secondary)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Șterge căutarea")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Șterge căutarea")
                     }
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            Button {
+                                catalogueSearchFocused = false
+                                showsCatalogueFilters = true
+                            } label: {
+                                Label(filterButtonTitle, systemImage: "line.3.horizontal.decrease.circle")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel(filterButtonAccessibilityLabel)
+                            .accessibilityIdentifier("open-catalogue-filters")
+                            Spacer(minLength: 0)
+                            if !catalogue.searchFilters.isEmpty {
+                                Button("Șterge filtrele") {
+                                    catalogue.clearSearchFilters(query: query)
+                                }
+                                .font(.subheadline)
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier("clear-catalogue-filters")
+                            }
+                        }
+                        if !catalogue.searchFilters.isEmpty {
+                            Text(verbatim: activeFilterSummary)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("catalogue-filter-summary")
+                        }
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                 .padding(.horizontal)
                 .padding(.top, 4)
                 .padding(.bottom, 8)
@@ -242,6 +289,42 @@ private struct InterMEDHome: View {
         }
     }
 
+    private var filterButtonTitle: String {
+        let count = catalogue.searchFilters.activeCount
+        return count == 0 ? "Filtre" : "Filtre (\(count))"
+    }
+
+    private var filterButtonAccessibilityLabel: String {
+        let count = catalogue.searchFilters.activeCount
+        return count == 0 ? "Deschide filtrele catalogului" : "Deschide filtrele catalogului, \(count) active"
+    }
+
+    private var activeFilterSummary: String {
+        CatalogueFilterDimension.allCases.compactMap { dimension in
+            catalogue.searchFilters.value(for: dimension).map {
+                filterDimensionTitle(dimension) + ": " + $0
+            }
+        }.joined(separator: " · ")
+    }
+
+    private func missingFilterSummary(in snapshot: NativeCatalogueSnapshot) -> String? {
+        let missing = catalogue.searchFilters.missingSelections(in: snapshot.filterFacets)
+        guard !missing.isEmpty else { return nil }
+        return missing.compactMap { dimension in
+            catalogue.searchFilters.value(for: dimension).map {
+                filterDimensionTitle(dimension) + ": " + $0
+            }
+        }.joined(separator: " · ")
+    }
+
+    private func filterDimensionTitle(_ dimension: CatalogueFilterDimension) -> String {
+        switch dimension {
+        case .activeSubstance: return "DCI"
+        case .strength: return "Concentrație"
+        case .form: return "Formă farmaceutică"
+        }
+    }
+
     private var statusSection: some View {
         Section {
             Label("Versiune de dezvoltare. Nu pentru uz clinic.", systemImage: "info.circle")
@@ -262,13 +345,26 @@ private struct InterMEDHome: View {
                             .font(.footnote)
                     }
                 }
+                if let missing = missingFilterSummary(in: snapshot) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Filtru indisponibil în catalogul curent: \(missing)")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("catalogue-filter-unavailable")
+                        Text("Rezultatele nu sunt extinse automat. Alege o valoare din catalog sau șterge filtrele.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }
 
     @ViewBuilder
     private func resultsSection(_ snapshot: NativeCatalogueSnapshot) -> some View {
-        if CatalogueSearchIndex.normalize(query).isEmpty {
+        let queryIsEmpty = CatalogueSearchIndex.normalize(query).isEmpty
+        let filtersActive = !catalogue.searchFilters.isEmpty
+        if queryIsEmpty && !filtersActive {
             let recent = catalogue.preferences.visibleRecents(at: .now)
             if recent.isEmpty {
                 Section {
@@ -294,7 +390,23 @@ private struct InterMEDHome: View {
             ProgressView("Se caută în catalog")
         } else if let results = catalogue.results {
             if results.matches.isEmpty {
-                ContentUnavailableView.search(text: query)
+                if filtersActive {
+                    ContentUnavailableView {
+                        Label("Niciun rezultat", systemImage: "magnifyingglass")
+                    } description: {
+                        Text(queryIsEmpty
+                             ? "Niciun produs nu corespunde filtrelor selectate."
+                             : "Niciun produs nu corespunde căutării și filtrelor selectate.")
+                            .accessibilityIdentifier("catalogue-filtered-empty")
+                    } actions: {
+                        Button("Șterge filtrele") {
+                            catalogue.clearSearchFilters(query: query)
+                        }
+                        .accessibilityIdentifier("clear-catalogue-filters-empty")
+                    }
+                } else {
+                    ContentUnavailableView.search(text: query)
+                }
             } else {
                 let medicines = results.matches.compactMap { snapshot.medicine($0.productID) }
                 let references = rowReferences(for: medicines)
@@ -321,7 +433,11 @@ private struct InterMEDHome: View {
                     }
                 } header: {
                     if results.truncated {
-                        Text("Se afișează \(results.matches.count) din \(results.total). Restrânge căutarea.")
+                        if filtersActive {
+                            Text("Se afișează \(results.matches.count) din \(results.total). Restrânge căutarea sau filtrele.")
+                        } else {
+                            Text("Se afișează \(results.matches.count) din \(results.total). Restrânge căutarea.")
+                        }
                     } else {
                         Text("Rezultate (\(results.total))")
                     }
@@ -981,6 +1097,111 @@ private struct InterMEDHome: View {
     }
 }
 
+
+private struct CatalogueFilterSheet: View {
+    private struct Choice: Identifiable {
+        let value: String
+        var id: [UInt8] { Array(value.utf8) }
+    }
+
+    let facets: CatalogueFilterFacets
+    @Binding var filters: CatalogueSearchFilters
+    @Environment(\.dismiss) private var dismiss
+    @State private var choiceQuery = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Valorile provin exact din catalogul activ. Câmpurile lipsă rămân indisponibile și nu sunt înlocuite.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(CatalogueFilterDimension.allCases, id: \.self) { dimension in
+                    filterSection(for: dimension)
+                }
+                if !filters.isEmpty {
+                    Section {
+                        Button("Șterge toate filtrele") {
+                            filters = CatalogueSearchFilters()
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("clear-catalogue-filters-sheet")
+                    }
+                }
+            }
+            .navigationTitle("Filtre catalog")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $choiceQuery, prompt: "Caută valori de filtru")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Gata") { dismiss() }
+                        .accessibilityIdentifier("close-catalogue-filters")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func filterSection(for dimension: CatalogueFilterDimension) -> some View {
+        let allValues = facets.values(for: dimension)
+        let visibleValues = facets.values(for: dimension, matching: choiceQuery)
+        Section {
+            if allValues.isEmpty {
+                Text("Nicio valoare disponibilă în catalog.")
+                    .foregroundStyle(.secondary)
+            } else if visibleValues.isEmpty {
+                Text("Nicio valoare nu corespunde căutării.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(visibleValues.map(Choice.init(value:))) { choice in
+                    filterChoiceRow(choice.value, for: dimension)
+                }
+            }
+        } header: {
+            Text(filterDimensionTitle(dimension))
+        }
+    }
+
+    private func filterChoiceRow(_ value: String, for dimension: CatalogueFilterDimension) -> some View {
+        let selected = filters.value(for: dimension).map { literalTextEquals($0, value) } == true
+        return Button {
+            var next = filters
+            next.set(selected ? nil : value, for: dimension)
+            filters = next
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(verbatim: value)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("catalogue-filter-\(dimension.rawValue)-\(value)")
+        .accessibilityHint(selected ? "Elimină acest filtru" : "Aplică acest filtru")
+    }
+
+    private func literalTextEquals(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
+    private func filterDimensionTitle(_ dimension: CatalogueFilterDimension) -> String {
+        switch dimension {
+        case .activeSubstance: return "Substanță activă (DCI)"
+        case .strength: return "Concentrație exactă"
+        case .form: return "Formă farmaceutică"
+        }
+    }
+}
 
 private struct InterMEDBackupDocument: FileDocument {
     static let readableContentTypes: [UTType] = [.json]

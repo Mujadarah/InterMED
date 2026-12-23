@@ -8,8 +8,10 @@ final class NativeReferenceState {
     private(set) var preferences = LocalPreferences()
     private(set) var snapshot: NativeCatalogueSnapshot?
     private(set) var results: CatalogueSearchResults?
+    private(set) var searchFilters = CatalogueSearchFilters()
     private(set) var isSearching = false
     @ObservationIgnored private var searchTask: Task<Void, Never>?
+    private var searchRequest: UInt64 = 0
     private(set) var canSavePreferences = false
     var showsPreferencesError = false
     private(set) var hasCatalogueGrant = false
@@ -303,20 +305,32 @@ final class NativeReferenceState {
         }
     }
 
+    func updateSearchFilters(_ filters: CatalogueSearchFilters, query: String) {
+        searchFilters = filters
+        search(query)
+    }
+
+    func clearSearchFilters(query: String) {
+        updateSearchFilters(CatalogueSearchFilters(), query: query)
+    }
+
     func search(_ query: String) {
         cancelSearch()
-        guard let snapshot, !CatalogueSearchIndex.normalize(query).isEmpty else { return }
+        searchRequest &+= 1
+        let request = searchRequest
+        let filters = searchFilters
+        guard let snapshot, !CatalogueSearchIndex.normalize(query).isEmpty || !filters.isEmpty else { return }
         isSearching = true
         searchTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(65)) }
             catch { return }
-            let worker = Task.detached(priority: .userInitiated) { snapshot.search(query) }
+            let worker = Task.detached(priority: .userInitiated) { snapshot.search(query, filters: filters) }
             let outcome = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
                 worker.cancel()
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.searchRequest == request else { return }
             self.results = outcome
             self.isSearching = false
         }
@@ -415,7 +429,8 @@ struct NativeMedicine: Identifiable, Sendable {
     var searchRecord: CatalogueSearchRecord {
         CatalogueSearchRecord(productID: id, commercialName: name,
                               searchText: [ingredient, manufacturer].compactMap { $0 },
-                              searchCodes: [cim, atc].compactMap { $0 })
+                              searchCodes: [cim, atc].compactMap { $0 },
+                              activeSubstance: ingredient, strength: strength, form: form)
     }
 }
 
@@ -442,8 +457,12 @@ struct NativeCatalogueSnapshot: Sendable {
         medicines = [:]
     }
 
-    func search(_ query: String) -> CatalogueSearchResults? {
-        approved?.search(query) ?? demoIndex?.search(query)
+    var filterFacets: CatalogueFilterFacets {
+        approved?.filterFacets ?? demoIndex?.filterFacets ?? CatalogueFilterFacets()
+    }
+
+    func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters()) -> CatalogueSearchResults? {
+        approved?.search(query, filters: filters) ?? demoIndex?.search(query, filters: filters)
     }
 
     func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
