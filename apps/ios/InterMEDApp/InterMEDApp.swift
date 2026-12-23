@@ -440,6 +440,7 @@ private struct InterMEDHome: View {
                 }
                 if !hasValidatedProductSpecificDocumentLink(medicine) {
                     genericNomenclatorReference(for: medicine)
+                    copyCIMReferenceAction(for: medicine)
                 }
             }
             Section("Sursă") {
@@ -465,6 +466,9 @@ private struct InterMEDHome: View {
                 .disabled(!catalogue.canSavePreferences)
                 .accessibilityIdentifier("toggle-medication-favorite")
             }
+        }
+        .onDisappear {
+            copiedCIMProductID = nil
         }
     }
 
@@ -496,6 +500,12 @@ private struct InterMEDHome: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("anmdmr-reference-connectivity")
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func copyCIMReferenceAction(for medicine: NativeMedicine) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             if let cim = medicine.cim, !cim.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
                     UIPasteboard.general.string = cim
@@ -507,6 +517,7 @@ private struct InterMEDHome: View {
                         Image(systemName: "doc.on.doc")
                     }
                 }
+                .buttonStyle(.borderless)
                 .accessibilityIdentifier("copy-medication-cim")
                 .accessibilityHint("Copiază identificatorul exact pentru căutare în Nomenclator.")
                 if copiedCIMProductID == medicine.id {

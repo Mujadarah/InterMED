@@ -84,12 +84,20 @@ jobs:
           # A specific simulator runs on the runner architecture. Xcode may
           # otherwise request an x86_64 app while building SwiftPM for arm64.
           architecture="$(uname -m)"
+          xcrun simctl boot "$simulator" >/dev/null 2>&1 || true
+          xcrun simctl bootstatus "$simulator" -b
+          printf %s "INTERMED-CLIPBOARD-SENTINEL" | xcrun simctl pbcopy "$simulator"
           xcodebuild -project InterMED.xcodeproj -scheme InterMED \
             -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
             -parallel-testing-enabled NO \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
             -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
             "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
+          clipboard="$(xcrun simctl pbpaste "$simulator")"
+          if [[ "$clipboard" != "FICT-CIM-003" ]]; then
+            printf 'Expected simulator clipboard FICT-CIM-003 after synthetic copy, got: %s\n' "$clipboard" >&2
+            exit 1
+          fi
       - name: Preserve synthetic simulator failure diagnostics
         if: failure() && steps.smoke.conclusion == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

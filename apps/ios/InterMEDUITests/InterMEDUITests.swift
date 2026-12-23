@@ -418,6 +418,20 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(selectedProduct.waitForExistence(timeout: 5))
+        selectedProduct.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(copy.exists)
+        XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
+        XCTAssertFalse(app.staticTexts["copy-medication-cim-confirmation"].exists)
     }
 
     @MainActor
