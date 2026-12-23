@@ -1,6 +1,10 @@
 #if DEBUG && targetEnvironment(simulator)
 import Foundation
 
+private enum RecoveryFixtureFailure: Error {
+    case invalidCountEncoding
+}
+
 extension NativeCatalogueRuntime {
     public static func recoveryFixture(directory: URL, failFirstDownload: Bool) throws -> Self {
         let publication = "2026-01-01T00:00:00Z"
@@ -12,12 +16,20 @@ extension NativeCatalogueRuntime {
         let review = "fixture-review"
         let coverage = "Fictional simulator data"
         let missing = ["status": "missing"]
+        let formID = "df\u{1f}fictional\u{1f}cache-recovery-form"
         var snapshot: [String: [[String: Any]]] = Dictionary(
             uniqueKeysWithValues: CatalogueSnapshotEnvelope.collections.map { ($0, []) })
+        snapshot["dosageForms"] = [[
+            "id": formID, "displayName": "Sirop fictiv de recuperare", "originalSourceText": "Sirop fictiv de recuperare",
+            "externalCode": missing, "sourceId": sourceID, "sourceRecordKey": "cache-recovery-form",
+            "datasetVersionId": generationID
+        ]]
         snapshot["products"] = [[
             "id": "mp\u{1f}fictional\u{1f}cache-recovery", "sourceId": sourceID, "sourceProductId": "cache-recovery",
-            "commercialName": "Fictivol Recovery", "cim": missing, "originalDciText": missing,
-            "strengthText": missing, "dosageFormId": missing, "route": missing,
+            "commercialName": "Fictivol Recovery", "cim": missing,
+            "originalDciText": ["status": "present", "value": "Recuperină"],
+            "strengthText": ["status": "present", "value": "10 mg/5 ml"],
+            "dosageFormId": ["status": "present", "value": formID], "route": missing,
             "atcCodeIds": [String](), "manufacturerIds": [String](), "regulatoryDocumentIds": [String](),
             "marketingAuthorizationHolderId": missing, "authorizationNumber": missing, "authorizationDate": missing,
             "authorizationStatus": missing, "presentationOrPackDescription": missing,
@@ -48,10 +60,14 @@ extension NativeCatalogueRuntime {
         snapshot["datasetVersions"]?[0]["checksum"] = fingerprint
         let bytes = try JSONSerialization.data(withJSONObject: snapshot, options: .sortedKeys)
         let checksum = appleCatalogueDigest(bytes)
+        let encodedCountsData = try JSONSerialization.data(withJSONObject: counts)
+        guard let encodedCounts = String(bytes: encodedCountsData, encoding: .utf8) else {
+            throw RecoveryFixtureFailure.invalidCountEncoding
+        }
         let row: [String: Any] = [
             "$id": "cache-recovery", "datasetVersionId": generationID, "dataset": "anmdmr", "version": version,
             "sourceIds": [sourceID], "schemaVersion": schema, "minimumClientVersion": "0.0.0",
-            "checksum": checksum, "recordCounts": String(decoding: try JSONSerialization.data(withJSONObject: counts), as: UTF8.self),
+            "checksum": checksum, "recordCounts": encodedCounts,
             "status": "published", "importedAt": publication, "publishedAt": publication, "coverage": coverage,
             "rightsApprovalReference": rights, "clinicalReviewReference": review
         ]

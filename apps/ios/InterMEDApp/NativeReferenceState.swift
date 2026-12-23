@@ -28,6 +28,7 @@ final class NativeReferenceState {
     private let runtime: NativeCatalogueRuntime?
     private let usesRecoveryFixture: Bool
     #if DEBUG && targetEnvironment(simulator)
+    private var sessionLifecycleFixtureActive = false
     private var damageFixtureSlotOnRefresh: URL?
     #endif
     private(set) var hasPrivateSession = false
@@ -54,6 +55,14 @@ final class NativeReferenceState {
         #endif
     }
 
+    private static var sessionLifecycleFixtureEnabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_SESSION_LIFECYCLE"] == "1"
+        #else
+        return false
+        #endif
+    }
+
     init() {
         let account = AppleCatalogueAccount()
         self.account = account
@@ -73,6 +82,14 @@ final class NativeReferenceState {
         }
         #endif
         usesRecoveryFixture = false
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.sessionLifecycleFixtureEnabled {
+            runtime = nil
+            sessionLifecycleFixtureActive = true
+            hasPrivateSession = true
+            return
+        }
+        #endif
         if Self.signInFixtureEnabled {
             self.runtime = nil
             return
@@ -103,7 +120,7 @@ final class NativeReferenceState {
             if sentCatalogueCodeAddress != nil { throw AppleCatalogueAccount.Failure.transport }
             return address
         }
-        if Self.signInFixtureEnabled {
+        if Self.signInFixtureEnabled || Self.sessionLifecycleFixtureEnabled {
             let email = address.trimmingCharacters(in: .whitespacesAndNewlines)
             guard email.hasSuffix("@example.invalid") else { throw AppleCatalogueAccount.Failure.invalidEmail }
             return email
@@ -124,8 +141,23 @@ final class NativeReferenceState {
     }
 
     func verifyCatalogueCode(_ code: String, query: String) async {
-        guard !Self.signInFixtureEnabled, canSignInForCatalogue, sentCatalogueCodeAddress != nil, !catalogueAuthBusy,
+        guard canSignInForCatalogue, sentCatalogueCodeAddress != nil, !catalogueAuthBusy,
               !catalogueIsUpdating, !hasPrivateSession else { return }
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.sessionLifecycleFixtureEnabled {
+            catalogueAuthBusy = true
+            defer { catalogueAuthBusy = false }
+            guard code == "123456" else {
+                showsCatalogueAuthError = true
+                return
+            }
+            sentCatalogueCodeAddress = nil
+            sessionLifecycleFixtureActive = true
+            hasPrivateSession = true
+            return
+        }
+        #endif
+        guard !Self.signInFixtureEnabled else { return }
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
         do {
@@ -141,14 +173,22 @@ final class NativeReferenceState {
         guard !Self.signInFixtureEnabled, !usesRecoveryFixture, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
         catalogueAuthBusy = true
         defer { catalogueAuthBusy = false }
+        #if DEBUG && targetEnvironment(simulator)
+        sessionLifecycleFixtureActive = false
+        #endif
         hasPrivateSession = false
         hasCatalogueGrant = false
         officialSnapshot = nil
-        if !isDemoSelected { snapshot = nil; cancelSearch() }
+        invalidateCatalogueSearchState()
+        if !isDemoSelected { snapshot = nil }
         sentCatalogueCodeAddress = nil
         didOpenOfficial = false
         do {
+            #if DEBUG && targetEnvironment(simulator)
+            if !Self.sessionLifecycleFixtureEnabled { try await account.signOutLocal() }
+            #else
             try await account.signOutLocal()
+            #endif
             try await runtime?.clearLocalCatalogue()
         } catch { showsCatalogueAuthError = true }
     }
@@ -244,7 +284,8 @@ final class NativeReferenceState {
         hasPrivateSession = await privateSessionIsActive
         if !hasCatalogueGrant {
             officialSnapshot = nil
-            if !isDemoSelected { snapshot = nil; cancelSearch() }
+            invalidateCatalogueSearchState()
+            if !isDemoSelected { snapshot = nil }
         }
     }
 
@@ -257,6 +298,9 @@ final class NativeReferenceState {
 
     private var privateSessionIsActive: Bool {
         get async {
+            #if DEBUG && targetEnvironment(simulator)
+            if Self.sessionLifecycleFixtureEnabled { return sessionLifecycleFixtureActive }
+            #endif
             if usesRecoveryFixture { return true }
             return await account.authorizedUntil != nil
         }
@@ -264,10 +308,14 @@ final class NativeReferenceState {
 
     func clearExpiredCatalogue() async {
         guard !Self.signInFixtureEnabled else { return }
+        let hadPrivateSession = hasPrivateSession
         hasPrivateSession = await privateSessionIsActive
-        guard let deadline = catalogueDeadline, deadline <= .now || !hasPrivateSession else { return }
+        let catalogueInvalidated = catalogueDeadline.map { $0 <= .now || !hasPrivateSession } == true
+        let sessionEnded = hadPrivateSession && !hasPrivateSession
+        guard catalogueInvalidated || sessionEnded else { return }
         officialSnapshot = nil
-        if !isDemoSelected { snapshot = nil; cancelSearch() }
+        invalidateCatalogueSearchState()
+        if !isDemoSelected { snapshot = nil }
         if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
     }
 
@@ -283,8 +331,13 @@ final class NativeReferenceState {
         guard Self.fixtureCatalogueEnabled else { return }
         #if DEBUG
         isDemoSelected = true
-        snapshot = ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1"
-            ? NativeCatalogueSnapshot.testTwins : NativeCatalogueSnapshot.demo
+        if ProcessInfo.processInfo.environment["INTERMED_TEST_TWIN_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.testTwins
+        } else if ProcessInfo.processInfo.environment["INTERMED_TEST_FILTER_SCALE_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.filterScale
+        } else {
+            snapshot = NativeCatalogueSnapshot.demo
+        }
         #endif
     }
 
@@ -336,7 +389,13 @@ final class NativeReferenceState {
         }
     }
 
+    private func invalidateCatalogueSearchState() {
+        searchFilters = CatalogueSearchFilters()
+        cancelSearch()
+    }
+
     private func cancelSearch() {
+        searchRequest &+= 1
         searchTask?.cancel()
         searchTask = nil
         results = nil
@@ -372,7 +431,7 @@ final class NativeReferenceState {
         isDemoSelected = false
         snapshot = nil
         officialSnapshot = nil
-        cancelSearch()
+        invalidateCatalogueSearchState()
         do {
             try await runtime?.clearLocalCatalogue()
             let empty = LocalPreferences()
@@ -489,6 +548,21 @@ struct NativeCatalogueSnapshot: Sendable {
     }
 
     #if DEBUG
+    static let filterScale: NativeCatalogueSnapshot? = {
+        let generated = (0..<160).map { index in
+            NativeMedicine(id: String(format: "demo-scale-%03d", index),
+                           name: String(format: "Scalvol %03d", index),
+                           ingredient: String(format: "Substanță fictivă %03d", index),
+                           strength: String(format: "%d unități fictive", index + 1),
+                           form: "Comprimat scalar demonstrativ",
+                           cim: nil, atc: nil, manufacturer: nil)
+        }
+        let compound = NativeMedicine(id: "demo-scale-compound", name: "Compus fictional",
+                                      ingredient: "Șirexină compusă", strength: "10 mg/5 ml",
+                                      form: "Sirop demonstrativ", cim: nil, atc: nil, manufacturer: nil)
+        return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv filtre", medicines: generated + [compound])
+    }()
+
     static let testTwins = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines:
         ["A", "B"].map { suffix in
             NativeMedicine(id: "test-twin-" + suffix, name: "Dublivol",

@@ -1099,15 +1099,9 @@ private struct InterMEDHome: View {
 
 
 private struct CatalogueFilterSheet: View {
-    private struct Choice: Identifiable {
-        let value: String
-        var id: [UInt8] { Array(value.utf8) }
-    }
-
     let facets: CatalogueFilterFacets
     @Binding var filters: CatalogueSearchFilters
     @Environment(\.dismiss) private var dismiss
-    @State private var choiceQuery = ""
 
     var body: some View {
         NavigationStack {
@@ -1117,8 +1111,16 @@ private struct CatalogueFilterSheet: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(CatalogueFilterDimension.allCases, id: \.self) { dimension in
-                    filterSection(for: dimension)
+                Section("Dimensiuni de filtrare") {
+                    ForEach(CatalogueFilterDimension.allCases, id: \.self) { dimension in
+                        NavigationLink {
+                            CatalogueFilterPicker(facets: facets, dimension: dimension, filters: $filters)
+                        } label: {
+                            filterOverviewRow(for: dimension)
+                        }
+                        .accessibilityIdentifier("catalogue-filter-open-\(dimension.rawValue)")
+                        .accessibilityValue(filters.value(for: dimension) ?? "Nicio valoare selectată")
+                    }
                 }
                 if !filters.isEmpty {
                     Section {
@@ -1132,7 +1134,6 @@ private struct CatalogueFilterSheet: View {
             }
             .navigationTitle("Filtre catalog")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $choiceQuery, prompt: "Caută valori de filtru")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Gata") { dismiss() }
@@ -1142,11 +1143,35 @@ private struct CatalogueFilterSheet: View {
         }
     }
 
-    @ViewBuilder
-    private func filterSection(for dimension: CatalogueFilterDimension) -> some View {
-        let allValues = facets.values(for: dimension)
-        let visibleValues = facets.values(for: dimension, matching: choiceQuery)
-        Section {
+    private func filterOverviewRow(for dimension: CatalogueFilterDimension) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(catalogueFilterDimensionTitle(dimension))
+            Text(verbatim: filters.value(for: dimension) ?? "Nicio valoare selectată")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 44)
+    }
+}
+
+private struct CatalogueFilterPicker: View {
+    private struct Choice: Identifiable {
+        let value: String
+        var id: [UInt8] { Array(value.utf8) }
+    }
+
+    let facets: CatalogueFilterFacets
+    let dimension: CatalogueFilterDimension
+    @Binding var filters: CatalogueSearchFilters
+    @Environment(\.dismiss) private var dismiss
+    @State private var choiceQuery = ""
+
+    var body: some View {
+        List {
+            let allValues = facets.values(for: dimension)
+            let visibleValues = facets.values(for: dimension, matching: choiceQuery)
             if allValues.isEmpty {
                 Text("Nicio valoare disponibilă în catalog.")
                     .foregroundStyle(.secondary)
@@ -1155,25 +1180,28 @@ private struct CatalogueFilterSheet: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(visibleValues.map(Choice.init(value:))) { choice in
-                    filterChoiceRow(choice.value, for: dimension)
+                    filterChoiceRow(choice.value)
                 }
             }
-        } header: {
-            Text(filterDimensionTitle(dimension))
         }
+        .navigationTitle(catalogueFilterDimensionTitle(dimension))
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $choiceQuery, prompt: "Caută valori de filtru")
     }
 
-    private func filterChoiceRow(_ value: String, for dimension: CatalogueFilterDimension) -> some View {
-        let selected = filters.value(for: dimension).map { literalTextEquals($0, value) } == true
+    private func filterChoiceRow(_ value: String) -> some View {
+        let selected = filters.value(for: dimension).map { catalogueLiteralTextEquals($0, value) } == true
         return Button {
             var next = filters
             next.set(selected ? nil : value, for: dimension)
             filters = next
+            dismiss()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(verbatim: value)
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if selected {
                     Image(systemName: "checkmark")
@@ -1188,18 +1216,19 @@ private struct CatalogueFilterSheet: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("catalogue-filter-\(dimension.rawValue)-\(value)")
         .accessibilityHint(selected ? "Elimină acest filtru" : "Aplică acest filtru")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
+}
 
-    private func literalTextEquals(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.utf8.elementsEqual(rhs.utf8)
-    }
+private func catalogueLiteralTextEquals(_ lhs: String, _ rhs: String) -> Bool {
+    lhs.utf8.elementsEqual(rhs.utf8)
+}
 
-    private func filterDimensionTitle(_ dimension: CatalogueFilterDimension) -> String {
-        switch dimension {
-        case .activeSubstance: return "Substanță activă (DCI)"
-        case .strength: return "Concentrație exactă"
-        case .form: return "Formă farmaceutică"
-        }
+private func catalogueFilterDimensionTitle(_ dimension: CatalogueFilterDimension) -> String {
+    switch dimension {
+    case .activeSubstance: return "Substanță activă (DCI)"
+    case .strength: return "Concentrație exactă"
+    case .form: return "Formă farmaceutică"
     }
 }
 
