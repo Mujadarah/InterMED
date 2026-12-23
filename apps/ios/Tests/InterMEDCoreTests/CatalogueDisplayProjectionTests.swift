@@ -22,6 +22,28 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         XCTAssertFalse(record.sourceName.isEmpty)
     }
 
+    func testProjectionFacetsFilterExactVerbatimSourceFields() throws {
+        var root = try readCatalogueFixture()
+        root["products"]?[0]["originalDciText"] = ["status": "present", "value": "Șirexină"]
+        root["products"]?[0]["strengthText"] = ["status": "present", "value": "10 mg"]
+        root["products"]?[1]["originalDciText"] = ["status": "present", "value": "Sirexina"]
+        root["products"]?[1]["strengthText"] = ["status": "present", "value": "10 mg/ml"]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+        let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+
+        XCTAssertEqual(projection.catalogueIndex.filterFacets.activeSubstances, ["Sirexina", "Șirexină"])
+        XCTAssertEqual(projection.catalogueIndex.filterFacets.strengths, ["10 mg", "10 mg/ml"])
+        XCTAssertEqual(projection.catalogueIndex.filterFacets.forms, ["fictional tablet iOS-Fixture-1"])
+        let filters = CatalogueSearchFilters(activeSubstance: "Șirexină", strength: "10 mg",
+                                             form: "fictional tablet iOS-Fixture-1")
+        let result = projection.catalogueIndex.search("ios-fixture", filters: filters)
+        XCTAssertEqual(result.total, 1)
+        XCTAssertEqual(result.matches.map(\.productID), [firstID])
+        XCTAssertEqual(projection.catalogueIndex.search("ios-fixture", filters: CatalogueSearchFilters(activeSubstance: "Absentă")).total, 0)
+    }
+
     func testUnknownAndMissingRemainSeparate() throws {
         var root = try readCatalogueFixture()
         root["products"]?[0]["strengthText"] = ["status": "unknown", "reason": "conflicting-values"]

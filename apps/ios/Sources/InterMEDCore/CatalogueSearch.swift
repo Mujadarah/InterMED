@@ -15,23 +15,147 @@ public struct CatalogueProductIdentity: Hashable, Sendable {
     }
 }
 
+public enum CatalogueFilterDimension: String, CaseIterable, Equatable, Sendable {
+    case activeSubstance, strength, form
+}
+
+public struct CatalogueFilterFacets: Equatable, Sendable {
+    public let activeSubstances: [String]
+    public let strengths: [String]
+    public let forms: [String]
+    let normalizedActiveSubstances: [String]
+    let normalizedStrengths: [String]
+    let normalizedForms: [String]
+
+    public init(activeSubstances: [String] = [], strengths: [String] = [], forms: [String] = []) {
+        self.init(activeSubstances: activeSubstances, strengths: strengths, forms: forms,
+                  normalizedActiveSubstances: activeSubstances.map(CatalogueSearchIndex.normalize),
+                  normalizedStrengths: strengths.map(CatalogueSearchIndex.normalize),
+                  normalizedForms: forms.map(CatalogueSearchIndex.normalize))
+    }
+
+    private init(activeSubstances: [String], strengths: [String], forms: [String],
+                 normalizedActiveSubstances: [String], normalizedStrengths: [String], normalizedForms: [String]) {
+        self.activeSubstances = activeSubstances
+        self.strengths = strengths
+        self.forms = forms
+        self.normalizedActiveSubstances = normalizedActiveSubstances
+        self.normalizedStrengths = normalizedStrengths
+        self.normalizedForms = normalizedForms
+    }
+
+    static func prenormalized(activeSubstances: [(value: String, sortKey: String)],
+                              strengths: [(value: String, sortKey: String)],
+                              forms: [(value: String, sortKey: String)]) -> CatalogueFilterFacets {
+        CatalogueFilterFacets(
+            activeSubstances: activeSubstances.map { $0.value },
+            strengths: strengths.map { $0.value },
+            forms: forms.map { $0.value },
+            normalizedActiveSubstances: activeSubstances.map { $0.sortKey },
+            normalizedStrengths: strengths.map { $0.sortKey },
+            normalizedForms: forms.map { $0.sortKey }
+        )
+    }
+
+    public func values(for dimension: CatalogueFilterDimension) -> [String] {
+        switch dimension {
+        case .activeSubstance: return activeSubstances
+        case .strength: return strengths
+        case .form: return forms
+        }
+    }
+
+    public func values(for dimension: CatalogueFilterDimension, matching query: String) -> [String] {
+        let values = values(for: dimension)
+        let query = CatalogueSearchIndex.normalize(query)
+        guard !query.isEmpty else { return values }
+        return zip(values, normalizedValues(for: dimension)).compactMap { value, normalized in
+            normalized.range(of: query, options: .literal) == nil ? nil : value
+        }
+    }
+
+    private func normalizedValues(for dimension: CatalogueFilterDimension) -> [String] {
+        switch dimension {
+        case .activeSubstance: return normalizedActiveSubstances
+        case .strength: return normalizedStrengths
+        case .form: return normalizedForms
+        }
+    }
+}
+
+public struct CatalogueSearchFilters: Equatable, Sendable {
+    public private(set) var activeSubstance: String?
+    public private(set) var strength: String?
+    public private(set) var form: String?
+
+    public init(activeSubstance: String? = nil, strength: String? = nil, form: String? = nil) {
+        self.activeSubstance = Self.usable(activeSubstance)
+        self.strength = Self.usable(strength)
+        self.form = Self.usable(form)
+    }
+
+    public var isEmpty: Bool { activeSubstance == nil && strength == nil && form == nil }
+    public var activeCount: Int { [activeSubstance, strength, form].compactMap { $0 }.count }
+
+    public func value(for dimension: CatalogueFilterDimension) -> String? {
+        switch dimension {
+        case .activeSubstance: return activeSubstance
+        case .strength: return strength
+        case .form: return form
+        }
+    }
+
+    public mutating func set(_ value: String?, for dimension: CatalogueFilterDimension) {
+        switch dimension {
+        case .activeSubstance: activeSubstance = Self.usable(value)
+        case .strength: strength = Self.usable(value)
+        case .form: form = Self.usable(value)
+        }
+    }
+
+    public func missingSelections(in facets: CatalogueFilterFacets) -> [CatalogueFilterDimension] {
+        CatalogueFilterDimension.allCases.filter { dimension in
+            guard let selected = value(for: dimension) else { return false }
+            return !facets.values(for: dimension).contains { CatalogueLiteralText.equals($0, selected) }
+        }
+    }
+
+    private static func usable(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+}
+
+enum CatalogueLiteralText {
+    static func equals(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
+    }
+}
+
 /// A display-safe search projection. Never send queries or source records to a server.
 public struct CatalogueSearchRecord: Sendable {
     public let productID: String
     public let commercialName: String
     public let searchText: [String]
     public let searchCodes: [String]
+    public let activeSubstance: String?
+    public let strength: String?
+    public let form: String?
 
-    public init(productID: String, commercialName: String, searchText: [String] = [], searchCodes: [String] = []) {
+    public init(productID: String, commercialName: String, searchText: [String] = [], searchCodes: [String] = [],
+                activeSubstance: String? = nil, strength: String? = nil, form: String? = nil) {
         self.productID = productID
         self.commercialName = commercialName
         self.searchText = searchText
         self.searchCodes = searchCodes
+        self.activeSubstance = activeSubstance
+        self.strength = strength
+        self.form = form
     }
 }
 
 public enum CatalogueMatchRank: Int, Sendable {
-    case exact, prefix, partial
+    case exact, prefix, partial, unranked
 }
 
 public struct CatalogueSearchMatch: Sendable {
@@ -58,6 +182,19 @@ public struct CatalogueSearchIndex: Sendable {
         let sortKey: String
         let text: [String]
         let codes: [String]
+        let activeSubstance: String?
+        let strength: String?
+        let form: String?
+
+        func matches(_ filters: CatalogueSearchFilters) -> Bool {
+            if let expected = filters.activeSubstance,
+               activeSubstance.map({ CatalogueLiteralText.equals($0, expected) }) != true { return false }
+            if let expected = filters.strength,
+               strength.map({ CatalogueLiteralText.equals($0, expected) }) != true { return false }
+            if let expected = filters.form,
+               form.map({ CatalogueLiteralText.equals($0, expected) }) != true { return false }
+            return true
+        }
 
         func rank(for query: String) -> CatalogueMatchRank? {
             var rank: CatalogueMatchRank?
@@ -75,11 +212,23 @@ public struct CatalogueSearchIndex: Sendable {
         }
     }
 
+    private struct LiteralKey: Hashable {
+        let bytes: [UInt8]
+
+        init(_ value: String) { bytes = Array(value.utf8) }
+    }
+
+    public let filterFacets: CatalogueFilterFacets
     private let entries: [Entry]
 
     public init(_ records: [CatalogueSearchRecord]) throws {
+        filterFacets = CatalogueFilterFacets.prenormalized(
+            activeSubstances: Self.sortedUniqueFacetEntries(records.compactMap(\.activeSubstance)),
+            strengths: Self.sortedUniqueFacetEntries(records.compactMap(\.strength)),
+            forms: Self.sortedUniqueFacetEntries(records.compactMap(\.form))
+        )
         var ids = Set<CatalogueProductIdentity>()
-        let records = try records.map { record in
+        let entriesInput = try records.map { record in
             guard !record.productID.isEmpty, !Self.normalize(record.commercialName).isEmpty else {
                 throw CatalogueSearchError.invalidIdentity
             }
@@ -89,11 +238,14 @@ public struct CatalogueSearchIndex: Sendable {
                 name: record.commercialName,
                 sortKey: Self.normalize(record.commercialName),
                 text: Self.uniqueTerms([record.commercialName] + record.searchText),
-                codes: Self.uniqueTerms(record.searchCodes)
+                codes: Self.uniqueTerms(record.searchCodes),
+                activeSubstance: Self.usableFacetValue(record.activeSubstance),
+                strength: Self.usableFacetValue(record.strength),
+                form: Self.usableFacetValue(record.form)
             )
         }
         // Match the web client's JavaScript lexicographic UTF-16 ordering.
-        entries = records.sorted {
+        entries = entriesInput.sorted {
             if !$0.sortKey.utf16.elementsEqual($1.sortKey.utf16) {
                 return $0.sortKey.utf16.lexicographicallyPrecedes($1.sortKey.utf16)
             }
@@ -102,21 +254,34 @@ public struct CatalogueSearchIndex: Sendable {
     }
 
     /// Keep a bounded visible list while counting every matching candidate.
-    public func search(_ query: String, limit: Int = 50) -> CatalogueSearchResults {
+    public func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters(),
+                       limit: Int = 50) -> CatalogueSearchResults {
         let query = Self.normalize(query)
-        guard !query.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
+        guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
         let limit = min(50, max(0, limit))
         var buckets: [[CatalogueSearchMatch]] = [[], [], []]
+        var unrankedMatches: [CatalogueSearchMatch] = []
         var total = 0
         for (index, entry) in entries.enumerated() {
             if index.isMultiple(of: 64), Task.isCancelled {
                 return CatalogueSearchResults(matches: [], total: 0)
+            }
+            guard entry.matches(filters) else { continue }
+            if query.isEmpty {
+                total += 1
+                if unrankedMatches.count < limit {
+                    unrankedMatches.append(.init(productID: entry.id, commercialName: entry.name, rank: .unranked))
+                }
+                continue
             }
             guard let rank = entry.rank(for: query) else { continue }
             total += 1
             if buckets[rank.rawValue].count < limit {
                 buckets[rank.rawValue].append(.init(productID: entry.id, commercialName: entry.name, rank: rank))
             }
+        }
+        if query.isEmpty {
+            return CatalogueSearchResults(matches: unrankedMatches, total: total)
         }
         return CatalogueSearchResults(matches: Array(buckets.joined().prefix(limit)), total: total)
     }
@@ -135,6 +300,22 @@ public struct CatalogueSearchIndex: Sendable {
             })
             .map { String(String.UnicodeScalarView($0)) }
             .joined(separator: " ")
+    }
+
+    private static func sortedUniqueFacetEntries(_ values: [String]) -> [(value: String, sortKey: String)] {
+        var seen = Set<LiteralKey>()
+        let unique = values.compactMap(usableFacetValue).filter { seen.insert(LiteralKey($0)).inserted }
+        return unique.map { (value: $0, sortKey: normalize($0)) }.sorted {
+            if !$0.sortKey.utf16.elementsEqual($1.sortKey.utf16) {
+                return $0.sortKey.utf16.lexicographicallyPrecedes($1.sortKey.utf16)
+            }
+            return $0.value.utf16.lexicographicallyPrecedes($1.value.utf16)
+        }
+    }
+
+    private static func usableFacetValue(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
     }
 
     private static func uniqueTerms(_ values: [String]) -> [String] {

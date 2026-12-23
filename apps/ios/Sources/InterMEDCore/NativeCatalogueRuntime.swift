@@ -7,7 +7,7 @@ func appleCatalogueDigest(_ data: Data) -> String {
     let hex = SHA256.hash(data: data).flatMap { byte in
         [digits[Int(byte >> 4)], digits[Int(byte & 0x0f)]]
     }
-    return "sha256:" + String(decoding: hex, as: UTF8.self)
+    return "sha256:" + (String(bytes: hex, encoding: .utf8) ?? "")
 }
 
 public enum NativeCatalogueLoadStage: Equatable, Sendable {
@@ -34,9 +34,18 @@ public struct NativeApprovedCatalogue: Sendable {
         self.display = display
     }
 
+    public var filterFacets: CatalogueFilterFacets {
+        guard clock() < validUntil else { return CatalogueFilterFacets() }
+        return display.catalogueIndex.filterFacets
+    }
+
     public func search(_ query: String) -> CatalogueSearchResults {
+        search(query, filters: CatalogueSearchFilters())
+    }
+
+    public func search(_ query: String, filters: CatalogueSearchFilters) -> CatalogueSearchResults {
         guard clock() < validUntil else { return CatalogueSearchResults(matches: [], total: 0) }
-        return display.catalogueIndex.search(query)
+        return display.catalogueIndex.search(query, filters: filters)
     }
 
     public func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
