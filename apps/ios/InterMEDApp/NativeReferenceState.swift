@@ -584,12 +584,30 @@ struct NativeCatalogueSnapshot: Sendable {
                            ] : [],
                            regulatoryDocuments: suffix == "A" ? [
                             .init(id: "test-document-A", type: "PIL", title: .present("Prospect fictiv"),
-                                  language: .present("ro"), version: .missing, publishedAt: .missing,
-                                  retrievedAt: .missing, lastCheckedAt: "2026-01-02T12:00:00Z",
+                                  language: .present("ro"), version: .present("fictiv-2026-01"),
+                                  publishedAt: .present("2026-01-01"), retrievedAt: .missing,
+                                  lastCheckedAt: "2026-01-02T12:00:00Z",
                                   sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
                                   cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
                            ] : [])
-        }
+        } + [
+            NativeMedicine(id: "test-rcp-only", name: "RCPFictiv",
+                           ingredient: "RCPFictivină", strength: "5 unități fictive",
+                           form: "Soluție demonstrativă", cim: nil, atc: nil,
+                           manufacturer: "Producător fictiv RCP", sourceRecord: "FICT-RCP",
+                           regulatoryDocuments: [
+                            .init(id: "test-document-rcp-only", type: "RCP", title: .present("RCP fictiv"),
+                                  language: .present("ro"), version: .present("fictiv-rcp-2026-01"),
+                                  publishedAt: .present("2026-01-03"), retrievedAt: .missing,
+                                  lastCheckedAt: "2026-01-04T12:00:00Z",
+                                  sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
+                           ]),
+            NativeMedicine(id: "test-invalid-cim", name: "Plusvol",
+                           ingredient: "Plusvolină", strength: "7 unități fictive",
+                           form: "Comprimat demonstrativ", cim: "FICT+CIM+004", atc: nil,
+                           manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS")
+        ]
     )
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [

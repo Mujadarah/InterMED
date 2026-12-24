@@ -147,6 +147,28 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         }
     }
 
+    func testDocumentURLsRemainInactiveAndBypassFormsStayInvalid() throws {
+        let cases: [(String, CatalogueRegulatoryDocumentDetail.LinkState)] = [
+            ("https://nomenclator.anm.ro/medicamente", .notEnabled),
+            ("https://foreign.example/fictional.pdf", .notEnabled),
+            ("http://www.anm.ro/_/_RCP/fictional.pdf", .notEnabled),
+            ("file:///fictional.pdf", .invalid),
+            ("javascript:fictional", .invalid),
+            ("https://user@nomenclator.anm.ro/fictional.pdf", .invalid),
+            ("https://user:password@nomenclator.anm.ro/fictional.pdf", .invalid),
+            ("https://nomenclator.anm.ro/fictional document.pdf", .invalid)
+        ]
+        for (url, expected) in cases {
+            var root = try readCatalogueFixture()
+            root["regulatoryDocuments"]?[0]["url"] = url
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+            let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.linkState, expected, url)
+        }
+    }
+
     private func readCatalogueFixture() throws -> [String: [[String: Any]]] {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
