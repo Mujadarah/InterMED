@@ -1114,19 +1114,19 @@ final class InterMEDUITests: XCTestCase {
             for _ in 0..<3 where !manufacturer.exists { app.swipeUp() }
             XCTAssertTrue(manufacturer.exists, "The selected row must open its own product.")
             if suffix == "A" {
-                let composition = app.descendants(matching: .any)["composition-test-composition-A"].firstMatch
-                for _ in 0..<4 where !composition.isHittable { app.swipeUp() }
-                XCTAssertTrue(composition.exists)
-                XCTAssertTrue(composition.label.contains("1,000 mg"), composition.label)
-                XCTAssertTrue(composition.label.contains("Asociere neconfirmată"), composition.label)
-                XCTAssertFalse(composition.label.contains("DCI candidat nesigur"), composition.label)
-
                 let document = app.descendants(matching: .any)["regulatory-document-test-document-A"].firstMatch
                 for _ in 0..<5 where !document.exists { app.swipeUp() }
                 XCTAssertTrue(document.exists)
                 XCTAssertTrue(document.label.contains("Prospect fictiv"), document.label)
                 XCTAssertTrue(document.label.contains("Deschiderea linkului nu este activată"), document.label)
                 XCTAssertFalse(app.links["regulatory-document-test-document-A"].exists)
+
+                let composition = app.descendants(matching: .any)["composition-test-composition-A"].firstMatch
+                for _ in 0..<4 where !composition.isHittable { app.swipeUp() }
+                XCTAssertTrue(composition.exists)
+                XCTAssertTrue(composition.label.contains("1,000 mg"), composition.label)
+                XCTAssertTrue(composition.label.contains("Asociere neconfirmată"), composition.label)
+                XCTAssertFalse(composition.label.contains("DCI candidat nesigur"), composition.label)
             } else {
                 let rcp = app.descendants(matching: .any)["official-document-rcp"].firstMatch
                 let pil = app.descendants(matching: .any)["official-document-pil"].firstMatch
