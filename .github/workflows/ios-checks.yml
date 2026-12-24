@@ -18,7 +18,7 @@ jobs:
     name: Swift core, unsigned build and iPhone smoke
     runs-on: macos-26
     # Leave room to save diagnostics after the full simulator suite.
-    timeout-minutes: 35
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apps/ios
