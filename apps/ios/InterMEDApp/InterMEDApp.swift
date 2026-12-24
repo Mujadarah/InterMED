@@ -16,7 +16,7 @@ struct InterMEDApp: App {
 @MainActor
 private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
-    private static let anmdmrNomenclatorURL = "https://nomenclator.anm.ro/medicamente"
+    private static let anmdmrNomenclatorURL = OfficialCatalogueSearch.anmdmrNomenclatorURL
 
     private struct PendingBackupRestore {
         let filename: String
@@ -658,27 +658,6 @@ private struct InterMEDHome: View {
         return value
     }
 
-    private func exactSearchableCIM(for medicine: NativeMedicine) -> String? {
-        guard let cim = medicine.cim,
-              !cim.isEmpty,
-              cim == cim.trimmingCharacters(in: .whitespacesAndNewlines),
-              !cim.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains)
-        else { return nil }
-        return cim
-    }
-
-    private func anmdmrCIMSearchURL(for cim: String) -> URL? {
-        guard var components = URLComponents(string: Self.anmdmrNomenclatorURL) else { return nil }
-        components.queryItems = [URLQueryItem(name: "cim", value: cim)]
-        guard components.scheme?.lowercased() == "https",
-              components.host == "nomenclator.anm.ro",
-              components.user == nil,
-              components.password == nil,
-              let url = components.url
-        else { return nil }
-        return url
-    }
-
     private func genericNomenclatorReference(for medicine: NativeMedicine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Căutare oficială ANMDMR după CIM", systemImage: "magnifyingglass")
@@ -687,7 +666,7 @@ private struct InterMEDHome: View {
             Text(verbatim: "Produs selectat: " + exactProductReferenceSummary(for: medicine))
                 .font(.footnote)
                 .accessibilityIdentifier("anmdmr-reference-product-identity")
-            if let cim = exactSearchableCIM(for: medicine), let searchURL = anmdmrCIMSearchURL(for: cim) {
+            if let cim = medicine.cim, let searchURL = OfficialCatalogueSearch.anmdmrCIMSearchURL(cim: cim) {
                 Text("Rezultatul este o listă oficială de catalog filtrată după CIM; nu este un RCP sau un prospect direct pentru produsul selectat.")
                     .font(.footnote)
                     .accessibilityIdentifier("anmdmr-reference-not-product-document")

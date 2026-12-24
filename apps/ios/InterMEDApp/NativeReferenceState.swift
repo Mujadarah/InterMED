@@ -602,7 +602,11 @@ struct NativeCatalogueSnapshot: Sendable {
                                   lastCheckedAt: "2026-01-04T12:00:00Z",
                                   sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
                                   cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
-                           ])
+                           ]),
+            NativeMedicine(id: "test-invalid-cim", name: "Plusvol",
+                           ingredient: "Plusvolină", strength: "7 unități fictive",
+                           form: "Comprimat demonstrativ", cim: "FICT+CIM+004", atc: nil,
+                           manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS")
         ]
     )
 

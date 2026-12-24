@@ -551,6 +551,45 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("plusvol")
+        let row = app.buttons["catalogue-product-test-invalid-cim"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let identity = app.staticTexts["anmdmr-reference-product-identity"]
+        let invalid = app.staticTexts["anmdmr-reference-cim-invalid"]
+        let copy = app.buttons["copy-medication-cim"]
+        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(identity.exists)
+        XCTAssertTrue(identity.label.contains("FICT+CIM+004"), identity.label)
+        XCTAssertTrue(invalid.exists)
+        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertEqual(app.staticTexts["anmdmr-nomenclator-url"].label, "https://nomenclator.anm.ro/medicamente")
+        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+        XCTAssertFalse(app.staticTexts["anmdmr-cim-search-url"].exists)
+        XCTAssertTrue(copy.exists)
+        XCTAssertEqual(copy.label, "Copiază CIM FICT+CIM+004")
+        XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+    }
+
+    @MainActor
     private func openDemoCatalogueFromSettings(_ app: XCUIApplication) {
         let openDemo = app.buttons["open-demo-catalogue"]
         for _ in 0..<4 where !openDemo.isHittable { app.swipeUp() }
