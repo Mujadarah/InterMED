@@ -528,6 +528,7 @@ private struct InterMEDHome: View {
                         .font(.footnote)
                 }
             }
+            officialDocumentsSection(medicine)
             Section("Compoziție") {
                 if medicine.linkedIngredients.isEmpty {
                     Text("Catalogul nu oferă înregistrări de compoziție asociate acestui produs.")
@@ -546,21 +547,6 @@ private struct InterMEDHome: View {
                 Text("Date de referință din catalog, nu o verificare a autorizației curente.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-            }
-            Section("Documente de reglementare") {
-                if medicine.regulatoryDocuments.isEmpty {
-                    Text("Catalogul nu oferă documente specifice verificate pentru produsul selectat.")
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("regulatory-documents-empty")
-                } else {
-                    ForEach(medicine.regulatoryDocuments, id: \.identity) { document in
-                        regulatoryDocumentRow(document)
-                    }
-                }
-                if !hasValidatedProductSpecificDocumentLink(medicine) {
-                    genericNomenclatorReference(for: medicine)
-                    copyCIMReferenceAction(for: medicine)
-                }
             }
             Section("Sursă") {
                 detailValue("Catalog", catalogue.snapshot?.version)
@@ -591,31 +577,165 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func hasValidatedProductSpecificDocumentLink(_ medicine: NativeMedicine) -> Bool {
-        // `.notEnabled` means the source URL passed validation; rights still do not activate it.
-        medicine.regulatoryDocuments.contains { $0.linkState == .notEnabled }
+    private func officialDocumentsSection(_ medicine: NativeMedicine) -> some View {
+        let professionalDocuments = medicine.regulatoryDocuments.filter { ["RCP", "SmPC"].contains($0.type) }
+        let patientDocuments = medicine.regulatoryDocuments.filter { $0.type == "PIL" }
+        let otherDocuments = medicine.regulatoryDocuments.filter { !["RCP", "SmPC", "PIL"].contains($0.type) }
+        return Section("Documente oficiale") {
+            officialDocumentTypeRows(
+                title: "RCP / SmPC",
+                systemImage: "doc.text",
+                documents: professionalDocuments,
+                missing: "Catalogul nu oferă un RCP verificat pentru produsul selectat.",
+                identifier: "official-document-rcp"
+            )
+            officialDocumentTypeRows(
+                title: "Prospect (PIL)",
+                systemImage: "person",
+                documents: patientDocuments,
+                missing: "Catalogul nu oferă un prospect verificat pentru produsul selectat.",
+                identifier: "official-document-pil"
+            )
+            if !otherDocuments.isEmpty {
+                officialDocumentTypeRows(
+                    title: "Alte documente de reglementare",
+                    systemImage: "doc",
+                    documents: otherDocuments,
+                    missing: "Catalogul nu oferă alte documente verificate pentru produsul selectat.",
+                    identifier: "official-document-other"
+                )
+            }
+            genericNomenclatorReference(for: medicine)
+            copyCIMReferenceAction(for: medicine)
+        }
+    }
+
+    @ViewBuilder
+    private func officialDocumentTypeRows(
+        title: LocalizedStringKey,
+        systemImage: String,
+        documents: [CatalogueRegulatoryDocumentDetail],
+        missing: LocalizedStringKey,
+        identifier: String
+    ) -> some View {
+        if documents.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: systemImage)
+                    .font(.headline)
+                Text(missing)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(identifier)
+        } else {
+            Label(title, systemImage: systemImage)
+                .font(.headline)
+                .accessibilityIdentifier(identifier)
+            if documents.count > 1 {
+                Text("Sursa listează mai multe documente de acest tip. Niciunul nu este selectat automat.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(documents, id: \.identity) { document in
+                regulatoryDocumentRow(document)
+            }
+        }
+    }
+
+    private func exactProductReferenceSummary(for medicine: NativeMedicine) -> String {
+        var values = [medicine.name]
+        if let strength = nonEmpty(medicine.strength) { values.append(strength) }
+        if let form = nonEmpty(medicine.form) { values.append(form) }
+        if let pack = medicine.fieldState["pack"]?.value, let value = nonEmpty(pack) { values.append(value) }
+        if let cim = nonEmpty(medicine.cim) { values.append("CIM " + cim) }
+        return values.joined(separator: " · ")
+    }
+
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+
+    private func exactSearchableCIM(for medicine: NativeMedicine) -> String? {
+        guard let cim = medicine.cim,
+              !cim.isEmpty,
+              cim == cim.trimmingCharacters(in: .whitespacesAndNewlines),
+              !cim.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains)
+        else { return nil }
+        return cim
+    }
+
+    private func anmdmrCIMSearchURL(for cim: String) -> URL? {
+        guard var components = URLComponents(string: Self.anmdmrNomenclatorURL) else { return nil }
+        components.queryItems = [URLQueryItem(name: "cim", value: cim)]
+        guard components.scheme?.lowercased() == "https",
+              components.host == "nomenclator.anm.ro",
+              components.user == nil,
+              components.password == nil,
+              let url = components.url
+        else { return nil }
+        return url
     }
 
     private func genericNomenclatorReference(for medicine: NativeMedicine) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Referință oficială generică ANMDMR", systemImage: "link")
+            Label("Căutare oficială ANMDMR după CIM", systemImage: "magnifyingglass")
                 .font(.headline)
                 .accessibilityIdentifier("generic-anmdmr-reference")
-            Text("Referința este generală, nu un RCP sau un prospect specific pentru produsul selectat.")
+            Text(verbatim: "Produs selectat: " + exactProductReferenceSummary(for: medicine))
                 .font(.footnote)
-            if let url = URL(string: Self.anmdmrNomenclatorURL) {
-                Link("Deschide Nomenclatorul ANMDMR", destination: url)
-                    .accessibilityIdentifier("anmdmr-nomenclator-reference")
-            } else {
-                Text("Referința externă nu poate fi construită în această versiune.")
+                .accessibilityIdentifier("anmdmr-reference-product-identity")
+            if let cim = exactSearchableCIM(for: medicine), let searchURL = anmdmrCIMSearchURL(for: cim) {
+                Text("Rezultatul este o listă oficială de catalog filtrată după CIM; nu este un RCP sau un prospect direct pentru produsul selectat.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("anmdmr-reference-not-product-document")
+                Text(verbatim: "Pot apărea mai multe rezultate; deschide documente numai pentru rândul cu CIM exact \(cim) și aceeași denumire, concentrație și formă.")
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
+                Text("Poți copia identificatorul CIM exact pentru formularul oficial sau poți deschide căutarea filtrată în browser.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("anmdmr-reference-copy-instruction")
+                Link(destination: searchURL) {
+                    Text(verbatim: "Caută CIM \(cim) în Nomenclatorul ANMDMR")
+                }
+                .accessibilityIdentifier("anmdmr-cim-search-link")
+                Text(verbatim: searchURL.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("anmdmr-cim-search-url")
+            } else {
+                if medicine.cim == nil {
+                    Text("CIM indisponibil; nu poate fi construită o căutare oficială filtrată exact pentru acest produs.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("anmdmr-reference-cim-missing")
+                } else {
+                    Text("CIM-ul furnizat nu are o formă sigură pentru navigare directă; folosește formularul oficial.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("anmdmr-reference-cim-invalid")
+                }
+                Text("Formularul oficial afișează rezultate de catalog; nu este un RCP sau un prospect direct pentru produsul selectat.")
+                    .font(.footnote)
+                    .accessibilityIdentifier("anmdmr-reference-not-product-document")
+                if let url = URL(string: Self.anmdmrNomenclatorURL) {
+                    Link("Deschide Nomenclatorul ANMDMR", destination: url)
+                        .accessibilityIdentifier("anmdmr-nomenclator-reference")
+                } else {
+                    Text("Referința externă nu poate fi construită în această versiune.")
+                        .foregroundStyle(.secondary)
+                }
+                Text(verbatim: Self.anmdmrNomenclatorURL)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("anmdmr-nomenclator-url")
             }
-            Text(verbatim: Self.anmdmrNomenclatorURL)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .textSelection(.enabled)
-                .accessibilityIdentifier("anmdmr-nomenclator-url")
-            Text("Link extern; necesită conectivitate. Nu este descărcat pentru utilizare offline.")
+            Text("Link extern; necesită conectivitate. Documentele nu sunt descărcate pentru utilizare offline.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("anmdmr-reference-connectivity")

@@ -405,12 +405,36 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Șirex 40")
 
-        let reference = app.descendants(matching: .any)["anmdmr-nomenclator-reference"].firstMatch
+        let rcp = app.descendants(matching: .any)["official-document-rcp"].firstMatch
+        let pil = app.descendants(matching: .any)["official-document-pil"].firstMatch
+        let identity = app.staticTexts["anmdmr-reference-product-identity"]
+        let notDirect = app.staticTexts["anmdmr-reference-not-product-document"]
+        for _ in 0..<5 where !identity.exists { app.swipeUp() }
+        XCTAssertTrue(rcp.exists)
+        XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
+        XCTAssertTrue(rcp.label.contains("nu oferă"), rcp.label)
+        XCTAssertTrue(pil.exists)
+        XCTAssertTrue(pil.label.contains("Prospect"), pil.label)
+        XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
+        XCTAssertTrue(identity.exists)
+        XCTAssertTrue(identity.label.contains("Șirex 40"), identity.label)
+        XCTAssertTrue(identity.label.contains("40 unități fictive"), identity.label)
+        XCTAssertTrue(identity.label.contains("Capsulă demonstrativă"), identity.label)
+        XCTAssertTrue(identity.label.contains("FICT-CIM-003"), identity.label)
+        XCTAssertFalse(identity.label.contains("Șirex 20"), identity.label)
+        XCTAssertFalse(identity.label.contains("FICT-CIM-002"), identity.label)
+        XCTAssertTrue(notDirect.exists)
+        XCTAssertTrue(notDirect.label.contains("nu este un RCP sau un prospect direct"), notDirect.label)
+
+        let directSearch = app.links["anmdmr-cim-search-link"]
+        let directSearchURL = app.staticTexts["anmdmr-cim-search-url"]
         let copy = app.buttons["copy-medication-cim"]
         for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
-        XCTAssertTrue(reference.exists)
-        XCTAssertTrue(reference.label.contains("Deschide Nomenclatorul ANMDMR"), reference.label)
-        XCTAssertEqual(app.staticTexts["anmdmr-nomenclator-url"].label, "https://nomenclator.anm.ro/medicamente")
+        XCTAssertTrue(directSearch.exists)
+        XCTAssertEqual(directSearchURL.label, "https://nomenclator.anm.ro/medicamente?cim=FICT-CIM-003")
+        XCTAssertFalse(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertTrue(directSearch.label.contains("Nomenclatorul ANMDMR"), directSearch.label)
+        XCTAssertFalse(app.staticTexts["anmdmr-nomenclator-url"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
@@ -432,6 +456,98 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
         XCTAssertFalse(app.staticTexts["copy-medication-cim-confirmation"].exists)
+    }
+
+    @MainActor
+    func testMedicationDetailSeparatesOfficialDocumentTypesAndKeepsCIMFallback() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("dublivol")
+
+        let twinA = app.buttons["catalogue-product-test-twin-A"]
+        XCTAssertTrue(twinA.waitForExistence(timeout: 5))
+        twinA.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        let rcp = app.descendants(matching: .any)["official-document-rcp"].firstMatch
+        let pil = app.descendants(matching: .any)["official-document-pil"].firstMatch
+        let document = app.descendants(matching: .any)["regulatory-document-test-document-A"].firstMatch
+        let fallback = app.descendants(matching: .any)["generic-anmdmr-reference"].firstMatch
+        let notDirect = app.staticTexts["anmdmr-reference-not-product-document"]
+        for _ in 0..<5 where !document.exists { app.swipeUp() }
+        XCTAssertTrue(rcp.exists)
+        XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
+        XCTAssertTrue(rcp.label.contains("nu oferă"), rcp.label)
+        XCTAssertTrue(pil.exists)
+        XCTAssertTrue(pil.label.contains("Prospect"), pil.label)
+        XCTAssertTrue(document.exists)
+        XCTAssertTrue(document.label.contains("Prospect fictiv"), document.label)
+        XCTAssertTrue(document.label.contains("fictiv-2026-01"), document.label)
+        XCTAssertTrue(document.label.contains("2026-01-01"), document.label)
+        XCTAssertTrue(document.label.contains("Sursă fictivă"), document.label)
+        XCTAssertTrue(document.label.contains("fictiv-1"), document.label)
+        XCTAssertTrue(document.label.contains("2026-01-02T12:00:00Z"), document.label)
+        XCTAssertTrue(document.label.contains("Deschiderea linkului nu este activată"), document.label)
+        XCTAssertFalse(app.links["regulatory-document-test-document-A"].exists)
+        for _ in 0..<4 where !fallback.exists { app.swipeUp() }
+        XCTAssertTrue(fallback.exists)
+        XCTAssertTrue(notDirect.exists)
+        XCTAssertTrue(notDirect.label.contains("nu este un RCP sau un prospect direct"), notDirect.label)
+        XCTAssertTrue(app.staticTexts["copy-medication-cim-unavailable"].exists)
+        XCTAssertTrue(app.staticTexts["anmdmr-reference-cim-missing"].exists)
+        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        let twinB = app.buttons["catalogue-product-test-twin-B"]
+        XCTAssertTrue(twinB.waitForExistence(timeout: 5))
+        twinB.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !fallback.exists { app.swipeUp() }
+        XCTAssertTrue(rcp.exists)
+        XCTAssertTrue(rcp.label.contains("nu oferă"), rcp.label)
+        XCTAssertTrue(pil.exists)
+        XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
+        XCTAssertTrue(fallback.exists)
+        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+
+        let backToResults = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(backToResults.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        backToResults.tap()
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "dublivol".count) + "rcpfictiv")
+        let rcpOnly = app.buttons["catalogue-product-test-rcp-only"]
+        XCTAssertTrue(rcpOnly.waitForExistence(timeout: 5))
+        rcpOnly.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        let rcpDocument = app.descendants(matching: .any)["regulatory-document-test-document-rcp-only"].firstMatch
+        for _ in 0..<5 where !rcpDocument.exists { app.swipeUp() }
+        XCTAssertTrue(rcp.exists)
+        XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
+        XCTAssertFalse(rcp.label.contains("nu oferă"), rcp.label)
+        XCTAssertTrue(rcpDocument.exists)
+        XCTAssertTrue(rcpDocument.label.contains("RCP fictiv"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("fictiv-rcp-2026-01"), rcpDocument.label)
+        for _ in 0..<4 where !pil.exists { app.swipeUp() }
+        XCTAssertTrue(pil.exists)
+        XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
     }
 
     @MainActor
@@ -969,9 +1085,13 @@ final class InterMEDUITests: XCTestCase {
                 XCTAssertTrue(document.label.contains("Deschiderea linkului nu este activată"), document.label)
                 XCTAssertFalse(app.links["regulatory-document-test-document-A"].exists)
             } else {
-                let noDocuments = app.staticTexts["regulatory-documents-empty"]
-                for _ in 0..<5 where !noDocuments.exists { app.swipeUp() }
-                XCTAssertTrue(noDocuments.exists)
+                let rcp = app.descendants(matching: .any)["official-document-rcp"].firstMatch
+                let pil = app.descendants(matching: .any)["official-document-pil"].firstMatch
+                for _ in 0..<5 where !pil.exists { app.swipeUp() }
+                XCTAssertTrue(rcp.exists)
+                XCTAssertTrue(rcp.label.contains("nu oferă"), rcp.label)
+                XCTAssertTrue(pil.exists)
+                XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
                 XCTAssertTrue(app.descendants(matching: .any)["generic-anmdmr-reference"].firstMatch.exists)
                 let unavailableCIM = app.staticTexts["copy-medication-cim-unavailable"]
                 for _ in 0..<4 where !unavailableCIM.exists { app.swipeUp() }
