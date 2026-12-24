@@ -620,8 +620,7 @@ private struct InterMEDHome: View {
     ) -> some View {
         if documents.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Label(title, systemImage: systemImage)
-                    .font(.headline)
+                officialDocumentHeading(title: title, systemImage: systemImage)
                 Text(missing)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -630,8 +629,7 @@ private struct InterMEDHome: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(identifier)
         } else {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
+            officialDocumentHeading(title: title, systemImage: systemImage)
                 .accessibilityIdentifier(identifier)
             if documents.count > 1 {
                 Text("Sursa listează mai multe documente de acest tip. Niciunul nu este selectat automat.")
@@ -642,6 +640,16 @@ private struct InterMEDHome: View {
                 regulatoryDocumentRow(document)
             }
         }
+    }
+
+    private func officialDocumentHeading(title: LocalizedStringKey, systemImage: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: systemImage)
+                .accessibilityHidden(true)
+            Text(title)
+        }
+        .font(.headline)
+        .accessibilityElement(children: .combine)
     }
 
     private func exactProductReferenceSummary(for medicine: NativeMedicine) -> String {
@@ -680,6 +688,8 @@ private struct InterMEDHome: View {
                 Link(destination: searchURL) {
                     Text(verbatim: "Caută CIM \(cim) în Nomenclatorul ANMDMR")
                 }
+                .accessibilityRemoveTraits(.isButton)
+                .accessibilityAddTraits(.isLink)
                 .accessibilityIdentifier("anmdmr-cim-search-link")
                 Text(verbatim: searchURL.absoluteString)
                     .font(.caption)
@@ -703,6 +713,8 @@ private struct InterMEDHome: View {
                     .accessibilityIdentifier("anmdmr-reference-not-product-document")
                 if let url = URL(string: Self.anmdmrNomenclatorURL) {
                     Link("Deschide Nomenclatorul ANMDMR", destination: url)
+                        .accessibilityRemoveTraits(.isButton)
+                        .accessibilityAddTraits(.isLink)
                         .accessibilityIdentifier("anmdmr-nomenclator-reference")
                 } else {
                     Text("Referința externă nu poate fi construită în această versiune.")

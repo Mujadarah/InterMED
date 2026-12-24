@@ -426,16 +426,18 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(notDirect.exists)
         XCTAssertTrue(notDirect.label.contains("nu este un RCP sau un prospect direct"), notDirect.label)
 
-        let directSearch = app.links["anmdmr-cim-search-link"]
+        let directSearch = app.descendants(matching: .any)["anmdmr-cim-search-link"].firstMatch
         let directSearchURL = app.staticTexts["anmdmr-cim-search-url"]
         let copy = app.buttons["copy-medication-cim"]
-        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !directSearch.exists { app.swipeUp() }
         XCTAssertTrue(directSearch.exists)
+        XCTAssertEqual(directSearch.elementType, XCUIElement.ElementType.link, "expected link role")
         XCTAssertEqual(directSearchURL.label, "https://nomenclator.anm.ro/medicamente?cim=FICT-CIM-003")
-        XCTAssertFalse(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["anmdmr-nomenclator-reference"].exists)
         XCTAssertTrue(directSearch.label.contains("Nomenclatorul ANMDMR"), directSearch.label)
         XCTAssertFalse(app.staticTexts["anmdmr-nomenclator-url"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
+        for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -502,10 +504,12 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(fallback.exists)
         XCTAssertTrue(notDirect.exists)
         XCTAssertTrue(notDirect.label.contains("nu este un RCP sau un prospect direct"), notDirect.label)
-        XCTAssertTrue(app.staticTexts["copy-medication-cim-unavailable"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-cim-missing"].exists)
-        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
-        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["anmdmr-nomenclator-reference"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["anmdmr-cim-search-link"].exists)
+        let unavailableCIM = app.staticTexts["copy-medication-cim-unavailable"]
+        for _ in 0..<4 where !unavailableCIM.exists { app.swipeUp() }
+        XCTAssertTrue(unavailableCIM.exists)
 
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -522,8 +526,8 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(pil.exists)
         XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
         XCTAssertTrue(fallback.exists)
-        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
-        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["anmdmr-nomenclator-reference"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["anmdmr-cim-search-link"].exists)
 
         let backToResults = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -577,9 +581,9 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(identity.exists)
         XCTAssertTrue(identity.label.contains("FICT+CIM+004"), identity.label)
         XCTAssertTrue(invalid.exists)
-        XCTAssertTrue(app.links["anmdmr-nomenclator-reference"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["anmdmr-nomenclator-reference"].exists)
         XCTAssertEqual(app.staticTexts["anmdmr-nomenclator-url"].label, "https://nomenclator.anm.ro/medicamente")
-        XCTAssertFalse(app.links["anmdmr-cim-search-link"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["anmdmr-cim-search-link"].exists)
         XCTAssertFalse(app.staticTexts["anmdmr-cim-search-url"].exists)
         XCTAssertTrue(copy.exists)
         XCTAssertEqual(copy.label, "Copiază CIM FICT+CIM+004")

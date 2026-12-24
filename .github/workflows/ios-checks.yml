@@ -84,18 +84,86 @@ jobs:
           # A specific simulator runs on the runner architecture. Xcode may
           # otherwise request an x86_64 app while building SwiftPM for arm64.
           architecture="$(uname -m)"
+          # Let first-boot migration overlap the short test-target build, then
+          # wait for completion before installing or launching the app.
           xcrun simctl boot "$simulator" >/dev/null 2>&1 || true
-          xcrun simctl bootstatus "$simulator" -b
-          printf %s "INTERMED-CLIPBOARD-SENTINEL" | xcrun simctl pbcopy "$simulator"
+          result_root="$RUNNER_TEMP/intermed-ios-results"
+          mkdir -p "$result_root"
+          # The two copy assertions write different values; verify each against
+          # a fresh sentinel independently instead of relying on XCTest ordering.
+          copy_valid_test="InterMEDUITests/InterMEDUITests/testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM"
+          copy_rejected_test="InterMEDUITests/InterMEDUITests/testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy"
+
+          run_ui_tests() {
+            local result_bundle="$1"
+            shift
+            rm -rf "$result_bundle"
+            xcodebuild -project InterMED.xcodeproj -scheme InterMED \
+              -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
+              -parallel-testing-enabled NO \
+              -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
+              -resultBundlePath "$result_bundle" \
+              "$@" \
+              "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+              test-without-building
+          }
+
+          verify_copy_case() {
+            local test_id="$1"
+            local sentinel="$2"
+            local expected="$3"
+            local result_name="$4"
+            if ! printf %s "$sentinel" | xcrun simctl pbcopy "$simulator"; then
+              printf 'Unable to seed simulator clipboard for %s\n' "$test_id" >&2
+              return 1
+            fi
+            run_ui_tests "$result_root/$result_name.xcresult" "-only-testing:$test_id"
+            local test_status=$?
+            local clipboard
+            if ! clipboard="$(xcrun simctl pbpaste "$simulator")"; then
+              printf 'Unable to read simulator clipboard after %s\n' "$test_id" >&2
+              return 1
+            fi
+            if [[ $test_status -ne 0 ]]; then
+              printf 'Focused copy test failed: %s\n' "$test_id" >&2
+              return 1
+            fi
+            if [[ "$clipboard" != "$expected" ]]; then
+              printf 'Expected simulator clipboard %s after %s, got: %s\n' "$expected" "$test_id" "$clipboard" >&2
+              return 1
+            fi
+            printf 'Verified exact simulator clipboard after %s\n' "$test_id"
+          }
+
           xcodebuild -project InterMED.xcodeproj -scheme InterMED \
             -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
             -parallel-testing-enabled NO \
-            -derivedDataPath "$RUNNER_TEMP/intermed-ios-ui-derived-data" \
-            -resultBundlePath "$RUNNER_TEMP/intermed-ios-smoke.xcresult" \
-            "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
-          clipboard="$(xcrun simctl pbpaste "$simulator")"
-          if [[ "$clipboard" != "FICT-CIM-003" ]]; then
-            printf 'Expected simulator clipboard FICT-CIM-003 after synthetic copy, got: %s\n' "$clipboard" >&2
+            -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
+            "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            build-for-testing
+          xcrun simctl bootstatus "$simulator" -b
+
+          set +e
+          run_ui_tests "$result_root/smoke.xcresult" \
+            "-skip-testing:$copy_valid_test" \
+            "-skip-testing:$copy_rejected_test"
+          suite_status=$?
+          verify_copy_case \
+            "$copy_valid_test" \
+            "INTERMED-CLIPBOARD-SENTINEL-VALID" \
+            "FICT-CIM-003" \
+            copy-valid
+          valid_status=$?
+          verify_copy_case \
+            "$copy_rejected_test" \
+            "INTERMED-CLIPBOARD-SENTINEL-REJECTED" \
+            "FICT+CIM+004" \
+            copy-rejected
+          rejected_status=$?
+          set -e
+          if [[ $suite_status -ne 0 || $valid_status -ne 0 || $rejected_status -ne 0 ]]; then
+            printf 'Simulator suite statuses: remaining=%s valid-copy=%s rejected-copy=%s\n' \
+              "$suite_status" "$valid_status" "$rejected_status" >&2
             exit 1
           fi
       - name: Preserve synthetic simulator failure diagnostics
@@ -103,6 +171,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-simulator-smoke-results
-          path: ${{ runner.temp }}/intermed-ios-smoke.xcresult
+          path: ${{ runner.temp }}/intermed-ios-results
           if-no-files-found: ignore
           retention-days: 3
