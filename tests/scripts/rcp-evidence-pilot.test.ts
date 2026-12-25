@@ -370,6 +370,26 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv.`,
     expect(gamma?.exactExcerpt).not.toContain('Efectul fictional beta');
   });
 
+  it('treats short semicolon-terminated list evidence as body, not a stale heading', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          `Efectul fictional beta asupra fictional alpha
+
+Interacţiuni cu alimente
+
+Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
+        ),
+      ]),
+    );
+    const gamma = registry.candidates.find(
+      (row) => row.interactingIngredientKey === 'ingredient:gamma',
+    );
+    expect(gamma).toBeDefined();
+    expect(gamma?.directionality).toBe('unresolved');
+    expect(gamma?.exactExcerpt).not.toContain('Efectul fictional beta');
+  });
+
   it('selects the exact target SmPC span instead of the first neighboring section', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([

@@ -9,6 +9,7 @@ not an InterMED runtime or release dependency.
 
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -76,10 +77,13 @@ def extract_pages(input_path: Path, pdf_reader_type) -> list[dict[str, object]]:
 
 
 def prepare_private_output(output_path: Path) -> None:
+    if output_path.parent.is_symlink():
+        fail("output-write-failed")
     output_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if output_path.parent.is_symlink():
         fail("output-write-failed")
-    os.chmod(output_path.parent, 0o700)
+    if stat.S_IMODE(output_path.parent.stat().st_mode) != 0o700:
+        fail("output-directory-not-private")
     if output_path.is_symlink():
         fail("output-write-failed")
     if output_path.exists():

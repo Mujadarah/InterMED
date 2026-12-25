@@ -57,7 +57,11 @@ node scripts/rcp-evidence-pilot.ts \
 The CLI intentionally refuses output whose physical path is inside the
 repository, including symlinked paths. It also refuses symlinked output targets,
 requires private output directories (mode `0700`), and creates output files with
-mode `0600` before writing. It bounds the pilot to at most four documents and
+mode `0600` before writing. Because Node's Windows `chmod` emulation does not
+establish equivalent ACL privacy, the real-input private pilot fails closed on
+Windows before manifest, source, or private-output I/O; run it on macOS or
+Linux. Cross-platform lexical path validation and symlink regression coverage
+remain platform-independent. It bounds the pilot to at most four documents and
 eight remote resources, sequential requests with a configurable delay, a
 30-second per-request timeout, a 40 MiB resource limit, and the official
 ANMDMR/EMA host allowlist. Credentialed URLs are rejected. Redirects are not
@@ -77,8 +81,10 @@ PDF text extraction uses `scripts/rcp-pdf-text.py`, a bounded operator-only
 helper around the pre-existing local `pypdf` installation. No package was added
 to the repository or release closure. If `pypdf` is unavailable, extraction
 fails closed. The helper accepts at most 400 pages, 200,000 characters per
-page, and 5,000,000 total characters, rejects encrypted PDFs, and creates page
-JSON privately inside the private workdir with mode `0600` from creation.
+page, and 5,000,000 total characters, rejects encrypted PDFs, verifies that its
+output directory is private instead of weakening or broadening permissions, and
+creates page JSON privately inside the private workdir with mode `0600` from
+creation.
 
 Outputs inside the private workdir are:
 
@@ -117,14 +123,20 @@ a SmPC start only from the exact section-1 heading, immediately following
 product label, and nearby section-2 composition structure; packaging sections
 are boundaries, not SmPC starts. The target label must uniquely match the
 declared commercial name plus every substantiated strength, pharmaceutical
-form, route, and authorization identifier using conservative normalization; an
-authorization identifier substantiated by mapping must be demonstrable inside
-the bounded target span. Unknown or unsupported form
-identity, missing target structure, duplicate matching labels, multiple SmPC
-starts on one page, inverted boundaries, cross-page ambiguity, content before a
-multi-SmPC target heading on its start page, or a missing terminal packaging
-boundary for the last multi-SmPC target fail closed. No first-match or guessed
-range is used.
+form, route, and authorization identifier as complete structured values using
+conservative normalization. Strength comparison preserves decimal
+comma/decimal-point equivalence and concentration denominators rather than
+matching fragments; dosage forms are compared as complete canonical forms, the
+brand must match its complete boundary rather than a prefix, and an
+authorization identifier substantiated by mapping must be demonstrable with an
+explicit authorization context and full alphanumeric boundary inside the
+bounded target span. Unknown or unsupported form
+identity, missing target structure, incomplete SmPC starts (including starts
+whose label or composition structure crosses a page), duplicate matching
+labels, multiple SmPC starts on one page, inverted boundaries, cross-page
+ambiguity, content before a multi-SmPC target heading on its start page, or a
+missing terminal packaging boundary for the last multi-SmPC target fail closed.
+No first-match, neighbor-section substitution, or guessed range is used.
 
 Section 4.5 extraction runs only inside the selected target span. Genuine
 multiple 4.5 headings inside that span produce an explicit ambiguous-section
@@ -178,7 +190,7 @@ clinical claim.
 The corrected local pilot was executed through `scripts/rcp-evidence-pilot.ts`
 against three bounded official Romanian product-information PDFs on
 2026-12-25. The final validation run retrieved six remote resources
-sequentially in approximately 26 seconds. No raw label prose or generated real
+sequentially in approximately 28.4 seconds. No raw label prose or generated real
 row is reproduced here.
 
 Aggregate results:
@@ -210,7 +222,7 @@ Observed public source/version/hash evidence:
 | Resource                                                                                                                                         | Version/date evidence                       | SHA-256                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------ |
 | ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot        | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `18c0a1392832ca3219ac9abf00c26bf332dc508dd8f89385a34771ad52e6ff29` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `31b297dbc7b88dfd9278786d43a48dea3ee9bd4d51012595126d6a6246c514a8` |
 | EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T05:51:14Z`      | `e3a9545e748d29873954572b98309f2d73eaaf220403d9a9f00d84629c93e54b` |
 | [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                    | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
 | [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf)  | EMA JSON update time `2026-10-08T12:03:00Z` | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |

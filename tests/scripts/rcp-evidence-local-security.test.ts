@@ -1,19 +1,34 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stat } from 'node:fs/promises';
-import { describe, expect, it } from 'vitest';
+import { physicalPathOutsideDirectory } from '../../scripts/rcp-private-files.ts';
+import { describe, expect, it, vi } from 'vitest';
 import {
   fetchWithValidatedRedirects,
   validateOfficialTransferUrl,
 } from '../../scripts/rcp-official-fetch.ts';
 import {
+  assertPrivateFilePermissionsSupported,
   ensurePrivateDirectory,
   preparePrivateOutputPath,
   writePrivateFile,
 } from '../../scripts/rcp-private-files.ts';
 
 const HASH = 'a'.repeat(64);
+
+function privateTempDirectory(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
 
 type FetchCall = { readonly url: string };
 
@@ -32,6 +47,18 @@ function fetchScript(responses: readonly Response[]) {
     return response;
   };
   return { calls, fetcher };
+}
+
+async function withFetchImplementation<T>(
+  fetcher: typeof fetch,
+  run: () => Promise<T>,
+): Promise<T> {
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    return await run();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }
 
 describe('official source transfer validation', () => {
@@ -55,10 +82,13 @@ describe('official source transfer validation', () => {
       }),
       new Response(new Uint8Array([1]), { status: 200 }),
     ]);
-    const response = await fetchWithValidatedRedirects(
-      'https://www.ema.europa.eu/ro/start.pdf',
-      undefined,
+    const response = await withFetchImplementation(
       fetcher as typeof fetch,
+      () =>
+        fetchWithValidatedRedirects(
+          'https://www.ema.europa.eu/ro/start.pdf',
+          undefined,
+        ),
     );
     expect(response.status).toBe(200);
     expect(calls.map((call) => call.url)).toEqual([
@@ -76,10 +106,11 @@ describe('official source transfer validation', () => {
       new Response(new Uint8Array([1]), { status: 200 }),
     ]);
     await expect(
-      fetchWithValidatedRedirects(
-        'https://www.ema.europa.eu/ro/start.pdf',
-        undefined,
-        fetcher as typeof fetch,
+      withFetchImplementation(fetcher as typeof fetch, () =>
+        fetchWithValidatedRedirects(
+          'https://www.ema.europa.eu/ro/start.pdf',
+          undefined,
+        ),
       ),
     ).rejects.toMatchObject({ code: 'invalid-source-url' });
     expect(calls).toHaveLength(1);
@@ -92,13 +123,16 @@ describe('official source transfer validation', () => {
       headers: { location: 'http://www.anm.ro/_/_RCP/example.pdf' },
     });
     await expect(
-      fetchWithValidatedRedirects(
-        'https://www.anm.ro/_/_RCP/example.pdf',
-        'a'.repeat(64),
-        async (input) => {
+      withFetchImplementation(
+        (async (input) => {
           requested.push(String(input));
           return redirect.clone();
-        },
+        }) as typeof fetch,
+        () =>
+          fetchWithValidatedRedirects(
+            'https://www.anm.ro/_/_RCP/example.pdf',
+            'a'.repeat(64),
+          ),
       ),
     ).rejects.toMatchObject({ code: 'invalid-source-url' });
     expect(requested).toEqual(['https://www.anm.ro/_/_RCP/example.pdf']);
@@ -113,10 +147,11 @@ describe('official source transfer validation', () => {
       Array.from({ length: 8 }, () => redirect),
     );
     await expect(
-      fetchWithValidatedRedirects(
-        'https://www.ema.europa.eu/ro/start.pdf',
-        undefined,
-        fetcher as typeof fetch,
+      withFetchImplementation(fetcher as typeof fetch, () =>
+        fetchWithValidatedRedirects(
+          'https://www.ema.europa.eu/ro/start.pdf',
+          undefined,
+        ),
       ),
     ).rejects.toMatchObject({ code: 'invalid-source-url' });
     expect(calls.length).toBeLessThanOrEqual(6);
@@ -125,11 +160,21 @@ describe('official source transfer validation', () => {
 
 describe('private output file boundaries', () => {
   it('creates private directories and files with restrictive permissions from creation', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'intermed-private-files-'));
+    const directory = privateTempDirectory('intermed-private-files-');
     try {
       const nested = join(directory, 'private-output');
-      await ensurePrivateDirectory(nested);
       const filePath = join(nested, 'output.json');
+      if (process.platform === 'win32') {
+        await expect(ensurePrivateDirectory(nested)).rejects.toMatchObject({
+          code: 'unsupported-platform',
+        });
+        await expect(writePrivateFile(filePath, '{}')).rejects.toMatchObject({
+          code: 'unsupported-platform',
+        });
+        expect(existsSync(filePath)).toBe(false);
+        return;
+      }
+      await ensurePrivateDirectory(nested);
       await writePrivateFile(filePath, '{"ok":true}\n');
       expect((await stat(nested)).mode & 0o777).toBe(0o700);
       expect((await stat(filePath)).mode & 0o777).toBe(0o600);
@@ -138,8 +183,16 @@ describe('private output file boundaries', () => {
     }
   });
 
+  it('fails closed for simulated Windows private-file access before any write', () => {
+    expect(() => assertPrivateFilePermissionsSupported('win32')).toThrow(
+      /macOS or Linux/u,
+    );
+    expect(() => assertPrivateFilePermissionsSupported('darwin')).not.toThrow();
+    expect(() => assertPrivateFilePermissionsSupported('linux')).not.toThrow();
+  });
+
   it('refuses to overwrite a symlinked output target', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'intermed-private-files-'));
+    const directory = privateTempDirectory('intermed-private-files-');
     try {
       const victim = join(directory, 'victim.txt');
       const link = join(directory, 'output.json');
@@ -154,14 +207,77 @@ describe('private output file boundaries', () => {
     }
   });
 
+  it('rejects in-boundary names that merely start with dot-dot as a string', async () => {
+    const directory = privateTempDirectory('intermed-private-files-');
+    try {
+      const boundary = join(directory, 'fake-repo');
+      mkdirSync(boundary);
+      await expect(
+        physicalPathOutsideDirectory(join(boundary, '..fake'), boundary),
+      ).rejects.toMatchObject({ code: 'invalid-output-directory' });
+      await expect(
+        physicalPathOutsideDirectory(join(directory, '..fake'), boundary),
+      ).resolves.toBe(join(realpathSync(directory), '..fake'));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('uses platform separators rather than treating backslash as dot-dot evidence', async () => {
+    const directory = privateTempDirectory('intermed-private-files-');
+    try {
+      const boundary = join(directory, 'fake-repo');
+      mkdirSync(boundary);
+      const separatorSensitivePath = join(boundary, '..\\fake');
+      if (process.platform === 'win32') {
+        await expect(
+          physicalPathOutsideDirectory(separatorSensitivePath, boundary),
+        ).resolves.toBe(join(realpathSync(directory), 'fake'));
+      } else {
+        await expect(
+          physicalPathOutsideDirectory(separatorSensitivePath, boundary),
+        ).rejects.toMatchObject({ code: 'invalid-output-directory' });
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a symlinked private directory before changing its target mode', async () => {
+    const directory = privateTempDirectory('intermed-private-files-');
+    try {
+      const target = join(directory, 'dummy-target');
+      const parent = join(directory, 'fake-output');
+      mkdirSync(target);
+      mkdirSync(parent);
+      if (process.platform !== 'win32') chmodSync(target, 0o755);
+      const modeBefore = (await stat(target)).mode & 0o777;
+      const link = join(parent, 'source-cache');
+      symlinkSync(target, link, 'dir');
+      await expect(ensurePrivateDirectory(link)).rejects.toMatchObject({
+        code: 'invalid-output-target',
+      });
+      expect((await stat(target)).mode & 0o777).toBe(modeBefore);
+      if (process.platform !== 'win32') expect(modeBefore).toBe(0o755);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('prepares regular existing outputs for exclusive recreation but rejects symlinks', async () => {
-    const directory = mkdtempSync(join(tmpdir(), 'intermed-private-files-'));
+    const directory = privateTempDirectory('intermed-private-files-');
     try {
       const regular = join(directory, 'regular.json');
       writeFileSync(regular, 'old');
-      await preparePrivateOutputPath(regular);
-      await writePrivateFile(regular, 'new');
-      expect((await stat(regular)).mode & 0o777).toBe(0o600);
+      if (process.platform === 'win32') {
+        await expect(preparePrivateOutputPath(regular)).rejects.toMatchObject({
+          code: 'unsupported-platform',
+        });
+      } else {
+        await preparePrivateOutputPath(regular);
+        await writePrivateFile(regular, 'new');
+        expect((await stat(regular)).mode & 0o777).toBe(0o600);
+      }
 
       const victim = join(directory, 'victim.txt');
       const link = join(directory, 'linked.json');

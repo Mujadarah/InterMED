@@ -9,6 +9,7 @@ import {
   validateOfficialTransferUrl,
 } from './rcp-official-fetch.ts';
 import {
+  assertPrivateFilePermissionsSupported,
   ensurePrivateDirectory,
   physicalPathOutsideDirectory,
   preparePrivateOutputPath,
@@ -920,6 +921,7 @@ async function runPilot(
   manifestPath: string,
   workdir: string,
 ): Promise<number> {
+  assertPrivateFilePermissionsSupported();
   validateRcpLocalPathLexically(manifestPath);
   validateRcpLocalPathLexically(workdir);
   validateWorkdirOutsideRepository(workdir);

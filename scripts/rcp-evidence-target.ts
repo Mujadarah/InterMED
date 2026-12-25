@@ -35,7 +35,8 @@ interface MeaningfulLine {
 
 interface SmpcCandidate {
   readonly startPage: number;
-  readonly label: string;
+  readonly label: string | null;
+  readonly complete: boolean;
 }
 
 function foldRomanian(value: string): string {
@@ -57,10 +58,17 @@ function foldRomanian(value: string): string {
 
 function normalizeLabelText(value: string): string {
   return foldRomanian(value)
-    .replace(/(\d),(\d)/gu, '$1.$2')
-    .replace(/(\d)(?=(?:mg|ml|mcg|ui|g)\b)/gu, '$1 ')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[\uE000\uE001]/gu, ' ')
+    .replace(/(\d),(\d)/gu, '$1\uE000$2')
+    .replace(/(\d)\.(\d)/gu, '$1\uE000$2')
+    .replace(/(\d)(?=(?:mcg|mg|ml|ui|g)\b)/gu, '$1 ')
+    .replace(/\//gu, '\uE001')
+    .replace(/[^\p{L}\p{N}\uE000\uE001]+/gu, ' ')
     .trim()
+    .replace(/\s+/gu, ' ')
+    .replace(/\uE000/gu, '.')
+    .replace(/\uE001/gu, '/')
+    .replace(/\s*\/\s*/gu, '/')
     .replace(/\s+/gu, ' ');
 }
 
@@ -87,27 +95,38 @@ function containsSequence(
   return false;
 }
 
-function normalizedDosageFormAliases(value: string): readonly string[] | null {
+function canonicalDosageForm(value: string): string | null {
   const normalized = normalizeLabelText(value);
-  const aliases = new Map<string, readonly string[]>([
-    ['compr film', ['comprimate filmate']],
-    ['compr', ['comprimate']],
-    ['conc pt sol perfuz', ['concentrat pentru solutie perfuzabila']],
-    ['conc pt sol perf', ['concentrat pentru solutie perfuzabila']],
+  const forms = new Map<string, string>([
+    ['compr film', 'comprimate filmate'],
+    ['compr', 'comprimate'],
+    ['conc pt sol perfuz', 'concentrat pentru solutie perfuzabila'],
+    ['conc pt sol perf', 'concentrat pentru solutie perfuzabila'],
     [
       'concentrat pt solutie perfuzabila',
-      ['concentrat pentru solutie perfuzabila'],
+      'concentrat pentru solutie perfuzabila',
     ],
-    ['granule pt susp orala', ['granule pentru suspensie orala']],
-    ['gran pt susp orala', ['granule pentru suspensie orala']],
-    ['susp orala', ['suspensie orala']],
-    ['sol orala', ['solutie orala']],
+    ['granule pt susp orala', 'granule pentru suspensie orala'],
+    ['gran pt susp orala', 'granule pentru suspensie orala'],
+    ['susp orala', 'suspensie orala'],
+    ['sol orala', 'solutie orala'],
   ]);
-  return aliases.get(normalized) ?? null;
+  return forms.get(normalized) ?? null;
 }
 
-function compactIdentifier(value: string): string {
-  return foldRomanian(value).replace(/\s+/gu, '');
+function supportedDosageForms(): readonly string[] {
+  return [
+    'concentrat pentru solutie perfuzabila',
+    'granule pentru suspensie orala',
+    'comprimate filmate',
+    'suspensie orala',
+    'solutie orala',
+    'comprimate',
+  ];
+}
+
+function normalizedIdentifierText(value: string): string {
+  return foldRomanian(value).trim().replace(/\s+/gu, ' ');
 }
 
 function nonempty(value: string | null): value is string {
@@ -119,34 +138,70 @@ function identityIssues(product: SmpcTargetProductIdentity): readonly string[] {
   if (!nonempty(product.commercialName)) issues.push('commercial-name');
   if (!nonempty(product.strength)) issues.push('strength');
   if (!nonempty(product.dosageForm)) issues.push('dosage-form');
-  else if (normalizedDosageFormAliases(product.dosageForm) === null)
+  else if (canonicalDosageForm(product.dosageForm) === null)
     issues.push('dosage-form-unsupported');
   return issues;
+}
+
+function splitLabelForm(
+  normalizedLabel: string,
+): { readonly prefix: string; readonly form: string } | null {
+  for (const form of supportedDosageForms()) {
+    if (!normalizedLabel.endsWith(` ${form}`)) continue;
+    return {
+      prefix: normalizedLabel.slice(0, -form.length).trim(),
+      form,
+    };
+  }
+  return null;
+}
+
+function splitPrefixStrength(
+  prefix: string,
+  normalizedStrength: string,
+): string | null {
+  const suffix = ` ${normalizedStrength}`;
+  if (!prefix.endsWith(suffix)) return null;
+  return prefix.slice(0, -normalizedStrength.length).trim();
+}
+
+function commercialNameVariants(
+  commercialName: string,
+  normalizedStrength: string,
+): readonly string[] {
+  const full = normalizeLabelText(commercialName);
+  const variants = [full];
+  const suffix = ` ${normalizedStrength}`;
+  if (full.endsWith(suffix)) {
+    variants.push(full.slice(0, -normalizedStrength.length).trim());
+  }
+  return [...new Set(variants)];
 }
 
 function labelMatchesProduct(
   label: string,
   product: SmpcTargetProductIdentity,
 ): boolean {
-  const labelTokens = tokens(label);
-  if (!containsSequence(labelTokens, tokens(product.commercialName)))
-    return false;
+  const normalizedLabel = normalizeLabelText(label);
+  const labelForm = splitLabelForm(normalizedLabel);
   if (
-    nonempty(product.strength) &&
-    !containsSequence(labelTokens, tokens(product.strength))
+    labelForm === null ||
+    !nonempty(product.dosageForm) ||
+    canonicalDosageForm(product.dosageForm) !== labelForm.form
   )
     return false;
-  if (nonempty(product.dosageForm)) {
-    const forms = normalizedDosageFormAliases(product.dosageForm);
-    if (
-      forms === null ||
-      !forms.some((form) => containsSequence(labelTokens, tokens(form)))
-    )
-      return false;
-  }
+  if (!nonempty(product.strength)) return false;
+  const normalizedStrength = normalizeLabelText(product.strength);
+  const labelName = splitPrefixStrength(labelForm.prefix, normalizedStrength);
+  if (labelName === null || labelName.length === 0) return false;
+  const acceptedNames = commercialNameVariants(
+    product.commercialName,
+    normalizedStrength,
+  );
+  if (!acceptedNames.includes(labelName)) return false;
   if (
     nonempty(product.route) &&
-    !containsSequence(labelTokens, tokens(product.route))
+    !containsSequence(tokens(label), tokens(product.route))
   )
     return false;
   return true;
@@ -194,20 +249,25 @@ function findSmpcCandidates(
   lines: readonly MeaningfulLine[],
 ): readonly SmpcCandidate[] {
   const candidates: SmpcCandidate[] = [];
+  let inPackaging = false;
   for (const [index, line] of lines.entries()) {
-    if (!isSmpcNameHeading(line.text)) continue;
-    const labelLine = lines[index + 1];
-    if (!labelLine || labelLine.pageNumber !== line.pageNumber) continue;
-    const compositionNearby = lines
-      .slice(index + 2, index + 14)
-      .some(
-        (following) =>
-          following.pageNumber === line.pageNumber &&
-          isCompositionHeading(following.text),
-      );
-    if (compositionNearby) {
-      candidates.push({ startPage: line.pageNumber, label: labelLine.text });
+    if (isPackagingBoundary(line.text)) inPackaging = true;
+    if (!isSmpcNameHeading(line.text) || inPackaging) continue;
+    const following: MeaningfulLine[] = [];
+    for (const candidateLine of lines.slice(index + 1, index + 14)) {
+      if (isPackagingBoundary(candidateLine.text)) break;
+      if (isSmpcNameHeading(candidateLine.text)) break;
+      following.push(candidateLine);
     }
+    const labelLine = following[0];
+    const compositionNearby = following
+      .slice(1)
+      .some((followingLine) => isCompositionHeading(followingLine.text));
+    candidates.push({
+      startPage: line.pageNumber,
+      label: labelLine?.text ?? null,
+      complete: labelLine !== undefined && compositionNearby,
+    });
   }
   return candidates;
 }
@@ -235,6 +295,21 @@ function targetStartPageIsCleanlyBounded(
   return firstLine !== undefined && isSmpcNameHeading(firstLine.text);
 }
 
+function hasBoundedIdentifier(value: string, identifier: string): boolean {
+  let searchIndex = 0;
+  while (searchIndex <= value.length - identifier.length) {
+    const index = value.indexOf(identifier, searchIndex);
+    if (index === -1) return false;
+    const before = value[index - 1];
+    const after = value[index + identifier.length];
+    const boundedBefore = before === undefined || !/[\p{L}\p{N}]/u.test(before);
+    const boundedAfter = after === undefined || !/[\p{L}\p{N}]/u.test(after);
+    if (boundedBefore && boundedAfter) return true;
+    searchIndex = index + 1;
+  }
+  return false;
+}
+
 function authorizationDemonstratedInSpan(
   orderedPages: readonly SmpcTargetSpanInputPage[],
   product: SmpcTargetProductIdentity,
@@ -242,17 +317,25 @@ function authorizationDemonstratedInSpan(
   endPage: number,
 ): boolean {
   if (!nonempty(product.authorizationNumber ?? null)) return true;
-  const expectedAuthorization = compactIdentifier(
+  const expectedAuthorization = normalizedIdentifierText(
     product.authorizationNumber ?? '',
   );
   if (expectedAuthorization.length === 0) return false;
-  const spanText = orderedPages
+  return orderedPages
     .filter(
       (page) => page.pageNumber >= startPage && page.pageNumber <= endPage,
     )
-    .map((page) => page.text)
-    .join('\n');
-  return compactIdentifier(spanText).includes(expectedAuthorization);
+    .flatMap((page) => page.text.split(/\r?\n/u))
+    .some((line) => {
+      const foldedLine = foldRomanian(line);
+      return (
+        /(?:^|[^\p{L}\p{N}])autoriz/u.test(foldedLine) &&
+        hasBoundedIdentifier(
+          normalizedIdentifierText(line),
+          expectedAuthorization,
+        )
+      );
+    });
 }
 
 function boundedTargetEndPage(
@@ -302,6 +385,11 @@ export function selectSmpcTargetSpan(
       'smpc-label-structure-not-found',
     ]);
   }
+  if (candidates.some((candidate) => !candidate.complete)) {
+    return unresolved('structurally-unresolved', candidates.length, [
+      'incomplete-smpc-start-structure',
+    ]);
+  }
   const startPages = new Set(
     candidates.map((candidate) => candidate.startPage),
   );
@@ -310,8 +398,9 @@ export function selectSmpcTargetSpan(
       'multiple-smpc-labels-on-one-page',
     ]);
   }
-  const matches = candidates.filter((candidate) =>
-    labelMatchesProduct(candidate.label, product),
+  const matches = candidates.filter(
+    (candidate) =>
+      candidate.label !== null && labelMatchesProduct(candidate.label, product),
   );
   if (matches.length === 0) {
     return unresolved('missing-target-label', candidates.length, [
@@ -324,7 +413,7 @@ export function selectSmpcTargetSpan(
     ]);
   }
   const target = matches[0];
-  if (!target) {
+  if (!target || target.label === null) {
     return unresolved('structurally-unresolved', candidates.length, [
       'target-match-indexing-error',
     ]);

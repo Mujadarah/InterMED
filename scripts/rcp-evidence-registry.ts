@@ -268,7 +268,7 @@ function splitBlocks(
 }
 
 function hasSentenceEnding(value: string): boolean {
-  return /[.!?](?:["”’')\]]*)$/u.test(value.trim());
+  return /[.!?;](?:["”’')\]]*)$/u.test(value.trim());
 }
 
 function isLikelyHeading(block: EvidenceBlock): boolean {
