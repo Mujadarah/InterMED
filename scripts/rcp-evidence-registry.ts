@@ -842,11 +842,16 @@ function hasNegatedComparisonContext(
   folded: string,
   introducerIndex: number,
 ): boolean {
-  const before = folded.slice(
+  const context = folded.slice(
     Math.max(0, introducerIndex - 30),
-    introducerIndex,
+    Math.min(folded.length, introducerIndex + 30),
   );
-  return before.includes('fara') || before.includes('non-compar');
+  return [
+    'fara comparatie',
+    'fara o comparatie',
+    'fara nicio comparatie',
+    'non-compar',
+  ].some((term) => context.includes(term));
 }
 
 function hasHistoricalComparatorValues(segment: string): boolean {

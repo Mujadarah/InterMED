@@ -1286,6 +1286,34 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     }
   });
 
+  it('keeps historical healthy comparison when fără modifies dose adjustment rather than comparison', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta: fără ajustarea dozei, în comparație cu date istorice la subiecți sănătoși, expunerea a fost modificată.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.evidenceQualifiers).toContain(
+      'historical-healthy-comparator',
+    );
+  });
+
+  it('does not label an explicitly absent comparison as historical healthy evidence', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta: fără comparație cu date istorice la subiecți sănătoși, expunerea a fost descrisă separat.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
+      'historical-healthy-comparator',
+    );
+  });
+
   it.each([
     [
       'separate historical clause plus placebo healthy comparator',
