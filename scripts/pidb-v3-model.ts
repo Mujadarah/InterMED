@@ -54,6 +54,18 @@ export const ROW_TYPES = new Map<string, RowType>([
   ['REKOMMANDATIONER/REKOMMANDATION', 'recommendationTerm'],
 ]);
 
+export const ANALYZED_ROW_SECTIONS = new Set<TopLevelSection>(
+  [...ROW_TYPES.keys()].map(
+    (path) => path.slice(0, path.indexOf('/')) as TopLevelSection,
+  ),
+);
+
+export const PROSE_CAPTURE_FIELDS = new Set([
+  'Tekst',
+  'Rekommandationstekst',
+  'Abstract_Summary',
+]);
+
 export const CAPTURE_FIELDS: Readonly<Record<RowType, ReadonlySet<string>>> = {
   substance: new Set(['ID_Stof']),
   interaction: new Set(['ID_Interaktion']),
@@ -92,6 +104,7 @@ export interface IdentitySummary {
   rows: number;
   uniqueIds: number;
   duplicateIdRows: number;
+  missingIdRows: number;
 }
 
 export interface PidbV3PreflightReport {
@@ -114,6 +127,8 @@ export interface PidbV3PreflightReport {
     readonly unexpectedTopLevelSections: number;
     readonly duplicateTopLevelSections: number;
     readonly rowsWithDuplicateCapturedFields: number;
+    readonly unexpectedRowsInAnalyzedSections: number;
+    readonly scalarFieldsWithNestedMarkup: number;
   };
   readonly identities: {
     readonly substances: IdentitySummary;

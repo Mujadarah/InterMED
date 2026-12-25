@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { lstat, open } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { posix, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PidbV3Analyzer } from './pidb-v3-analyzer.ts';
 import type {
@@ -75,6 +75,30 @@ function decoderFor(encoding: string): {
   };
 }
 
+function isPathSeparator(value: string | undefined): boolean {
+  return value === '/' || value === '\\';
+}
+
+export function validatePidbV3LocalPathLexically(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  const absolute =
+    platform === 'win32'
+      ? win32.isAbsolute(filePath)
+      : posix.isAbsolute(filePath);
+  if (!absolute)
+    fail(
+      'invalid-local-file',
+      'An explicit absolute local file path is required',
+    );
+  if (isPathSeparator(filePath[0]) && isPathSeparator(filePath[1]))
+    fail(
+      'invalid-local-file',
+      'UNC, device-namespace and network-style input paths are rejected before file access',
+    );
+}
+
 function validateExpectedSha256(value: string | undefined): void {
   if (value !== undefined && !/^[0-9a-f]{64}$/u.test(value))
     fail('invalid-local-arguments', 'Expected SHA-256 must be lowercase hex');
@@ -84,11 +108,7 @@ export async function validatePidbV3PreflightFile(
   filePath: string,
   options: PidbV3PreflightOptions = {},
 ): Promise<PidbV3PreflightReport> {
-  if (!isAbsolute(filePath))
-    fail(
-      'invalid-local-file',
-      'An explicit absolute local file path is required',
-    );
+  validatePidbV3LocalPathLexically(filePath);
   validateExpectedSha256(options.expectedSha256);
   const maxFileBytes = options.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
   const info = await lstat(filePath).catch(() => {

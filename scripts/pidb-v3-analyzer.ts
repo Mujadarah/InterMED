@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { decodeXmlEntities, fail, type XmlEvent } from './pidb-v3-xml.ts';
 import {
+  ANALYZED_ROW_SECTIONS,
   CAPTURE_FIELDS,
   LIFECYCLE_FIELD_PATTERN,
+  PROSE_CAPTURE_FIELDS,
   REPORT_VERSION,
   ROW_TYPES,
   TOP_LEVEL_SECTIONS,
@@ -16,15 +18,24 @@ interface IdentityTracker {
   rows: number;
   readonly ids: Set<string>;
   duplicateIdRows: number;
+  missingIdRows: number;
 }
 
 function identityTracker(): IdentityTracker {
-  return { rows: 0, ids: new Set<string>(), duplicateIdRows: 0 };
+  return {
+    rows: 0,
+    ids: new Set<string>(),
+    duplicateIdRows: 0,
+    missingIdRows: 0,
+  };
 }
 
 function trackIdentity(tracker: IdentityTracker, id: string): void {
   tracker.rows += 1;
-  if (!present(id)) return;
+  if (!present(id)) {
+    tracker.missingIdRows += 1;
+    return;
+  }
   if (tracker.ids.has(id)) tracker.duplicateIdRows += 1;
   else tracker.ids.add(id);
 }
@@ -34,6 +45,7 @@ function identitySummary(tracker: IdentityTracker): IdentitySummary {
     rows: tracker.rows,
     uniqueIds: tracker.ids.size,
     duplicateIdRows: tracker.duplicateIdRows,
+    missingIdRows: tracker.missingIdRows,
   };
 }
 
@@ -54,6 +66,7 @@ interface ActiveFieldCapture {
   readonly name: string;
   parts: ActiveFieldPart[];
   characters: number;
+  nestedMarkup: boolean;
 }
 
 interface Level2Row {
@@ -67,7 +80,7 @@ interface Level3Row {
   readonly documentationCode: string;
   readonly clinicalSignificanceCode: string;
   readonly recommendationCode: string;
-  readonly textHash: string;
+  readonly textTupleHash: string;
   readonly recommendationTextMissing: boolean;
   readonly source1: string;
   readonly source2: string;
@@ -96,6 +109,10 @@ function hashText(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
+function hashTextTuple(mainText: string, recommendationText: string): string {
+  return hashText(JSON.stringify([mainText.trim(), recommendationText.trim()]));
+}
+
 export class PidbV3Analyzer {
   private readonly stack: string[] = [];
   private readonly uniquePaths = new Set<string>();
@@ -109,6 +126,8 @@ export class PidbV3Analyzer {
   private unexpectedTopLevelSections = 0;
   private duplicateTopLevelSections = 0;
   private rowsWithDuplicateCapturedFields = 0;
+  private unexpectedRowsInAnalyzedSections = 0;
+  private scalarFieldsWithNestedMarkup = 0;
   private rootVersion = '';
   private includeConsumerFields = false;
   private rootNameAttributePresent = false;
@@ -188,6 +207,8 @@ export class PidbV3Analyzer {
         unexpectedTopLevelSections: this.unexpectedTopLevelSections,
         duplicateTopLevelSections: this.duplicateTopLevelSections,
         rowsWithDuplicateCapturedFields: this.rowsWithDuplicateCapturedFields,
+        unexpectedRowsInAnalyzedSections: this.unexpectedRowsInAnalyzedSections,
+        scalarFieldsWithNestedMarkup: this.scalarFieldsWithNestedMarkup,
       },
       identities: {
         substances: identitySummary(this.substances),
@@ -212,6 +233,7 @@ export class PidbV3Analyzer {
         'No lifecycle/status, directionality, evaluated-no-interaction, formulation, route or combination-context semantics are inferred.',
         'Only the documented professional V3 root shape with an explicit false consumer-field flag is recognized.',
         'Text and source identities are never emitted; in-memory values are used only for aggregate join and collision counts.',
+        'Duplicate-pair text comparison uses a collision-safe two-value tuple after Unicode whitespace trimming at value boundaries; interior whitespace and line endings remain significant.',
         'Rights for translation, redistribution, commercial/public use and upstream abstracts remain unresolved by this technical preflight.',
       ],
     };
@@ -227,6 +249,11 @@ export class PidbV3Analyzer {
     this.uniquePaths.add(path);
     this.maxDepth = Math.max(this.maxDepth, depth);
     this.elementCount += 1;
+
+    if (this.activeField && depth > this.activeField.depth) {
+      if (!PROSE_CAPTURE_FIELDS.has(this.activeField.name))
+        this.activeField.nestedMarkup = true;
+    }
 
     if (depth === 1) {
       if (name !== 'UDTRAEK')
@@ -252,6 +279,8 @@ export class PidbV3Analyzer {
           fields: new Map<string, readonly string[]>(),
           fieldNames: new Set<string>(),
         };
+      } else if (ANALYZED_ROW_SECTIONS.has(section)) {
+        this.unexpectedRowsInAnalyzedSections += 1;
       }
     } else if (this.activeRow && depth === this.activeRow.depth + 1) {
       this.activeRow.fieldNames.add(name);
@@ -261,6 +290,7 @@ export class PidbV3Analyzer {
           name,
           parts: [],
           characters: 0,
+          nestedMarkup: false,
         };
     }
     this.stack.push(name);
@@ -329,8 +359,12 @@ export class PidbV3Analyzer {
           part.decodeEntities ? decodeXmlEntities(part.value) : part.value,
         )
         .join('');
-      const existing = this.activeRow.fields.get(name) ?? [];
-      this.activeRow.fields.set(name, [...existing, decoded]);
+      if (this.activeField.nestedMarkup) {
+        this.scalarFieldsWithNestedMarkup += 1;
+      } else {
+        const existing = this.activeRow.fields.get(name) ?? [];
+        this.activeRow.fields.set(name, [...existing, decoded]);
+      }
       this.activeField = undefined;
     }
     if (
@@ -384,7 +418,10 @@ export class PidbV3Analyzer {
           documentationCode: firstField(row, 'ID_Dokumentationsgrad'),
           clinicalSignificanceCode: firstField(row, 'ID_KliniskBetydning'),
           recommendationCode: firstField(row, 'ID_Rekommandation'),
-          textHash: hashText(firstField(row, 'Tekst')),
+          textTupleHash: hashTextTuple(
+            firstField(row, 'Tekst'),
+            firstField(row, 'Rekommandationstekst'),
+          ),
           recommendationTextMissing: !present(
             firstField(row, 'Rekommandationstekst'),
           ),
@@ -562,7 +599,8 @@ export class PidbV3Analyzer {
         ).size > 1
       )
         differingTuple += 1;
-      if (new Set(rows.map((row) => row.textHash)).size > 1) differingText += 1;
+      if (new Set(rows.map((row) => row.textTupleHash)).size > 1)
+        differingText += 1;
     }
     return {
       uniqueUnorderedSubstancePairs: groups.size,
@@ -651,6 +689,22 @@ export class PidbV3Analyzer {
         detail:
           'One or more rows repeat a captured field; the first value is used only for aggregate diagnostics',
       });
+    if (this.unexpectedRowsInAnalyzedSections > 0)
+      issues.push({
+        code: 'unexpected-row-shape',
+        severity: 'integrity',
+        count: this.unexpectedRowsInAnalyzedSections,
+        detail:
+          'One or more direct rows in analyzed sections do not match the documented row shape and are excluded from row diagnostics',
+      });
+    if (this.scalarFieldsWithNestedMarkup > 0)
+      issues.push({
+        code: 'nested-markup-in-scalar-field',
+        severity: 'integrity',
+        count: this.scalarFieldsWithNestedMarkup,
+        detail:
+          'One or more scalar identity or code fields contain nested markup; affected scalar values are treated as missing',
+      });
     const duplicateIdentityRows =
       this.substances.duplicateIdRows +
       this.interactions.duplicateIdRows +
@@ -667,6 +721,23 @@ export class PidbV3Analyzer {
         count: duplicateIdentityRows,
         detail:
           'One or more row identities are repeated; duplicate rows remain counted and unresolved',
+      });
+    const missingIdentityRows =
+      this.substances.missingIdRows +
+      this.interactions.missingIdRows +
+      this.level2.missingIdRows +
+      this.level3.missingIdRows +
+      this.references.missingIdRows +
+      this.documentationTerms.missingIdRows +
+      this.clinicalSignificanceTerms.missingIdRows +
+      this.recommendationTerms.missingIdRows;
+    if (missingIdentityRows > 0)
+      issues.push({
+        code: 'missing-source-identity',
+        severity: 'integrity',
+        count: missingIdentityRows,
+        detail:
+          'One or more row or vocabulary identities are blank or absent; affected identities remain unresolved',
       });
     return issues;
   }

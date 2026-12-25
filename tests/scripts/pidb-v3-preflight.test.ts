@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  validatePidbV3LocalPathLexically,
   validatePidbV3PreflightFile,
   type PidbV3PreflightOptions,
 } from '../../scripts/pidb-v3-preflight.ts';
@@ -74,6 +75,18 @@ function writeFictionalXml(xml: string | Buffer): string {
   return path;
 }
 
+function replaceLast(
+  value: string,
+  search: string,
+  replacement: string,
+): string {
+  const index = value.lastIndexOf(search);
+  if (index === -1) throw new Error('test fixture replacement is missing');
+  return (
+    value.slice(0, index) + replacement + value.slice(index + search.length)
+  );
+}
+
 async function validateXml(
   xml: string | Buffer,
   options: PidbV3PreflightOptions = {},
@@ -138,21 +151,25 @@ describe('production-shaped PIDB V3 preflight', () => {
       rows: 3,
       uniqueIds: 3,
       duplicateIdRows: 0,
+      missingIdRows: 0,
     });
     expect(first.identities.interactions).toEqual({
       rows: 2,
       uniqueIds: 2,
       duplicateIdRows: 0,
+      missingIdRows: 0,
     });
     expect(first.identities.level2).toEqual({
       rows: 2,
       uniqueIds: 2,
       duplicateIdRows: 0,
+      missingIdRows: 0,
     });
     expect(first.identities.level3).toEqual({
       rows: 3,
       uniqueIds: 3,
       duplicateIdRows: 0,
+      missingIdRows: 0,
     });
 
     expect(first.joins.level3RowsWithMissingSubstanceReference).toBe(0);
@@ -253,6 +270,7 @@ describe('production-shaped PIDB V3 preflight', () => {
       rows: 4,
       uniqueIds: 3,
       duplicateIdRows: 1,
+      missingIdRows: 0,
     });
     expect(report.issues.map((issue) => issue.code)).toContain(
       'duplicate-source-identity',
@@ -414,6 +432,225 @@ describe('production-shaped PIDB V3 preflight', () => {
       productionShapedXml().replace('</UDTRAEK>', '</NIVEAU3ER></UDTRAEK>'),
       'malformed-xml',
     );
+  });
+
+  it('counts recommendation-text differences when main pair text matches', async () => {
+    const report = await validateXml(
+      productionShapedXml().replace(
+        '<Tekst>Fictional second pair text.</Tekst>',
+        '<Tekst>Fictional first pair text.</Tekst>',
+      ),
+    );
+    expect(report.pairAnalysis.groupsWithDifferingText).toBe(1);
+  });
+
+  it('counts main-text differences when recommendation text matches', async () => {
+    const report = await validateXml(
+      productionShapedXml().replace(
+        '<Rekommandationstekst>Fictional second recommendation text.</Rekommandationstekst>',
+        '<Rekommandationstekst>Fictional first recommendation text.</Rekommandationstekst>',
+      ),
+    );
+    expect(report.pairAnalysis.groupsWithDifferingText).toBe(1);
+  });
+
+  it('treats pair text tuples as equal after boundary whitespace trimming', async () => {
+    const report = await validateXml(
+      productionShapedXml()
+        .replace(
+          '<Tekst>Fictional second pair text.</Tekst>',
+          '<Tekst>\n  Fictional first pair text.\t</Tekst>',
+        )
+        .replace(
+          '<Rekommandationstekst>Fictional second recommendation text.</Rekommandationstekst>',
+          '<Rekommandationstekst>  Fictional first recommendation text.\n</Rekommandationstekst>',
+        ),
+    );
+    expect(report.pairAnalysis.groupsWithDifferingText).toBe(0);
+  });
+
+  it('uses collision-safe tuple semantics for pair text comparison', async () => {
+    const report = await validateXml(
+      productionShapedXml()
+        .replace(
+          '<Tekst>Fictional first pair text.</Tekst>',
+          '<Tekst>A</Tekst>',
+        )
+        .replace(
+          '<Rekommandationstekst>Fictional first recommendation text.</Rekommandationstekst>',
+          '<Rekommandationstekst>BC</Rekommandationstekst>',
+        )
+        .replace(
+          '<Tekst>Fictional second pair text.</Tekst>',
+          '<Tekst>AB</Tekst>',
+        )
+        .replace(
+          '<Rekommandationstekst>Fictional second recommendation text.</Rekommandationstekst>',
+          '<Rekommandationstekst>C</Rekommandationstekst>',
+        ),
+    );
+    expect(report.pairAnalysis.groupsWithDifferingText).toBe(1);
+  });
+
+  it('reports blank and absent identities across rows and vocabulary terms', async () => {
+    const blankReport = await validateXml(
+      productionShapedXml().replace(
+        '<ID_Niveau3>FICT-L3-3</ID_Niveau3>',
+        '<ID_Niveau3></ID_Niveau3>',
+      ),
+    );
+    expect(blankReport.identities.level3).toEqual({
+      rows: 3,
+      uniqueIds: 2,
+      duplicateIdRows: 0,
+      missingIdRows: 1,
+    });
+    expect(blankReport.issues.map((issue) => issue.code)).toContain(
+      'missing-source-identity',
+    );
+
+    const absentReport = await validateXml(
+      productionShapedXml().replace('<ID_Niveau3>FICT-L3-3</ID_Niveau3>', ''),
+    );
+    expect(absentReport.identities.level3.missingIdRows).toBe(1);
+    expect(absentReport.issues.map((issue) => issue.code)).toContain(
+      'missing-source-identity',
+    );
+
+    const vocabularyReport = await validateXml(
+      productionShapedXml().replace(
+        '<REKOMMANDATION><ID_Rekommandation>FICT-REC-2</ID_Rekommandation>',
+        '<REKOMMANDATION><ID_Rekommandation></ID_Rekommandation>',
+      ),
+    );
+    expect(vocabularyReport.identities.recommendationTerms).toEqual({
+      rows: 2,
+      uniqueIds: 1,
+      duplicateIdRows: 0,
+      missingIdRows: 1,
+    });
+  });
+
+  it('flags unexpected direct row shapes in analyzed sections', async () => {
+    const opened = productionShapedXml().replace(
+      '<NIVEAU3><ID_Niveau2>FICT-L2-A</ID_Niveau2><ID_Niveau3>FICT-L3-3',
+      '<UNKNOWN_ROW><ID_Niveau2>FICT-L2-A</ID_Niveau2><ID_Niveau3>FICT-L3-3',
+    );
+    const report = await validateXml(
+      replaceLast(opened, '</NIVEAU3>', '</UNKNOWN_ROW>'),
+    );
+    expect(report.structure.rowsBySection.NIVEAU3ER).toBe(3);
+    expect(report.identities.level3.rows).toBe(2);
+    expect(report.structure.unexpectedRowsInAnalyzedSections).toBe(1);
+    expect(report.issues.map((issue) => issue.code)).toContain(
+      'unexpected-row-shape',
+    );
+  });
+
+  it('flags nested markup in scalar identity leaves instead of concatenating it', async () => {
+    const report = await validateXml(
+      productionShapedXml().replace(
+        '<ID_Stof>FICT-STOF-A</ID_Stof>',
+        '<ID_Stof>FICT-<X>STOF</X>-A</ID_Stof>',
+      ),
+    );
+    expect(report.structure.scalarFieldsWithNestedMarkup).toBe(1);
+    expect(report.identities.substances).toEqual({
+      rows: 3,
+      uniqueIds: 2,
+      duplicateIdRows: 0,
+      missingIdRows: 1,
+    });
+    expect(report.issues.map((issue) => issue.code)).toContain(
+      'nested-markup-in-scalar-field',
+    );
+
+    const codeReport = await validateXml(
+      productionShapedXml().replace(
+        '<ID_Rekommandation>FICT-REC-1</ID_Rekommandation>',
+        '<ID_Rekommandation>FICT-<X>REC</X>-1</ID_Rekommandation>',
+      ),
+    );
+    expect(codeReport.structure.scalarFieldsWithNestedMarkup).toBe(1);
+    expect(
+      codeReport.vocabularies.level3RowsWithMissingRecommendationCode,
+    ).toBe(1);
+  });
+
+  it('accepts scalar CDATA and legitimate mixed prose controls', async () => {
+    const scalarReport = await validateXml(
+      productionShapedXml().replace(
+        '<ID_Stof>FICT-STOF-A</ID_Stof>',
+        '<ID_Stof><![CDATA[FICT-STOF-A]]></ID_Stof>',
+      ),
+    );
+    expect(scalarReport.identities.substances.uniqueIds).toBe(3);
+    expect(scalarReport.structure.scalarFieldsWithNestedMarkup).toBe(0);
+
+    const proseReport = await validateXml(
+      productionShapedXml().replace(
+        '<Tekst>Fictional first pair text.</Tekst>',
+        '<Tekst>Fictional <b>first</b> pair text.</Tekst>',
+      ),
+    );
+    expect(proseReport.pairAnalysis.uniqueUnorderedSubstancePairs).toBe(2);
+  });
+
+  it('rejects mismatched declaration quotes and accepts valid declarations', async () => {
+    await expectPreflightError(
+      productionShapedXml().replace('version="1.0"', 'version="1.0\''),
+      'malformed-xml',
+    );
+    const report = await validateXml(
+      productionShapedXml().replace('version="1.0"', "version='1.0'"),
+    );
+    expect(report.input.rootVersion).toBe('V3');
+  });
+
+  it('rejects non-XML whitespace outside the root and accepts document whitespace', async () => {
+    await expectPreflightError(
+      productionShapedXml() + '\u00a0',
+      'malformed-xml',
+    );
+    const report = await validateXml(productionShapedXml() + ' \t\n');
+    expect(report.structure.rowsBySection.NIVEAU3ER).toBe(3);
+  });
+
+  it('rejects Windows UNC and device-namespace paths lexically before file access', async () => {
+    const slash = String.fromCharCode(92);
+    const unc = `${slash}${slash}example.invalid${slash}share${slash}fictional.xml`;
+    const forwardUnc = '//example.invalid/share/fictional.xml';
+    const device = `${slash}${slash}?${slash}C:${slash}fictional.xml`;
+    const deviceUnc = `${slash}${slash}?${slash}UNC${slash}example.invalid${slash}share${slash}fictional.xml`;
+    expect(win32.isAbsolute(unc)).toBe(true);
+    for (const path of [unc, forwardUnc, device, deviceUnc]) {
+      let code = '';
+      try {
+        validatePidbV3LocalPathLexically(path, 'win32');
+      } catch (error) {
+        code = (error as { code?: string }).code ?? '';
+      }
+      expect(code).toBe('invalid-local-file');
+    }
+    expect(() =>
+      validatePidbV3LocalPathLexically(`C:${slash}fictional.xml`, 'win32'),
+    ).not.toThrow();
+    expect(() =>
+      validatePidbV3LocalPathLexically('C:/fictional.xml', 'win32'),
+    ).not.toThrow();
+    expect(() =>
+      validatePidbV3LocalPathLexically('/tmp/fictional.xml', 'darwin'),
+    ).not.toThrow();
+    let posixNetworkCode = '';
+    try {
+      validatePidbV3LocalPathLexically(forwardUnc, 'darwin');
+    } catch (error) {
+      posixNetworkCode = (error as { code?: string }).code ?? '';
+    }
+    expect(posixNetworkCode).toBe('invalid-local-file');
+    await expect(validatePidbV3PreflightFile(unc)).rejects.toMatchObject({
+      code: 'invalid-local-file',
+    });
   });
 
   it('enforces local explicit-file and size/hash boundaries', async () => {

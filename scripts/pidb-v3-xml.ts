@@ -1,6 +1,8 @@
 const MAX_TAG_CHARACTERS = 64 * 1024;
 const MAX_ATTRIBUTES_PER_ELEMENT = 32;
 const MAX_ENTITY_REFERENCE_CHARACTERS = 32;
+const XML_DECLARATION_PATTERN =
+  /^xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.0\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\3)?[ \t\r\n]*$/u;
 
 export class PidbV3PreflightError extends Error {
   readonly code: string;
@@ -18,6 +20,13 @@ export function fail(code: string, detail: string): never {
 
 function isXmlWhitespace(value: string): boolean {
   return value === ' ' || value === '\t' || value === '\n' || value === '\r';
+}
+
+function isXmlWhitespaceOnly(value: string): boolean {
+  for (const character of value) {
+    if (!isXmlWhitespace(character)) return false;
+  }
+  return true;
 }
 
 function validateXmlCharacters(value: string): void {
@@ -363,13 +372,11 @@ export class SafeXmlEventParser {
         const instruction = rest.slice(2, end);
         if (
           this.xmlDeclarationAllowed &&
-          /^xml\s/u.test(instruction) &&
-          !/^xml\s+version\s*=\s*["']1\.0["'](?:\s+encoding\s*=\s*["'][A-Za-z][A-Za-z0-9._-]*["'])?(?:\s+standalone\s*=\s*["'](?:yes|no)["'])?\s*$/u.test(
-            instruction,
-          )
+          /^xml[ \t\r\n]/u.test(instruction) &&
+          !XML_DECLARATION_PATTERN.test(instruction)
         )
           fail('malformed-xml', 'XML declaration is malformed');
-        if (!(this.xmlDeclarationAllowed && /^xml\s/u.test(instruction)))
+        if (!(this.xmlDeclarationAllowed && /^xml[ \t\r\n]/u.test(instruction)))
           fail(
             'unsupported-xml-construct',
             'XML processing instructions are unsupported',
@@ -440,7 +447,7 @@ export class SafeXmlEventParser {
       this.textTail = combined.slice(-2);
       this.entityValidator.write(value);
     }
-    if ((!this.rootSeen || this.rootClosed) && value.trim().length > 0)
+    if ((!this.rootSeen || this.rootClosed) && !isXmlWhitespaceOnly(value))
       fail('malformed-xml', 'XML text appears outside the root element');
     this.xmlDeclarationAllowed = false;
     events.push({ type: 'text', value, decodeEntities: entities });

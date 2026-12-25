@@ -59,14 +59,18 @@ node scripts/pidb-v3-preflight.ts /absolute/local.xml [--expected-bytes N] [--ex
 The utility:
 
 - requires an explicit absolute local regular file and performs no network, dependency installation, Appwrite, iOS or package-publication work;
+- lexically rejects UNC, device-namespace and network-style input paths before `lstat`/open; mapped drives and operating-system network mounts are not guaranteed detectable from path syntax, so the operator must still verify that the explicit file is local;
 - streams the file instead of loading it as a DOM/tree, with default bounds of 128 MiB, 2,000,000 elements, depth 64 and 1 MiB per captured field;
 - rejects DTDs, entity declarations, external entities/I/O, non-initial processing instructions, malformed XML, unsupported versions and consumer-context files;
 - recognizes only the documented professional root shape: `UDTRAEK`, exact `version="V3"`, nonempty `navn`, exact `iIncludeBorgerFelter="False"`;
+- requires matching quote delimiters in the XML declaration and permits only XML whitespace (space, tab, CR or LF) outside the root element;
 - supports the observed UTF-8/default and ISO-8859-1 declaration forms used for technical assessment;
 - optionally enforces exact byte count and SHA-256 supplied by the operator;
 - reports only aggregate structural counts, input hash/bytes/encoding/root metadata, validation issues, identity/join/vocabulary/collision counts and limitations;
+- reports blank or absent tracked identities, unexpected direct row shapes in analyzed sections, and nested markup in scalar identity/code leaves as aggregate integrity issues; affected scalar values are treated as missing, while documented mixed/CDATA prose fields remain accepted;
 - preserves row order internally only for aggregate collision diagnostics and never emits row content, source identities, abstracts, file path, individual pair keys or medical advice;
 - keeps every duplicate unordered pair group conceptually unresolved pending clinical context; it does not discard either row or select a winner;
+- compares duplicate-pair text as a collision-safe two-value tuple of XML-decoded `Tekst` and `Rekommandationstekst` after Unicode whitespace trimming at value boundaries; interior whitespace and line endings remain significant, and neither values nor per-record hashes are emitted;
 - distinguishes missing recommendation text, unavailable lifecycle semantics, unsupported version/context and legacy-XSD root-attribute mismatch.
 
 The root-attribute issue is reported because the published 2015 XSD rejects `iIncludeBorgerFelter`; the utility does **not** normalize or silently modify input and does not claim that the 2015 XSD is current or exact. Tests use small production-shaped fictional XML plus malformed, oversized, duplicate, dangling-reference, unknown-vocabulary-code and consumer-context negative controls. Fixtures are invented and contain no real interaction content.
