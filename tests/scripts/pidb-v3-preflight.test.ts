@@ -336,6 +336,65 @@ describe('production-shaped PIDB V3 preflight', () => {
     expect(report.structure.rowsBySection.STOFFER).toBe(3);
   });
 
+  it('keeps valid CDATA text literal inside captured fields', async () => {
+    const report = await validateXml(
+      productionShapedXml().replace(
+        '<Tekst>Fictional first pair text.</Tekst>',
+        '<Tekst><![CDATA[Fictional & raw text]]></Tekst>',
+      ),
+    );
+    expect(report.pairAnalysis.uniqueUnorderedSubstancePairs).toBe(2);
+  });
+
+  it('does not decode entity-looking text inside CDATA', async () => {
+    const report = await validateXml(
+      productionShapedXml()
+        .replace(
+          '<Tekst>Fictional first pair text.</Tekst>',
+          '<Tekst>A &amp; B</Tekst>',
+        )
+        .replace(
+          '<Tekst>Fictional second pair text.</Tekst>',
+          '<Tekst><![CDATA[A &amp; B]]></Tekst>',
+        ),
+    );
+    expect(report.pairAnalysis.groupsWithDifferingText).toBe(1);
+  });
+
+  it('accepts a CDATA opener split across a stream chunk boundary', async () => {
+    const xml = productionShapedXml();
+    const marker = 'Fictional first pair text.';
+    const prefixBytes = Buffer.byteLength(xml.slice(0, xml.indexOf(marker)));
+    const paddingLength = 65534 - prefixBytes;
+    expect(paddingLength).toBeGreaterThan(0);
+    const report = await validateXml(
+      xml.replace(
+        marker,
+        'x'.repeat(paddingLength) + '<![CDATA[' + marker + ']]>',
+      ),
+    );
+    expect(report.input.bytes).toBeGreaterThan(65536);
+  });
+
+  it('detects an explicit lifecycle/status field without capturing its content', async () => {
+    const report = await validateXml(
+      productionShapedXml().replace(
+        '<ID_Niveau3>FICT-L3-1</ID_Niveau3><ID_Dokumentationsgrad>',
+        '<ID_Niveau3>FICT-L3-1</ID_Niveau3><Status>fictional-status</Status><ID_Dokumentationsgrad>',
+      ),
+    );
+    expect(
+      report.contentGaps.level3RowsWithExplicitLifecycleOrStatusField,
+    ).toBe(1);
+  });
+
+  it('enforces the parser bound on unfinished markup before the file end', async () => {
+    await expectPreflightError(
+      productionShapedXml().replace('</UDTRAEK>', '<!--' + 'x'.repeat(70000)),
+      'input-too-large',
+    );
+  });
+
   it('rejects unsafe DTD/entity constructs and malformed XML without evaluating input', async () => {
     await expectPreflightError(
       productionShapedXml().replace(
