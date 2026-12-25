@@ -6,6 +6,7 @@ const OFFICIAL_HOSTS: readonly string[] = [
   'nomenclator.anm.ro',
   'www.anm.ro',
   'www.ema.europa.eu',
+  'spor.ema.europa.eu',
 ];
 
 export function validateOfficialTransferUrl(

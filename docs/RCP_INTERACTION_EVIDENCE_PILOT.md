@@ -32,6 +32,8 @@ The bounded pilot uses only these public official source families:
 - ANMDMR workbook: <https://nomenclator.anm.ro/files/nomenclator.xlsx>
 - EMA download-format page: <https://www.ema.europa.eu/en/about-us/about-website/download-website-data-json-data-format>
 - EMA EPAR documents JSON: <https://www.ema.europa.eu/en/documents/report/documents-output-epar_documents_json-report_en.json>
+- EMA SPOR SMS public CSV export: <https://spor.ema.europa.eu/web-ui-data-backend/download/csv>
+- EMA SMS external-user guidance: <https://www.ema.europa.eu/en/documents/other/sms-guidance-external-users_en.pdf#page=14>
 - Official Romanian product-information PDFs linked from those indexes.
 
 Section 4.5 is identified by EMA QRD term `200000029809`. References to
@@ -72,6 +74,12 @@ request. Plain HTTP is accepted only for a legacy official ANMDMR document
 URL with an independently trusted expected SHA-256; use the HTTPS form whenever
 available. This is not a bulk scraper.
 
+Most remote resources remain limited to 40 MiB. The current EMA SMS CSV has a
+separate explicit 64 MiB cap because the authoritative export is larger than a
+product-information PDF; exceeding that cap, omitting its exact expected
+SHA-256, or using a host outside the explicit ANMDMR/EMA/SPOR allowlist fails
+closed. No generic bulk download or unbounded mirroring mode exists.
+
 The manifest is private operator input. It names the crosswalk version, gate
 state, exact public source URLs, expected hashes when stable, product lookup
 method, and the small set of source-product ingredient keys. The manifest and
@@ -88,11 +96,11 @@ creation.
 
 Outputs inside the private workdir are:
 
-- `candidate-review-export.json`: private human-review rows with exact source
-  excerpts, precise locators, direction labels, qualifiers preserved as the
-  exact source block, deterministic draft review wording, provenance, and gate
-  state. This file contains real source text and must never be committed,
-  attached publicly, logged, or copied into CI/release artifacts.
+- `candidate-review-export.json`: private human-review rows and explicit
+  role-based exclusions with exact source excerpts, precise locators, direction
+  labels, evidence qualifiers, deterministic draft review wording, provenance,
+  and gate state. This file contains real source text and must never be
+  committed, attached publicly, logged, or copied into CI/release artifacts.
 - `aggregate-summary.json`: aggregate counts, public URLs, hashes, gate state,
   and limitations only.
 - `source-cache/` and `extracted-pages/`: private local source and extraction
@@ -102,6 +110,41 @@ The CLI prints only the aggregate summary. It does not print row text, source
 excerpts, abstracts, credentials, or clinical findings.
 
 ## Identity, mapping, and invalidation semantics
+
+### Versioned ingredient identity evidence
+
+An `exact-authority` crosswalk claim is not self-proving. Every declared label
+or alias that can participate in matching must be independently linked to
+explicit `identityEvidence` in the same versioned crosswalk. Evidence records
+state the exact alias, evidence version, authority system and identifier,
+candidate-corroboration state, method, and one or more HTTPS source references
+with SHA-256 and optional retrieval time/locator. Supported methods are exact
+authority preferred names, exact authority public aliases, official bilingual
+parallel text, and official product-composition evidence. Missing, malformed,
+unreviewed, conflicting, ambiguous, or incomplete evidence fails closed in the
+CLI. Direct registry use also degrades an incompletely proven exact claim to
+candidate-unverified rather than silently trusting it.
+
+Term matching is exact Unicode case-insensitive whole-token matching. It does
+not strip Romanian diacritics, stem grammatical forms, infer class membership,
+split combinations, infer salts, use ATC/strength similarity, or silently
+replace a missing term. Declaring an inflected or accented form therefore
+requires its own explicit evidence. Keeping a salt-form identifier in
+`relatedAuthorityIdentities` is provenance only: it must remain distinct from
+the active-moiety authority identifier and never becomes a substitute match.
+
+When EMA SMS is the authority, the pilot requires the pinned official SMS CSV
+reference and validates only aggregate identity facts in memory: the authority
+identifier must exist as a current valid human-use SMS substance with the SVG
+flag set; exact preferred-name evidence must match that substance's preferred
+name; exact public-alias evidence must match one of its exact exported names
+and must not resolve to multiple valid human SMS identities. Bilingual or
+product-composition evidence validates the authority identity and provenance
+shape but is not treated as proof of an SMS alias. No SMS row text is emitted.
+Candidate-corroborated evidence remains a review input, not clinical approval,
+permission to redistribute, or permission to translate.
+
+### Product, document, and section mapping
 
 ANMDMR exact mapping is established only when one workbook row and one official
 index row agree on the exact CIM and packaging authorization identifier, the
@@ -173,13 +216,32 @@ conflicts, and unresolved rows remain distinct. A scoped negative is limited to
 its stated source scope and is never generalized to safety.
 
 Combination, salt, class, and nonmedicinal-context phrases are matched only as
-explicit complete crosswalk terms. They are not silently split into components.
-Exact ingredient authority requires the crosswalk entry to be marked
-`exact-authority`; candidate and unsupported identities remain review-only.
-Unsupported identities do not participate in pair retrieval. Both the
-source-product ingredient and the interacting ingredient are checked before a
-pair or exact-claim state can be represented; if either side is not exact, the
-row remains review-only/unresolved.
+explicit complete crosswalk terms. They are not silently split into components,
+and class membership is never inferred. Unsupported identities do not
+participate in pair retrieval. Both the source-product ingredient and the
+interacting ingredient are checked after evidence validation before a pair or
+exact-claim state can be represented; if either side is not exact, the row
+remains review-only/unresolved.
+
+A matched term is not automatically a counterpart. The extractor records a
+conservative role assessment. A subsection-heading mention or interaction
+context in the same sentence can remain a direct counterpart candidate. A
+mention inside a dose-qualified slash-separated combination regimen is emitted
+only as an explicit exclusion with provenance, not as a candidate; this prevents
+a background regimen component from becoming an actionable pair. A mention
+without either marker is also excluded as uncertain and review-required. These
+exclusions keep the document review identity, crosswalk version, exact excerpt,
+locator, term identity, role reason, and non-activation flags so the omission is
+auditable rather than silent.
+
+Evidence qualifiers are metadata, not clinical conclusions. They preserve
+combination-regimen/non-isolated attribution, single-dose, population,
+historical-comparator, in-vitro, pharmacokinetic, monitoring,
+nonmedication-context, class-level/no-member-inference, no-study, theoretical,
+and scoped-negative constraints where deterministic language supports them.
+Multi-substance or combination-regimen negative evidence is never generalized
+to universal pair safety, and a nonmedicinal context never becomes a medicinal
+ingredient.
 
 The draft synthesis is deterministic review wording derived only from the
 extracted source block and its locator. It is not model memory and is not a
@@ -189,44 +251,62 @@ clinical claim.
 
 The corrected local pilot was executed through `scripts/rcp-evidence-pilot.ts`
 against three bounded official Romanian product-information PDFs on
-2026-12-25. The final validation run retrieved six remote resources
-sequentially in approximately 26.2 seconds. No raw label prose or generated real
-row is reproduced here.
+2026-12-25. The final validation run retrieved seven remote resources
+sequentially in approximately 29 seconds. The seventh resource was the pinned
+official EMA SMS CSV export used only for aggregate exact-identity validation.
+No raw label prose or generated real row is reproduced here.
 
 Aggregate results:
 
-| Measure                                                                       | Count |
-| ----------------------------------------------------------------------------- | ----: |
-| Documents processed                                                           |     3 |
-| Documents with exact target SmPC span selected                                |     3 |
-| Documents with section 4.5 extracted inside the selected span                 |     3 |
-| Exact ANMDMR product/authorization mappings                                   |     1 |
-| Ambiguous product/authorization mappings                                      |     1 |
-| Unresolved product/authorization mappings                                     |     1 |
-| Invalid-provenance documents                                                  |     0 |
-| Candidate review rows                                                         |    10 |
-| Unique unordered review pair keys                                             |     9 |
-| Conflicting pair keys                                                         |     0 |
-| Rows with candidate-unverified ingredient identity                            |    10 |
-| Rows with unresolved evidence status because exact ingredient proof is absent |    10 |
+| Measure                                                       | Count |
+| ------------------------------------------------------------- | ----: |
+| Documents processed                                           |     3 |
+| Documents with exact target SmPC span selected                |     3 |
+| Documents with section 4.5 extracted inside the selected span |     3 |
+| Exact ANMDMR product/authorization mappings                   |     1 |
+| Ambiguous product/authorization mappings                      |     1 |
+| Unresolved product/authorization mappings                     |     1 |
+| Invalid-provenance documents                                  |     0 |
+| Candidate review rows                                         |     9 |
+| Explicit role-exclusion review records                        |     1 |
+| Unique unordered review pair keys                             |     9 |
+| Conflicting pair keys                                         |     0 |
+| Rows with exact-authority ingredient/context identity         |     8 |
+| Rows with candidate-unverified ingredient identity            |     1 |
+| Rows with reported-interaction-candidate deterministic status |     6 |
+| Rows with scoped-negative deterministic status                |     2 |
+| Rows with unresolved deterministic status                     |     1 |
+| Rows with unresolved directionality                           |     9 |
+| Background-regimen exclusions                                 |     1 |
 
-All 10 candidate rows came only from the single exact ANMDMR mapping. The
+The nine candidate rows came only from the single exact ANMDMR mapping. The
 ambiguous EMA/ANMDMR case and the unresolved multi-SmPC case produced zero
 target-attributed rows even though their target spans were structurally exact.
-This is why the candidate total changed downward from the initial pre-correction
-pilot. Directionality for those 10 rows was unresolved; these counts are
-extraction metadata, not clinical findings.
+Eight candidates had exact identity/context evidence, including a nonmedicinal
+context; one class row remained candidate-unverified with no member inference.
+One mention inside a dose-qualified background combination regimen was not
+emitted as a candidate: it was preserved as an explicit
+`background-regimen-component-not-counterpart` exclusion with provenance. These
+counts are extraction metadata, not clinical findings, and the eight exact
+identities are not eight clinically approved interactions.
+
+EMA SMS validation was aggregate-only: 227,073 CSV rows were read, 73,388
+unique authority identifiers were observed, nine exact-authority crosswalk
+entries were validated, ten identity-evidence links were validated, and one
+related salt-form identity was validated. No SMS row, abstract, raw clinical
+record, or content-bearing export was written to the repository.
 
 Observed public source/version/hash evidence:
 
-| Resource                                                                                                                                         | Version/date evidence                       | SHA-256                                                            |
-| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------ |
-| ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot        | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `ad14414473971c47e322f0f5c123ed58b585a8d9e0c690635942103c915405c3` |
-| EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T05:51:14Z`      | `e3a9545e748d29873954572b98309f2d73eaaf220403d9a9f00d84629c93e54b` |
-| [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                    | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
-| [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf)  | EMA JSON update time `2026-10-08T12:03:00Z` | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |
-| [EMA Romanian multi-SmPC structural example](https://www.ema.europa.eu/ro/documents/product-information/xarelto-epar-product-information_ro.pdf) | EMA JSON update time `2026-09-22T13:29:00Z` | `d8bd40e6d322d24b2460a99e93bd418794359a23a184467558a3fcf6923c5fdf` |
+| Resource                                                                                                                                         | Version/date evidence                          | SHA-256                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------ |
+| ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot           | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `5675569277f147c9cc61c99253f70b4ac5d6b0c4b180effaf4be26c6dfe7c035` |
+| EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T17:51:11Z`         | `3769e711974298d8b079e2db2fc8636685e75199a27820b1d9cd516e5cb8ef09` |
+| EMA SMS CSV                                                                                                                                      | CSV retrieval timestamp `2026-12-25T18:13:20Z` | `a44aa559bdc61f8720af02213e942baf78690c554009a644277ada14b4e79c64` |
+| [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                       | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
+| [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf)  | EMA JSON update time `2026-10-08T12:03:00Z`    | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |
+| [EMA Romanian multi-SmPC structural example](https://www.ema.europa.eu/ro/documents/product-information/xarelto-epar-product-information_ro.pdf) | EMA JSON update time `2026-09-22T13:29:00Z`    | `d8bd40e6d322d24b2460a99e93bd418794359a23a184467558a3fcf6923c5fdf` |
 
 Structural target-span validation on the real multi-SmPC example, using only
 page/status aggregates and no label text:
@@ -248,15 +328,21 @@ reference match (`match-count:1`), so CIM/authorization remained ambiguous and
 no row was selected. This was a real ambiguity caused by packaging/authorization
 rows, not a synthetic defect.
 
+The ANMDMR index page and EPAR JSON are dynamic resources; their bytes can
+change between bounded runs without changing the pinned sample PDF or SMS CSV
+hashes. A private manifest must be refreshed deliberately and reviewed rather
+than silently accepting a changed official index.
+
 ## Limitations and unresolved gates
 
-- Ingredient identity is unresolved. Anonymous SPOR SMS API endpoints tested
-  during assessment returned HTTP 401, but that does not establish that public
-  SMS data are inaccessible: EMA documents a public CSV export. The CSV was not
-  used for this blocker correction, and exact source equivalence, rights,
-  versioning, and clinical review remain unproven. No EMA SMS exact ingredient
-  identifier was claimed. All real pilot rows are `candidate-unverified` and
-  `unresolved` pending a documented exact-ingredient crosswalk.
+- Ingredient identity evidence is limited to explicitly declared exact terms in
+  the private versioned crosswalk. The SMS CSV validation proves only the
+  aggregate current-valid-human identifier and exact exported-name facts needed
+  by that crosswalk. It does not validate the textual content of linked bilingual
+  evidence PDFs, infer grammatical variants, validate class membership, approve
+  clinical use, or settle translation/redistribution rights. Identity evidence
+  references are review attestations with URLs and hashes; independent audit and
+  clinical signoff remain separate.
 - ANMDMR pages contain copyright/all-rights-reserved wording. Denis approved
   only the bounded private local technical assessment. Redistribution,
   translation, derived database publication, commercial use, and any upstream

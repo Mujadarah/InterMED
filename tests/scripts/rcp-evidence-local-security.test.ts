@@ -72,6 +72,17 @@ describe('official source transfer validation', () => {
     expect(() =>
       validateOfficialTransferUrl('https://www.anm.ro/_/_RCP/FICT.pdf'),
     ).not.toThrow();
+    expect(() =>
+      validateOfficialTransferUrl(
+        'https://spor.ema.europa.eu/web-ui-data-backend/download/csv',
+        HASH,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      validateOfficialTransferUrl(
+        'https://example.ema.europa.eu/fictional.csv',
+      ),
+    ).toThrow(/outside the approved official pilot boundary/u);
   });
 
   it('validates a redirect destination before requesting it', async () => {

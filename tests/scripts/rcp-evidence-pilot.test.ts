@@ -82,6 +82,34 @@ FICT PRODUCT A 1 mg comprimate filmate
   ];
 }
 
+function fictionalIdentityEvidence(alias: string, authorityIdentifier: string) {
+  return {
+    alias,
+    method: 'authority-exact-public-alias' as const,
+    evidenceVersion: 'fictional-identity-evidence-v1',
+    authoritySystem: 'fictional-authority',
+    authorityIdentifier,
+    reviewStatus: 'candidate-corroborated' as const,
+    sources: [
+      {
+        url: 'https://example.invalid/fictional-identity.pdf',
+        sha256: 'd'.repeat(64),
+        retrievalTime: '2026-01-01T00:00:00.000Z',
+        locator: 'fictional exact alias table',
+      },
+    ],
+  };
+}
+
+function evidenceForTerms(
+  terms: readonly string[],
+  authorityIdentifier: string,
+) {
+  return terms.map((term) =>
+    fictionalIdentityEvidence(term, authorityIdentifier),
+  );
+}
+
 function crosswalk() {
   return {
     version: 'fictional-crosswalk-v1',
@@ -94,6 +122,10 @@ function crosswalk() {
         authoritySystem: 'fictional-authority',
         authorityIdentifier: 'FICT-ING-A',
         kind: 'single-ingredient' as const,
+        identityEvidence: evidenceForTerms(
+          ['fictional alpha', 'alfa fictivă'],
+          'FICT-ING-A',
+        ),
       },
       {
         key: 'ingredient:beta',
@@ -103,6 +135,7 @@ function crosswalk() {
         authoritySystem: 'fictional-authority',
         authorityIdentifier: 'FICT-ING-B',
         kind: 'single-ingredient' as const,
+        identityEvidence: evidenceForTerms(['fictional beta'], 'FICT-ING-B'),
       },
       {
         key: 'ingredient:gamma',
@@ -121,6 +154,10 @@ function crosswalk() {
         authoritySystem: 'fictional-authority',
         authorityIdentifier: 'FICT-COMB-SALT',
         kind: 'combination' as const,
+        identityEvidence: evidenceForTerms(
+          ['fictional salt combination'],
+          'FICT-COMB-SALT',
+        ),
       },
     ],
   };
@@ -543,11 +580,15 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
         'scoped-negative',
       ],
       [
+        'Nu au fost observate interacţiuni semnificative clinic între fictional alpha și fictional beta în studiul fictiv descris.',
+        'scoped-negative',
+      ],
+      [
         'La pacienţii adulţi, administrarea cu fictional beta a fost descrisă în studiul fictiv.',
         'adult-only-scope',
       ],
       [
-        'Fictional beta este enumerat în contextul unui mecanism neprecizat.',
+        'Administrarea cu fictional beta este enumerată în contextul unui mecanism neprecizat.',
         'unresolved',
       ],
     ] as const;
@@ -833,5 +874,197 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     expect(aggregate).not.toContain('exactExcerpt');
     expect(aggregate).not.toContain('draftSynthesis');
     expect(summarizeRegistry(registry).totals.candidates).toBe(1);
+  });
+
+  it('uses exact case-insensitive whole-token aliases without blanket accent folding', () => {
+    const mismatched = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea cu fictional betă a determinat modificarea expunerii.',
+        ),
+      ]),
+    );
+    expect(mismatched.candidates).toHaveLength(0);
+    const control = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea cu fictional beta a determinat modificarea expunerii.',
+        ),
+      ]),
+    );
+    expect(control.candidates).toHaveLength(1);
+    expect(control.candidates[0]?.interactingIngredientKey).toBe(
+      'ingredient:beta',
+    );
+  });
+
+  it('does not honor an exact-authority claim when any matching term lacks provenance', () => {
+    const input = inputFixture([
+      documentFixture(
+        'Administrarea cu fictional beta a determinat modificarea expunerii.',
+      ),
+    ]);
+    const withoutEvidence: RcpEvidenceInput = {
+      ...input,
+      crosswalk: {
+        ...input.crosswalk,
+        entries: input.crosswalk.entries.map((entry) =>
+          entry.key === 'ingredient:beta'
+            ? { ...entry, identityEvidence: [] }
+            : entry,
+        ),
+      },
+    };
+    const registry = buildEvidenceRegistry(withoutEvidence);
+    expect(registry.candidates[0]?.crosswalkStatus).toBe(
+      'candidate-unverified',
+    );
+    expect(registry.candidates[0]?.status).toBe('unresolved');
+  });
+
+  it('excludes a background regimen component while retaining the legitimate direct counterpart', () => {
+    const input = inputFixture([
+      documentFixture(
+        `Fictional beta: in vitro, fictional alpha inhibă metabolismul. Administrarea concomitentă a unei doze unice de fictional beta (0,5 mg) la pacienții cu HIV care au primit combinația de fictional alpha / fictional gamma / fictional delta (600 mg / 50 mg / 300 mg o dată pe zi) a condus la creșterea expunerii la fictional beta în comparație cu valorile istorice la subiecți sănătoși.`,
+      ),
+    ]);
+    const exactGammaInput: RcpEvidenceInput = {
+      ...input,
+      crosswalk: {
+        ...input.crosswalk,
+        entries: input.crosswalk.entries.map((entry) =>
+          entry.key === 'ingredient:gamma'
+            ? {
+                ...entry,
+                identityStatus: 'exact-authority' as const,
+                identityEvidence: evidenceForTerms(
+                  ['fictional gamma'],
+                  'FICT-ING-G',
+                ),
+              }
+            : entry,
+        ),
+      },
+    };
+    const registry = buildEvidenceRegistry(exactGammaInput);
+    expect(
+      registry.candidates.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:beta']);
+    const beta = registry.candidates[0];
+    expect(beta?.roleAssessment.role).toBe('direct-counterpart-candidate');
+    expect(beta?.status).toBe('reported-interaction-candidate');
+    expect(beta?.evidenceQualifiers).toEqual(
+      expect.arrayContaining([
+        'combination-regimen-evidence',
+        'non-isolated-source-attribution',
+        'single-dose',
+        'hiv-population',
+        'historical-healthy-comparator',
+      ]),
+    );
+    expect(registry.exclusions).toHaveLength(1);
+    expect(registry.exclusions[0]?.interactingIngredientKey).toBe(
+      'ingredient:gamma',
+    );
+    expect(registry.exclusions[0]?.reason).toBe(
+      'background-regimen-component-not-counterpart',
+    );
+    expect(registry.exclusions[0]?.exactExcerpt).toContain(
+      'combinația de fictional alpha / fictional gamma',
+    );
+    expect(registry.exclusions[0]?.clinicalUseApproved).toBe(false);
+    expect(summarizeRegistry(registry).totals.exclusions).toBe(1);
+  });
+
+  it('keeps uncertain unheaded mentions out of candidate rows with review provenance', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta este enumerat într-o listă auxiliară fără relație farmacologică.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(0);
+    expect(registry.exclusions).toHaveLength(1);
+    expect(registry.exclusions[0]?.reason).toBe(
+      'role-uncertain-review-required',
+    );
+    expect(registry.exclusions[0]?.locator.section).toBe('4.5');
+  });
+
+  it('classifies deterministic pharmacokinetic change wording as a reported candidate while preserving scope qualifiers', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta: metabolismul fictional alpha este modificat de fictional beta, determinând o creștere a ASC a fictional alpha.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.status).toBe(
+      'reported-interaction-candidate',
+    );
+    expect(registry.candidates[0]?.evidenceQualifiers).toContain(
+      'directional-pharmacokinetic-effects-described',
+    );
+  });
+
+  it('does not inherit interaction context across sentence boundaries', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea cu fictional beta a determinat modificarea expunerii. Ulterior fictional gamma este enumerat într-o listă auxiliară.',
+        ),
+      ]),
+    );
+    expect(
+      registry.candidates.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:beta']);
+    expect(registry.exclusions).toHaveLength(1);
+    expect(registry.exclusions[0]?.interactingIngredientKey).toBe(
+      'ingredient:gamma',
+    );
+    expect(registry.exclusions[0]?.reason).toBe(
+      'role-uncertain-review-required',
+    );
+  });
+
+  it('preserves class-level no-study evidence without inferring members or pair safety', () => {
+    const input = inputFixture([
+      documentFixture(
+        'Fictional class: membrii fictional class sunt metabolizați pe o cale comună. Interacțiunea cu fictional alpha este posibilă, dar nu a fost studiată.',
+      ),
+    ]);
+    const classInput: RcpEvidenceInput = {
+      ...input,
+      crosswalk: {
+        ...input.crosswalk,
+        entries: [
+          ...input.crosswalk.entries,
+          {
+            key: 'class:fictional',
+            label: 'fictional class',
+            aliases: ['fictional class'],
+            identityStatus: 'candidate-unverified' as const,
+            authoritySystem: null,
+            authorityIdentifier: null,
+            kind: 'class' as const,
+          },
+        ],
+      },
+    };
+    const registry = buildEvidenceRegistry(classInput);
+    const row = registry.candidates.find(
+      (candidate) => candidate.interactingIngredientKey === 'class:fictional',
+    );
+    expect(row?.status).toBe('unresolved');
+    expect(row?.interactingTerm.kind).toBe('class');
+    expect(row?.evidenceQualifiers).toEqual(
+      expect.arrayContaining([
+        'class-level-no-member-inference',
+        'not-studied',
+      ]),
+    );
+    expect(row?.clinicalUseApproved).toBe(false);
   });
 });

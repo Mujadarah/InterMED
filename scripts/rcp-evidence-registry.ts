@@ -20,8 +20,11 @@ import type {
   RcpEvidenceDirectionality,
   RcpEvidenceDocument,
   RcpEvidenceDocumentInput,
+  RcpEvidenceExclusion,
+  RcpEvidenceExclusionReason,
   RcpEvidenceInput,
   RcpEvidenceLocator,
+  RcpEvidenceRoleAssessment,
   RcpEvidenceRegistry,
   RcpPdfPageText,
   RcpSectionExtraction,
@@ -288,33 +291,98 @@ interface TermMatch {
   readonly source: 'heading' | 'body';
 }
 
+function exactCaseFold(value: string): string {
+  return value.normalize('NFC').toLowerCase();
+}
+
+const STRUCTURAL_IDENTITY_METHODS = new Set([
+  'authority-exact-preferred-name',
+  'authority-exact-public-alias',
+  'official-bilingual-parallel-text',
+  'official-product-composition',
+]);
+
+function exactAuthorityEvidenceComplete(entry: RcpCrosswalkEntry): boolean {
+  if (
+    entry.identityStatus !== 'exact-authority' ||
+    entry.authoritySystem === null ||
+    entry.authorityIdentifier === null
+  ) {
+    return false;
+  }
+  const evidence = entry.identityEvidence;
+  if (!evidence || evidence.length === 0) return false;
+  const declaredTerms = new Set(
+    [entry.label, ...entry.aliases]
+      .map((term) => exactCaseFold(collapseWhitespace(term)))
+      .filter((term) => term.length > 0),
+  );
+  const provenAliases = new Set<string>();
+  for (const item of evidence) {
+    if (
+      !STRUCTURAL_IDENTITY_METHODS.has(item.method) ||
+      item.reviewStatus !== 'candidate-corroborated' ||
+      item.evidenceVersion.trim().length === 0 ||
+      item.authoritySystem !== entry.authoritySystem ||
+      item.authorityIdentifier !== entry.authorityIdentifier ||
+      item.sources.length === 0 ||
+      item.sources.some(
+        (source) =>
+          !source.url.startsWith('https://') ||
+          !/^[0-9a-f]{64}$/u.test(source.sha256),
+      )
+    ) {
+      return false;
+    }
+    const alias = exactCaseFold(collapseWhitespace(item.alias));
+    if (alias.length === 0 || !declaredTerms.has(alias)) return false;
+    provenAliases.add(alias);
+  }
+  for (const term of declaredTerms) {
+    if (!provenAliases.has(term)) return false;
+  }
+  return true;
+}
+
+function effectiveIdentityStatus(
+  entry: RcpCrosswalkEntry,
+): RcpCrosswalkEntry['identityStatus'] {
+  if (
+    entry.identityStatus === 'exact-authority' &&
+    !exactAuthorityEvidenceComplete(entry)
+  ) {
+    return 'candidate-unverified';
+  }
+  return entry.identityStatus;
+}
+
 function findAliasMatches(
   text: string,
   entries: readonly RcpCrosswalkEntry[],
   source: 'heading' | 'body',
 ): readonly TermMatch[] {
-  const foldedText = foldRomanian(text);
+  const searchableText = exactCaseFold(text);
   const matches: TermMatch[] = [];
   for (const entry of entries) {
     const aliases = [...new Set([entry.label, ...entry.aliases])]
       .filter((alias) => alias.trim().length > 0)
       .sort((a, b) => b.length - a.length || compareText(a, b));
     for (const alias of aliases) {
-      const foldedAlias = foldRomanian(collapseWhitespace(alias));
-      if (foldedAlias.length === 0) continue;
+      const exactAlias = exactCaseFold(collapseWhitespace(alias));
+      if (exactAlias.length === 0) continue;
       let searchIndex = 0;
-      while (searchIndex <= foldedText.length - foldedAlias.length) {
-        const index = foldedText.indexOf(foldedAlias, searchIndex);
+      while (searchIndex <= searchableText.length - exactAlias.length) {
+        const index = searchableText.indexOf(exactAlias, searchIndex);
         if (index === -1) break;
-        const before = foldedText[index - 1];
-        const after = foldedText[index + foldedAlias.length];
+        const before = searchableText[index - 1];
+        const after = searchableText[index + exactAlias.length];
         if (!isWordCharacter(before) && !isWordCharacter(after)) {
           matches.push({
             entry,
             alias,
             start: index,
-            end: index + foldedAlias.length,
-            exactMention: text.slice(index, index + foldedAlias.length),
+            end: index + exactAlias.length,
+            exactMention: text.slice(index, index + exactAlias.length),
             source,
           });
         }
@@ -409,7 +477,7 @@ function classifyEvidenceStatus(text: string): RcpEvidenceClaimStatus {
   )
     return 'no-studies';
   if (
-    /nu (?:a fost observata|s-au observat|exista|au existat)(?: nicio)? interact[^.]{0,120}relevant/u.test(
+    /nu (?:a fost observata|au fost observate|s-au observat|exista|au existat)(?: nicio)? interact[^.]{0,120}(?:relevant|semnificativ)/u.test(
       folded,
     ) ||
     /nu exista interactiuni semnificative clinic/u.test(folded) ||
@@ -421,6 +489,7 @@ function classifyEvidenceStatus(text: string): RcpEvidenceClaimStatus {
   }
   if (
     /a determinat/u.test(folded) ||
+    /determinand/u.test(folded) ||
     /a condus/u.test(folded) ||
     /poate fi necesar/u.test(folded) ||
     /trebuie monitorizat/u.test(folded) ||
@@ -431,6 +500,133 @@ function classifyEvidenceStatus(text: string): RcpEvidenceClaimStatus {
   )
     return 'reported-interaction-candidate';
   return 'unresolved';
+}
+
+function isBackgroundRegimenMention(
+  blockText: string,
+  match: TermMatch,
+): boolean {
+  const folded = foldRomanian(blockText);
+  const before = folded.slice(Math.max(0, match.start - 180), match.start);
+  const after = folded.slice(match.end, match.end + 180);
+  const regimenContext = /combina|regim|tratament concomitent/u.test(before);
+  const slashSeparatedRegimen = before.includes('/') || after.includes('/');
+  const doseSeries = /\(\s*\d[\d\s,./]*(?:mg|microgram|µg)/u.test(after);
+  return regimenContext && slashSeparatedRegimen && doseSeries;
+}
+
+function sentenceAroundMatch(blockText: string, match: TermMatch): string {
+  let start = 0;
+  for (let index = match.start - 1; index >= 0; index -= 1) {
+    if (/[.!?\n]/u.test(blockText[index] ?? '')) {
+      start = index + 1;
+      break;
+    }
+  }
+  let end = blockText.length;
+  for (let index = match.end; index < blockText.length; index += 1) {
+    if (/[.!?\n]/u.test(blockText[index] ?? '')) {
+      end = index + 1;
+      break;
+    }
+  }
+  return blockText.slice(start, end);
+}
+
+function hasDirectInteractionSignal(
+  blockText: string,
+  match: TermMatch,
+): boolean {
+  const folded = foldRomanian(sentenceAroundMatch(blockText, match));
+  return /interact|administrarea|asocierea|in combinatie|efectul |inhib|induct|studii|monitoriz|metabolism|clearance|expuner|\basc\b|concentratii plasmatice|posibil sa fie necesar/u.test(
+    folded,
+  );
+}
+
+function assessMentionRole(
+  block: EvidenceBlock,
+  match: TermMatch,
+): RcpEvidenceRoleAssessment {
+  if (match.source === 'heading') {
+    return {
+      role: 'direct-counterpart-candidate',
+      reasons: ['counterpart-named-in-subsection-heading'],
+    };
+  }
+  if (isBackgroundRegimenMention(block.text, match)) {
+    return {
+      role: 'background-regimen-component',
+      reasons: ['mention-inside-dose-qualified-combination-regimen'],
+    };
+  }
+  const startsDirectSubsection =
+    match.start <= 24 &&
+    block.text.slice(match.end, match.end + 8).includes(':');
+  if (startsDirectSubsection || hasDirectInteractionSignal(block.text, match)) {
+    return {
+      role: 'direct-counterpart-candidate',
+      reasons: [
+        startsDirectSubsection
+          ? 'counterpart-introduces-interaction-evidence'
+          : 'interaction-context-near-exact-mention',
+      ],
+    };
+  }
+  return {
+    role: 'uncertain-review-required',
+    reasons: ['no-conservative-counterpart-role-marker'],
+  };
+}
+
+function uniqueSorted(values: readonly string[]): readonly string[] {
+  return [...new Set(values)].sort(compareText);
+}
+
+function classifyEvidenceQualifiers(
+  text: string,
+  entry: RcpCrosswalkEntry,
+  status: RcpEvidenceClaimStatus,
+  matchedTermCount: number,
+): readonly string[] {
+  const folded = foldRomanian(collapseWhitespace(text));
+  const tags: string[] = [];
+  const combinationRegimen =
+    /combina|regim/u.test(folded) &&
+    folded.includes('/') &&
+    /\(\s*\d[\d\s,./]*(?:mg|microgram|µg)/u.test(folded);
+  if (combinationRegimen) {
+    tags.push('combination-regimen-evidence');
+    tags.push('non-isolated-source-attribution');
+  }
+  if (/doze? unice?|doza unica/u.test(folded)) tags.push('single-dose');
+  if (/\bhiv\b/u.test(folded)) tags.push('hiv-population');
+  if (/istoric|subiecti sanatosi/u.test(folded))
+    tags.push('historical-healthy-comparator');
+  if (/in vitro/u.test(folded)) tags.push('in-vitro-evidence');
+  if (/monitoriz|supraveghere/u.test(folded)) tags.push('monitoring-required');
+  if (
+    /clearance|cmax|tmax|\basc\b|expuner/u.test(folded) &&
+    /a crescut|crester|a scazut|scader|redus|intarziat|modific/u.test(folded)
+  ) {
+    tags.push('directional-pharmacokinetic-effects-described');
+  } else if (/clearance|cmax|tmax|\basc\b|expuner/u.test(folded)) {
+    tags.push('pharmacokinetic-parameters-described');
+  }
+  if (/posibil|teoretic/u.test(folded)) tags.push('theoretical-or-potential');
+  if (/nu.*semnificativ/u.test(folded))
+    tags.push('not-clinically-significant-in-source-scope');
+  if (/adulti|populatia adulta/u.test(folded))
+    tags.push('adult-population-scope');
+  if (entry.kind === 'class') tags.push('class-level-no-member-inference');
+  if (entry.kind === 'nonmedicinal-context') tags.push('nonmedication-context');
+  if (status === 'no-studies') tags.push('not-studied');
+  if (status === 'scoped-negative') {
+    tags.push('scoped-negative-evidence-not-universal-pair-safety');
+    if (matchedTermCount > 1 || /\bintre\b/u.test(folded)) {
+      tags.push('multi-substance-negative-evidence-not-pair-safety');
+    }
+  }
+  return uniqueSorted(tags);
 }
 
 function nonempty(value: string | null | undefined): value is string {
@@ -693,6 +889,17 @@ function matchesByIngredientKey(
   return byKey;
 }
 
+function interactingTermFor(match: TermMatch) {
+  return {
+    exactMention: match.exactMention,
+    normalizedMention: exactCaseFold(collapseWhitespace(match.exactMention)),
+    label: match.entry.label,
+    kind: match.entry.kind,
+    authoritySystem: match.entry.authoritySystem,
+    authorityIdentifier: match.entry.authorityIdentifier,
+  };
+}
+
 function buildCandidateForMatch(
   match: TermMatch,
   combinedText: string,
@@ -700,6 +907,8 @@ function buildCandidateForMatch(
   baseStatus: RcpEvidenceClaimStatus,
   locator: RcpEvidenceLocator,
   context: CandidateExtractionContext,
+  roleAssessment: RcpEvidenceRoleAssessment,
+  evidenceQualifiers: readonly string[],
 ): RcpEvidenceCandidate {
   const singleSourceIngredient =
     context.documentInput.sourceProductIngredientKeys.length === 1
@@ -709,17 +918,20 @@ function buildCandidateForMatch(
     singleSourceIngredient === null
       ? undefined
       : context.entryByKey.get(singleSourceIngredient);
-  const sourceCrosswalkStatus = sourceEntry?.identityStatus ?? null;
+  const sourceCrosswalkStatus = sourceEntry
+    ? effectiveIdentityStatus(sourceEntry)
+    : null;
+  const targetCrosswalkStatus = effectiveIdentityStatus(match.entry);
   const canPair =
     singleSourceIngredient !== null &&
     sourceEntry !== undefined &&
-    sourceEntry.identityStatus !== 'unsupported' &&
+    sourceCrosswalkStatus !== 'unsupported' &&
     sourceEntry.kind !== 'unresolved' &&
-    match.entry.identityStatus !== 'unsupported' &&
+    targetCrosswalkStatus !== 'unsupported' &&
     match.entry.kind !== 'unresolved';
   const status: RcpEvidenceClaimStatus =
-    sourceEntry?.identityStatus === 'exact-authority' &&
-    match.entry.identityStatus === 'exact-authority'
+    sourceCrosswalkStatus === 'exact-authority' &&
+    targetCrosswalkStatus === 'exact-authority'
       ? baseStatus
       : 'unresolved';
   const candidateId = `rcp-candidate-${hashText(
@@ -749,21 +961,16 @@ function buildCandidateForMatch(
     sourceProductIngredientKey: singleSourceIngredient,
     interactingIngredientKey: match.entry.key,
     sourceCrosswalkStatus,
-    crosswalkStatus: match.entry.identityStatus,
+    crosswalkStatus: targetCrosswalkStatus,
     identityReviewRequired:
       sourceCrosswalkStatus !== 'exact-authority' ||
-      match.entry.identityStatus !== 'exact-authority',
+      targetCrosswalkStatus !== 'exact-authority',
+    roleAssessment,
+    evidenceQualifiers,
     directionality,
     status,
     locator,
-    interactingTerm: {
-      exactMention: match.exactMention,
-      normalizedMention: foldRomanian(collapseWhitespace(match.exactMention)),
-      label: match.entry.label,
-      kind: match.entry.kind,
-      authoritySystem: match.entry.authoritySystem,
-      authorityIdentifier: match.entry.authorityIdentifier,
-    },
+    interactingTerm: interactingTermFor(match),
     qualifiersPreservedAs: 'exact-source-block',
     exactExcerpt: combinedText.slice(0, MAX_EXCERPT_CHARACTERS),
     exactExcerptTruncated: combinedText.length > MAX_EXCERPT_CHARACTERS,
@@ -779,14 +986,70 @@ function buildCandidateForMatch(
   };
 }
 
+function exclusionReasonFor(
+  roleAssessment: RcpEvidenceRoleAssessment,
+): RcpEvidenceExclusionReason {
+  return roleAssessment.role === 'background-regimen-component'
+    ? 'background-regimen-component-not-counterpart'
+    : 'role-uncertain-review-required';
+}
+
+function buildExclusionForMatch(
+  match: TermMatch,
+  combinedText: string,
+  locator: RcpEvidenceLocator,
+  context: CandidateExtractionContext,
+  roleAssessment: RcpEvidenceRoleAssessment,
+  evidenceQualifiers: readonly string[],
+): RcpEvidenceExclusion {
+  const reason = exclusionReasonFor(roleAssessment);
+  const exclusionId = `rcp-exclusion-${hashText(
+    canonicalJson({
+      reviewIdentity: context.reviewIdentity,
+      locator: {
+        startPage: locator.startPage,
+        endPage: locator.endPage,
+        subsectionIndex: locator.subsectionIndex,
+        paragraphIndex: locator.paragraphIndex,
+      },
+      interactingKey: match.entry.key,
+      exactMention: match.exactMention,
+      reason,
+    }),
+  ).slice(0, 32)}`;
+  return {
+    exclusionId,
+    documentId: context.documentInput.documentId,
+    documentReviewIdentity: context.reviewIdentity,
+    crosswalkVersion: context.crosswalkVersion,
+    interactingIngredientKey: match.entry.key,
+    reason,
+    roleAssessment,
+    evidenceQualifiers,
+    locator,
+    interactingTerm: interactingTermFor(match),
+    qualifiersPreservedAs: 'exact-source-block',
+    exactExcerpt: combinedText.slice(0, MAX_EXCERPT_CHARACTERS),
+    exactExcerptTruncated: combinedText.length > MAX_EXCERPT_CHARACTERS,
+    references: context.extraction.references,
+    clinicalUseApproved: false,
+    automaticallySelected: false,
+  };
+}
+
+interface BodyBlockExtraction {
+  readonly candidates: readonly RcpEvidenceCandidate[];
+  readonly exclusions: readonly RcpEvidenceExclusion[];
+}
+
 function candidatesForBodyBlock(
   heading: EvidenceBlock | null,
   block: EvidenceBlock,
   paragraphIndex: number,
   context: CandidateExtractionContext,
-): readonly RcpEvidenceCandidate[] {
+): BodyBlockExtraction {
   const byKey = matchesByIngredientKey(heading, block, context);
-  if (byKey.size === 0) return [];
+  if (byKey.size === 0) return { candidates: [], exclusions: [] };
   const contextText = heading === null ? '' : heading.text;
   const combinedText =
     contextText.length === 0 ? block.text : `${contextText}\n${block.text}`;
@@ -811,24 +1074,57 @@ function candidatesForBodyBlock(
     subsectionIndex: heading?.blockIndex ?? block.blockIndex,
     paragraphIndex,
   };
-  return [...byKey.values()]
-    .sort((a, b) => compareText(a.entry.key, b.entry.key))
-    .map((match) =>
-      buildCandidateForMatch(
-        match,
-        combinedText,
-        directionality,
-        baseStatus,
-        locatorBase,
-        context,
-      ),
+  const candidates: RcpEvidenceCandidate[] = [];
+  const exclusions: RcpEvidenceExclusion[] = [];
+  for (const match of [...byKey.values()].sort((a, b) =>
+    compareText(a.entry.key, b.entry.key),
+  )) {
+    const roleAssessment = assessMentionRole(block, match);
+    const evidenceQualifiers = classifyEvidenceQualifiers(
+      combinedText,
+      match.entry,
+      baseStatus,
+      byKey.size,
     );
+    if (roleAssessment.role === 'direct-counterpart-candidate') {
+      candidates.push(
+        buildCandidateForMatch(
+          match,
+          combinedText,
+          directionality,
+          baseStatus,
+          locatorBase,
+          context,
+          roleAssessment,
+          evidenceQualifiers,
+        ),
+      );
+    } else {
+      exclusions.push(
+        buildExclusionForMatch(
+          match,
+          combinedText,
+          locatorBase,
+          context,
+          roleAssessment,
+          evidenceQualifiers,
+        ),
+      );
+    }
+  }
+  return { candidates, exclusions };
+}
+
+interface SectionExtractionResult {
+  readonly candidates: readonly RcpEvidenceCandidate[];
+  readonly exclusions: readonly RcpEvidenceExclusion[];
 }
 
 function extractSectionCandidates(
   context: CandidateExtractionContext,
-): readonly RcpEvidenceCandidate[] {
+): SectionExtractionResult {
   const candidates: RcpEvidenceCandidate[] = [];
+  const exclusions: RcpEvidenceExclusion[] = [];
   const blocks = splitBlocks(context.extraction.lines);
   let heading: EvidenceBlock | null = null;
   let paragraphIndex = 0;
@@ -838,11 +1134,16 @@ function extractSectionCandidates(
       continue;
     }
     paragraphIndex += 1;
-    candidates.push(
-      ...candidatesForBodyBlock(heading, block, paragraphIndex, context),
+    const result = candidatesForBodyBlock(
+      heading,
+      block,
+      paragraphIndex,
+      context,
     );
+    candidates.push(...result.candidates);
+    exclusions.push(...result.exclusions);
   }
-  return candidates;
+  return { candidates, exclusions };
 }
 
 function shouldExtractCandidates(analysis: EvidenceDocumentAnalysis): boolean {
@@ -861,6 +1162,7 @@ export function buildEvidenceRegistry(
   const entryByKey = new Map(entries.map((entry) => [entry.key, entry]));
   const documents: RcpEvidenceDocument[] = [];
   const candidates: RcpEvidenceCandidate[] = [];
+  const exclusions: RcpEvidenceExclusion[] = [];
 
   for (const documentInput of input.documents) {
     const analysis = analyzeEvidenceDocument(
@@ -876,20 +1178,20 @@ export function buildEvidenceRegistry(
     const sourceEntries = documentInput.sourceProductIngredientKeys
       .map((key) => entryByKey.get(key))
       .filter((entry): entry is RcpCrosswalkEntry => entry !== undefined);
-    candidates.push(
-      ...extractSectionCandidates({
-        entries,
-        entryByKey,
-        documentInput,
-        extraction: analysis.extraction,
-        reviewIdentity: analysis.reviewIdentity,
-        crosswalkVersion: input.crosswalk.version,
-        productAliases: sourceEntries.flatMap((entry) => [
-          entry.label,
-          ...entry.aliases,
-        ]),
-      }),
-    );
+    const extracted = extractSectionCandidates({
+      entries,
+      entryByKey,
+      documentInput,
+      extraction: analysis.extraction,
+      reviewIdentity: analysis.reviewIdentity,
+      crosswalkVersion: input.crosswalk.version,
+      productAliases: sourceEntries.flatMap((entry) => [
+        entry.label,
+        ...entry.aliases,
+      ]),
+    });
+    candidates.push(...extracted.candidates);
+    exclusions.push(...extracted.exclusions);
   }
 
   documents.sort(
@@ -898,12 +1200,14 @@ export function buildEvidenceRegistry(
       compareText(a.reviewIdentity, b.reviewIdentity),
   );
   candidates.sort(compareCandidates);
+  exclusions.sort((a, b) => compareText(a.exclusionId, b.exclusionId));
   return {
     registryVersion: 'rcp-evidence-review-v1',
     crosswalk: input.crosswalk,
     gates: input.gates,
     documents,
     candidates,
+    exclusions,
     activation: {
       status: 'blocked',
       reasons: activationReasons(input, documents),

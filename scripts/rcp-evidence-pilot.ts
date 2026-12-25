@@ -16,6 +16,7 @@ import {
   writePrivateFile,
 } from './rcp-private-files.ts';
 import { RcpPilotError, failPilot } from './rcp-pilot-error.ts';
+import type { CanonicalValue } from './rcp-evidence-shared.ts';
 import { readFirstXlsxWorksheet } from '../packages/importer/src/xlsx-reader.ts';
 import {
   buildEvidenceRegistry,
@@ -36,10 +37,16 @@ import {
   type AnmdmrProductLookup,
   type EmaDocumentEvidenceSpec,
 } from './rcp-evidence-local.ts';
+import {
+  validateCrosswalkIdentityEvidence,
+  validateEmaSmsCrosswalk,
+  type EmaSmsValidationSummary,
+} from './rcp-sms-authority.ts';
 
 const execFileAsync = promisify(execFile);
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_RESOURCE_BYTES = 40 * 1024 * 1024;
+const MAX_EMA_SMS_CSV_BYTES = 64 * 1024 * 1024;
 const MAX_EXTRACTION_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_REMOTE_RESOURCES = 8;
 const MAX_DOCUMENTS = 4;
@@ -73,6 +80,7 @@ interface PilotManifest {
     readonly anmdmrWorkbook?: RemoteResourceSpec;
     readonly anmdmrIndexPages?: readonly RemoteResourceSpec[];
     readonly emaEparJson?: RemoteResourceSpec;
+    readonly emaSmsCsv?: RemoteResourceSpec;
   };
   readonly crosswalk: RcpEvidenceCrosswalk;
   readonly gates: RcpEvidenceGates;
@@ -258,6 +266,97 @@ function nullableString(value: unknown): string | null | undefined {
   return undefined;
 }
 
+const IDENTITY_EVIDENCE_METHODS = new Set([
+  'authority-exact-preferred-name',
+  'authority-exact-public-alias',
+  'official-bilingual-parallel-text',
+  'official-product-composition',
+]);
+
+function parseIdentityEvidenceSource(value: unknown, field: string) {
+  if (!isRecord(value))
+    fail('invalid-manifest', `Invalid evidence source: ${field}`);
+  const url = requiredString(value.url, `${field}.url`);
+  const sha256Value = requiredString(value.sha256, `${field}.sha256`);
+  const retrievalTime = optionalString(
+    value.retrievalTime,
+    `${field}.retrievalTime`,
+  );
+  const locator = optionalString(value.locator, `${field}.locator`);
+  return {
+    url,
+    sha256: sha256Value,
+    ...(retrievalTime === undefined ? {} : { retrievalTime }),
+    ...(locator === undefined ? {} : { locator }),
+  };
+}
+
+function parseIdentityEvidence(value: unknown, field: string) {
+  if (!isRecord(value))
+    fail('invalid-manifest', `Invalid identity evidence: ${field}`);
+  if (
+    typeof value.method !== 'string' ||
+    !IDENTITY_EVIDENCE_METHODS.has(value.method)
+  ) {
+    fail('invalid-manifest', `Unsupported identity evidence method: ${field}`);
+  }
+  if (value.reviewStatus !== 'candidate-corroborated') {
+    fail(
+      'invalid-manifest',
+      `Identity evidence is not review-corroborated: ${field}`,
+    );
+  }
+  if (!Array.isArray(value.sources)) {
+    fail(
+      'invalid-manifest',
+      `Identity evidence sources must be an array: ${field}`,
+    );
+  }
+  return {
+    alias: requiredString(value.alias, `${field}.alias`),
+    method: value.method as
+      | 'authority-exact-preferred-name'
+      | 'authority-exact-public-alias'
+      | 'official-bilingual-parallel-text'
+      | 'official-product-composition',
+    evidenceVersion: requiredString(
+      value.evidenceVersion,
+      `${field}.evidenceVersion`,
+    ),
+    authoritySystem: requiredString(
+      value.authoritySystem,
+      `${field}.authoritySystem`,
+    ),
+    authorityIdentifier: requiredString(
+      value.authorityIdentifier,
+      `${field}.authorityIdentifier`,
+    ),
+    reviewStatus: 'candidate-corroborated' as const,
+    sources: value.sources.map((source, index) =>
+      parseIdentityEvidenceSource(source, `${field}.sources[${index}]`),
+    ),
+  };
+}
+
+function parseRelatedAuthorityIdentity(value: unknown, field: string) {
+  if (!isRecord(value))
+    fail('invalid-manifest', `Invalid related authority identity: ${field}`);
+  if (value.role !== 'salt-form') {
+    fail('invalid-manifest', `Unsupported related authority role: ${field}`);
+  }
+  return {
+    role: 'salt-form' as const,
+    authoritySystem: requiredString(
+      value.authoritySystem,
+      `${field}.authoritySystem`,
+    ),
+    authorityIdentifier: requiredString(
+      value.authorityIdentifier,
+      `${field}.authorityIdentifier`,
+    ),
+  };
+}
+
 function parseCrosswalk(value: unknown): RcpEvidenceCrosswalk {
   if (!isRecord(value)) fail('invalid-manifest', 'crosswalk must be an object');
   const version = requiredString(value.version, 'crosswalk.version');
@@ -294,6 +393,12 @@ function parseCrosswalk(value: unknown): RcpEvidenceCrosswalk {
         'crosswalk authority fields must be nonempty strings or null',
       );
     }
+    if ((authoritySystem === null) !== (authorityIdentifier === null)) {
+      fail(
+        'invalid-manifest',
+        'crosswalk authority system and identifier must both be present or both be null',
+      );
+    }
     if (
       item.identityStatus === 'exact-authority' &&
       (authoritySystem === null || authorityIdentifier === null)
@@ -301,6 +406,21 @@ function parseCrosswalk(value: unknown): RcpEvidenceCrosswalk {
       fail(
         'invalid-manifest',
         'exact-authority crosswalk entries require authority system and identifier',
+      );
+    }
+    if (
+      item.identityEvidence !== undefined &&
+      !Array.isArray(item.identityEvidence)
+    ) {
+      fail('invalid-manifest', 'crosswalk identityEvidence must be an array');
+    }
+    if (
+      item.relatedAuthorityIdentities !== undefined &&
+      !Array.isArray(item.relatedAuthorityIdentities)
+    ) {
+      fail(
+        'invalid-manifest',
+        'crosswalk relatedAuthorityIdentities must be an array',
       );
     }
     return {
@@ -318,9 +438,33 @@ function parseCrosswalk(value: unknown): RcpEvidenceCrosswalk {
         | 'class'
         | 'nonmedicinal-context'
         | 'unresolved',
+      ...(item.identityEvidence === undefined
+        ? {}
+        : {
+            identityEvidence: item.identityEvidence.map(
+              (evidence, evidenceIndex) =>
+                parseIdentityEvidence(
+                  evidence,
+                  `crosswalk.entries[${index}].identityEvidence[${evidenceIndex}]`,
+                ),
+            ),
+          }),
+      ...(item.relatedAuthorityIdentities === undefined
+        ? {}
+        : {
+            relatedAuthorityIdentities: item.relatedAuthorityIdentities.map(
+              (identity, identityIndex) =>
+                parseRelatedAuthorityIdentity(
+                  identity,
+                  `crosswalk.entries[${index}].relatedAuthorityIdentities[${identityIndex}]`,
+                ),
+            ),
+          }),
     };
   });
-  return { version, entries };
+  const crosswalk = { version, entries };
+  validateCrosswalkIdentityEvidence(crosswalk);
+  return crosswalk;
 }
 
 function parseGates(value: unknown): RcpEvidenceGates {
@@ -445,6 +589,14 @@ function parseManifest(value: unknown): PilotManifest {
               'references.emaEparJson',
             ),
           }),
+      ...(value.references.emaSmsCsv === undefined
+        ? {}
+        : {
+            emaSmsCsv: parseRemoteResource(
+              value.references.emaSmsCsv,
+              'references.emaSmsCsv',
+            ),
+          }),
     },
     crosswalk,
     gates,
@@ -459,6 +611,7 @@ function validateOfficialUrl(rawUrl: string, expectedSha256?: string): void {
 async function downloadResource(
   spec: RemoteResourceSpec,
   filePath: string,
+  maxBytes = MAX_RESOURCE_BYTES,
 ): Promise<DownloadedResource> {
   validateOfficialUrl(spec.url, spec.expectedSha256);
   const response = await fetchWithValidatedRedirects(
@@ -480,7 +633,7 @@ async function downloadResource(
     if (done) break;
     if (!value) continue;
     totalBytes += value.length;
-    if (totalBytes > MAX_RESOURCE_BYTES) {
+    if (totalBytes > maxBytes) {
       await reader.cancel().catch(() => undefined);
       fail('input-too-large', 'Official source exceeds byte bound');
     }
@@ -669,6 +822,20 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
+function crosswalkUsesEmaSms(crosswalk: RcpEvidenceCrosswalk): boolean {
+  return crosswalk.entries.some(
+    (entry) =>
+      (entry.identityStatus === 'exact-authority' &&
+        entry.authoritySystem === 'EMA-SMS') ||
+      (entry.identityEvidence ?? []).some(
+        (evidence) => evidence.authoritySystem === 'EMA-SMS',
+      ) ||
+      (entry.relatedAuthorityIdentities ?? []).some(
+        (identity) => identity.authoritySystem === 'EMA-SMS',
+      ),
+  );
+}
+
 function validateManifestReferences(manifest: PilotManifest): void {
   if (!manifest.references.anmdmrWorkbook) {
     fail('invalid-manifest', 'anmdmrWorkbook reference is required');
@@ -679,12 +846,25 @@ function validateManifestReferences(manifest: PilotManifest): void {
   ) {
     fail('invalid-manifest', 'emaEparJson reference is required');
   }
+  if (
+    crosswalkUsesEmaSms(manifest.crosswalk) &&
+    !manifest.references.emaSmsCsv
+  ) {
+    fail('invalid-manifest', 'emaSmsCsv reference is required');
+  }
+  if (
+    manifest.references.emaSmsCsv &&
+    manifest.references.emaSmsCsv.expectedSha256 === undefined
+  ) {
+    fail('invalid-manifest', 'emaSmsCsv requires an exact expected SHA-256');
+  }
   const references = [
     manifest.references.anmdmrWorkbook,
     ...(manifest.references.anmdmrIndexPages ?? []),
     ...(manifest.references.emaEparJson
       ? [manifest.references.emaEparJson]
       : []),
+    ...(manifest.references.emaSmsCsv ? [manifest.references.emaSmsCsv] : []),
     ...manifest.documents.map((document) => ({
       url: document.officialUrl,
       ...(document.expectedSha256 === undefined
@@ -716,6 +896,8 @@ function collectRemoteSpecs(manifest: PilotManifest): RemoteResourceSpec[] {
     remoteSpecs.push(page);
   if (manifest.references.emaEparJson)
     remoteSpecs.push(manifest.references.emaEparJson);
+  if (manifest.references.emaSmsCsv)
+    remoteSpecs.push(manifest.references.emaSmsCsv);
   for (const document of manifest.documents)
     remoteSpecs.push({
       url: document.officialUrl,
@@ -736,6 +918,7 @@ async function downloadRemoteResources(
   remoteSpecs: readonly RemoteResourceSpec[],
   cacheDir: string,
   delayMs: number,
+  emaSmsCsvUrl?: string,
 ): Promise<ReadonlyMap<string, DownloadedResource>> {
   const downloads = new Map<string, DownloadedResource>();
   for (const [index, spec] of remoteSpecs.entries()) {
@@ -746,7 +929,14 @@ async function downloadRemoteResources(
       cacheDir,
       `source-${String(downloads.size + 1).padStart(2, '0')}.bin`,
     );
-    downloads.set(key, await downloadResource(spec, filePath));
+    downloads.set(
+      key,
+      await downloadResource(
+        spec,
+        filePath,
+        spec.url === emaSmsCsvUrl ? MAX_EMA_SMS_CSV_BYTES : MAX_RESOURCE_BYTES,
+      ),
+    );
   }
   return downloads;
 }
@@ -758,6 +948,7 @@ async function parseReferenceInputs(
   readonly workbookRows: readonly AnmdmrMappingRow[];
   readonly htmlRows: ReturnType<typeof parseAnmdmrHtmlRows>;
   readonly emaText: string;
+  readonly emaSmsText: string;
 }> {
   const workbookSpec = manifest.references.anmdmrWorkbook;
   if (!workbookSpec)
@@ -779,7 +970,13 @@ async function parseReferenceInputs(
         downloads.get(emaSpec.url)?.bytes ?? new Uint8Array(),
       ).toString('utf8')
     : '';
-  return { workbookRows, htmlRows, emaText };
+  const emaSmsSpec = manifest.references.emaSmsCsv;
+  const emaSmsText = emaSmsSpec
+    ? Buffer.from(
+        downloads.get(emaSmsSpec.url)?.bytes ?? new Uint8Array(),
+      ).toString('utf8')
+    : '';
+  return { workbookRows, htmlRows, emaText, emaSmsText };
 }
 
 function validatedEmaReference(
@@ -882,6 +1079,7 @@ async function writePilotOutputs(
   downloads: ReadonlyMap<string, DownloadedResource>,
   documents: readonly RcpEvidenceDocumentInput[],
   resolvedWorkdir: string,
+  emaSmsValidation: EmaSmsValidationSummary | null,
 ): Promise<void> {
   const registry = buildEvidenceRegistry({
     crosswalk: manifest.crosswalk,
@@ -898,6 +1096,7 @@ async function writePilotOutputs(
       manifestVersion: manifest.manifestVersion,
       remoteResourceCount: downloads.size,
       documentCount: manifest.documents.length,
+      ...(emaSmsValidation === null ? {} : { emaSmsValidation }),
     },
     sourceHashes: Object.fromEntries(
       [...downloads.values()].map((download) => [
@@ -909,7 +1108,7 @@ async function writePilotOutputs(
       candidateReviewExport: 'candidate-review-export.json',
     },
   };
-  const serialized = `${canonicalJson(summary)}\n`;
+  const serialized = `${canonicalJson(summary as unknown as CanonicalValue)}\n`;
   await writePrivateFile(
     resolve(resolvedWorkdir, 'aggregate-summary.json'),
     serialized,
@@ -939,11 +1138,14 @@ async function runPilot(
     collectRemoteSpecs(manifest),
     cacheDir,
     manifest.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS,
+    manifest.references.emaSmsCsv?.url,
   );
-  const { workbookRows, htmlRows, emaText } = await parseReferenceInputs(
-    manifest,
-    downloads,
-  );
+  const { workbookRows, htmlRows, emaText, emaSmsText } =
+    await parseReferenceInputs(manifest, downloads);
+  const emaSmsValidation =
+    emaSmsText.length === 0
+      ? null
+      : validateEmaSmsCrosswalk(manifest.crosswalk, emaSmsText);
   const documents: RcpEvidenceDocumentInput[] = [];
   for (const [index, spec] of manifest.documents.entries()) {
     documents.push(
@@ -959,7 +1161,13 @@ async function runPilot(
       ),
     );
   }
-  await writePilotOutputs(manifest, downloads, documents, resolvedWorkdir);
+  await writePilotOutputs(
+    manifest,
+    downloads,
+    documents,
+    resolvedWorkdir,
+    emaSmsValidation,
+  );
   return 0;
 }
 
