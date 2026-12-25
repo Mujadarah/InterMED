@@ -24,6 +24,7 @@ import type {
   RcpEvidenceExclusionReason,
   RcpEvidenceInput,
   RcpEvidenceLocator,
+  RcpEvidenceMentionOccurrence,
   RcpEvidenceRoleAssessment,
   RcpEvidenceRegistry,
   RcpPdfPageText,
@@ -502,30 +503,149 @@ function classifyEvidenceStatus(text: string): RcpEvidenceClaimStatus {
   return 'unresolved';
 }
 
+interface DoseSeriesSpan {
+  readonly open: number;
+  readonly close: number;
+}
+
+function containsAsciiDigit(value: string): boolean {
+  for (const char of value) {
+    if (char >= '0' && char <= '9') return true;
+  }
+  return false;
+}
+
+function containsDoseUnit(value: string): boolean {
+  return (
+    value.includes('mg') || value.includes('microgram') || value.includes('µg')
+  );
+}
+
+function doseSeriesSpans(foldedText: string): readonly DoseSeriesSpan[] {
+  const spans: DoseSeriesSpan[] = [];
+  let open = -1;
+  for (let index = 0; index < foldedText.length; index += 1) {
+    const char = foldedText[index];
+    if (char === '(') {
+      open = index;
+      continue;
+    }
+    if (char !== ')' || open === -1) continue;
+    const close = index;
+    const inner = foldedText.slice(open + 1, close);
+    if (
+      close - open <= 120 &&
+      inner.includes('/') &&
+      containsAsciiDigit(inner) &&
+      containsDoseUnit(inner)
+    ) {
+      spans.push({ open, close });
+    }
+    open = -1;
+  }
+  return spans;
+}
+
+function lastIndexOfAny(
+  value: string,
+  terms: readonly string[],
+): { readonly index: number; readonly term: string } | null {
+  let best: { readonly index: number; readonly term: string } | null = null;
+  for (const term of terms) {
+    const index = value.lastIndexOf(term);
+    if (index !== -1 && (best === null || index > best.index)) {
+      best = { index, term };
+    }
+  }
+  return best;
+}
+
+function containsSentenceTerminator(value: string): boolean {
+  for (const char of value) {
+    if (char === '.' || char === '!' || char === '?') return true;
+  }
+  return false;
+}
+
+function containsRegimenListBoundary(value: string): boolean {
+  for (const char of value) {
+    if (char === ',' || char === ';' || char === ':' || char === '\n') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function regimenListStart(
+  prefix: string,
+  keyword: { readonly index: number; readonly term: string },
+): number {
+  const afterKeyword = prefix.slice(keyword.index);
+  const deIndex = afterKeyword.lastIndexOf(' de ');
+  if (deIndex !== -1) return keyword.index + deIndex + 4;
+  const cuIndex = afterKeyword.lastIndexOf(' cu ');
+  if (cuIndex !== -1) return keyword.index + cuIndex + 4;
+  return keyword.index + keyword.term.length;
+}
+
 function isBackgroundRegimenMention(
   blockText: string,
   match: TermMatch,
 ): boolean {
   const folded = foldRomanian(blockText);
-  const before = folded.slice(Math.max(0, match.start - 180), match.start);
-  const after = folded.slice(match.end, match.end + 180);
-  const regimenContext = /combina|regim|tratament concomitent/u.test(before);
-  const slashSeparatedRegimen = before.includes('/') || after.includes('/');
-  const doseSeries = /\(\s*\d[\d\s,./]*(?:mg|microgram|µg)/u.test(after);
-  return regimenContext && slashSeparatedRegimen && doseSeries;
+  for (const span of doseSeriesSpans(folded)) {
+    if (match.end > span.open) continue;
+    const searchStart = Math.max(0, span.open - 180);
+    const prefix = folded.slice(searchStart, span.open);
+    const keyword = lastIndexOfAny(prefix, [
+      'combina',
+      'regim',
+      'tratament concomitent',
+    ]);
+    if (keyword === null) continue;
+    const listStart = searchStart + regimenListStart(prefix, keyword);
+    if (listStart >= span.open) continue;
+    const listText = folded.slice(listStart, span.open);
+    if (!listText.includes('/')) continue;
+    if (
+      containsSentenceTerminator(listText) ||
+      containsRegimenListBoundary(listText)
+    ) {
+      continue;
+    }
+    if (match.start >= listStart && match.end <= span.open) {
+      const beforeMatch = folded.slice(listStart, match.start);
+      const slashOffset = beforeMatch.lastIndexOf('/');
+      const componentStart =
+        slashOffset === -1 ? listStart : listStart + slashOffset + 1;
+      const beforeComponent = folded.slice(componentStart, match.start);
+      if (beforeComponent.trim().length !== 0) continue;
+      const nextSlash = folded.indexOf('/', match.end);
+      const componentEnd =
+        nextSlash !== -1 && nextSlash < span.open ? nextSlash : span.open;
+      const afterComponent = folded.slice(match.end, componentEnd);
+      if (afterComponent.trim().length !== 0) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSentenceBoundary(char: string | undefined): boolean {
+  return char === '.' || char === '!' || char === '?' || char === '\n';
 }
 
 function sentenceAroundMatch(blockText: string, match: TermMatch): string {
   let start = 0;
   for (let index = match.start - 1; index >= 0; index -= 1) {
-    if (/[.!?\n]/u.test(blockText[index] ?? '')) {
+    if (isSentenceBoundary(blockText[index])) {
       start = index + 1;
       break;
     }
   }
   let end = blockText.length;
   for (let index = match.end; index < blockText.length; index += 1) {
-    if (/[.!?\n]/u.test(blockText[index] ?? '')) {
+    if (isSentenceBoundary(blockText[index])) {
       end = index + 1;
       break;
     }
@@ -533,13 +653,44 @@ function sentenceAroundMatch(blockText: string, match: TermMatch): string {
   return blockText.slice(start, end);
 }
 
+function hasExactToken(text: string, token: string): boolean {
+  let searchIndex = 0;
+  while (searchIndex <= text.length - token.length) {
+    const index = text.indexOf(token, searchIndex);
+    if (index === -1) return false;
+    const before = text[index - 1];
+    const after = text[index + token.length];
+    if (!isWordCharacter(before) && !isWordCharacter(after)) return true;
+    searchIndex = index + 1;
+  }
+  return false;
+}
+
+const DIRECT_INTERACTION_MARKERS = [
+  'interact',
+  'administrarea',
+  'asocierea',
+  'in combinatie',
+  'efectul ',
+  'inhib',
+  'induct',
+  'studii',
+  'monitoriz',
+  'metabolism',
+  'clearance',
+  'expuner',
+  'concentratii plasmatice',
+  'posibil sa fie necesar',
+] as const;
+
 function hasDirectInteractionSignal(
   blockText: string,
   match: TermMatch,
 ): boolean {
   const folded = foldRomanian(sentenceAroundMatch(blockText, match));
-  return /interact|administrarea|asocierea|in combinatie|efectul |inhib|induct|studii|monitoriz|metabolism|clearance|expuner|\basc\b|concentratii plasmatice|posibil sa fie necesar/u.test(
-    folded,
+  return (
+    DIRECT_INTERACTION_MARKERS.some((marker) => folded.includes(marker)) ||
+    hasExactToken(folded, 'asc')
   );
 }
 
@@ -582,6 +733,65 @@ function uniqueSorted(values: readonly string[]): readonly string[] {
   return [...new Set(values)].sort(compareText);
 }
 
+function comparisonIndexes(folded: string): readonly number[] {
+  const indexes: number[] = [];
+  for (const term of ['comparatie', 'comparativ', 'comparator']) {
+    let searchIndex = 0;
+    while (searchIndex < folded.length) {
+      const index = folded.indexOf(term, searchIndex);
+      if (index === -1) break;
+      indexes.push(index);
+      searchIndex = index + term.length;
+    }
+  }
+  return indexes.sort((a, b) => a - b);
+}
+
+const HEALTHY_POPULATION_TERMS = [
+  'subiecti sanatosi',
+  'voluntari sanatosi',
+  'participanti sanatosi',
+] as const;
+
+function hasHealthyPopulation(folded: string): boolean {
+  return HEALTHY_POPULATION_TERMS.some((term) => folded.includes(term));
+}
+
+function hasHistoricalHealthyComparator(folded: string): boolean {
+  for (const index of comparisonIndexes(folded)) {
+    const windowText = folded.slice(
+      Math.max(0, index - 80),
+      Math.min(folded.length, index + 160),
+    );
+    if (
+      !windowText.includes('contemporan') &&
+      !windowText.includes('non-compar') &&
+      !windowText.includes('fara comparatie') &&
+      windowText.includes('istoric') &&
+      HEALTHY_POPULATION_TERMS.some((term) => windowText.includes(term))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasNegatedClinicalSignificance(folded: string): boolean {
+  let searchIndex = 0;
+  while (searchIndex < folded.length) {
+    const index = folded.indexOf('semnificativ', searchIndex);
+    if (index === -1) return false;
+    const before = folded.slice(Math.max(0, index - 120), index);
+    if (before.includes('nu ')) return true;
+    searchIndex = index + 'semnificativ'.length;
+  }
+  return false;
+}
+
+function includesAny(value: string, terms: readonly string[]): boolean {
+  return terms.some((term) => value.includes(term));
+}
+
 function classifyEvidenceQualifiers(
   text: string,
   entry: RcpCrosswalkEntry,
@@ -591,38 +801,53 @@ function classifyEvidenceQualifiers(
   const folded = foldRomanian(collapseWhitespace(text));
   const tags: string[] = [];
   const combinationRegimen =
-    /combina|regim/u.test(folded) &&
-    folded.includes('/') &&
-    /\(\s*\d[\d\s,./]*(?:mg|microgram|µg)/u.test(folded);
+    includesAny(folded, ['combina', 'regim']) &&
+    doseSeriesSpans(folded).length > 0;
   if (combinationRegimen) {
     tags.push('combination-regimen-evidence');
     tags.push('non-isolated-source-attribution');
   }
-  if (/doze? unice?|doza unica/u.test(folded)) tags.push('single-dose');
-  if (/\bhiv\b/u.test(folded)) tags.push('hiv-population');
-  if (/istoric|subiecti sanatosi/u.test(folded))
+  if (includesAny(folded, ['doza unica', 'doze unice', 'dozei unice']))
+    tags.push('single-dose');
+  if (hasExactToken(folded, 'hiv')) tags.push('hiv-population');
+  if (hasHealthyPopulation(folded)) tags.push('healthy-population-scope');
+  if (hasHistoricalHealthyComparator(folded))
     tags.push('historical-healthy-comparator');
-  if (/in vitro/u.test(folded)) tags.push('in-vitro-evidence');
-  if (/monitoriz|supraveghere/u.test(folded)) tags.push('monitoring-required');
-  if (
-    /clearance|cmax|tmax|\basc\b|expuner/u.test(folded) &&
-    /a crescut|crester|a scazut|scader|redus|intarziat|modific/u.test(folded)
-  ) {
+  if (folded.includes('in vitro')) tags.push('in-vitro-evidence');
+  if (includesAny(folded, ['monitoriz', 'supraveghere']))
+    tags.push('monitoring-required');
+  const hasPharmacokineticParameter =
+    hasExactToken(folded, 'clearance') ||
+    hasExactToken(folded, 'cmax') ||
+    hasExactToken(folded, 'tmax') ||
+    hasExactToken(folded, 'asc') ||
+    folded.includes('expuner');
+  const hasDirectionalChange = includesAny(folded, [
+    'a crescut',
+    'crester',
+    'a scazut',
+    'scader',
+    'redus',
+    'intarziat',
+    'modific',
+  ]);
+  if (hasPharmacokineticParameter && hasDirectionalChange) {
     tags.push('directional-pharmacokinetic-effects-described');
-  } else if (/clearance|cmax|tmax|\basc\b|expuner/u.test(folded)) {
+  } else if (hasPharmacokineticParameter) {
     tags.push('pharmacokinetic-parameters-described');
   }
-  if (/posibil|teoretic/u.test(folded)) tags.push('theoretical-or-potential');
-  if (/nu.*semnificativ/u.test(folded))
+  if (includesAny(folded, ['posibil', 'teoretic']))
+    tags.push('theoretical-or-potential');
+  if (hasNegatedClinicalSignificance(folded))
     tags.push('not-clinically-significant-in-source-scope');
-  if (/adulti|populatia adulta/u.test(folded))
+  if (includesAny(folded, ['adulti', 'populatia adulta']))
     tags.push('adult-population-scope');
   if (entry.kind === 'class') tags.push('class-level-no-member-inference');
   if (entry.kind === 'nonmedicinal-context') tags.push('nonmedication-context');
   if (status === 'no-studies') tags.push('not-studied');
   if (status === 'scoped-negative') {
     tags.push('scoped-negative-evidence-not-universal-pair-safety');
-    if (matchedTermCount > 1 || /\bintre\b/u.test(folded)) {
+    if (matchedTermCount > 1 || hasExactToken(folded, 'intre')) {
       tags.push('multi-substance-negative-evidence-not-pair-safety');
     }
   }
@@ -856,11 +1081,43 @@ interface CandidateExtractionContext {
   readonly productAliases: readonly string[];
 }
 
-function matchesByIngredientKey(
+function compareMatches(a: TermMatch, b: TermMatch): number {
+  const sourceOrder = (source: TermMatch['source']) =>
+    source === 'heading' ? 0 : 1;
+  return (
+    sourceOrder(a.source) - sourceOrder(b.source) ||
+    a.start - b.start ||
+    a.end - b.end ||
+    compareText(a.entry.key, b.entry.key) ||
+    compareText(a.exactMention, b.exactMention)
+  );
+}
+
+function dedupeIdenticalMatches(
+  matches: readonly TermMatch[],
+): readonly TermMatch[] {
+  const seen = new Set<string>();
+  const result: TermMatch[] = [];
+  for (const match of matches) {
+    const identity = [
+      match.entry.key,
+      match.source,
+      String(match.start),
+      String(match.end),
+      match.exactMention,
+    ].join('\u0000');
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    result.push(match);
+  }
+  return result;
+}
+
+function matchesForBodyBlock(
   heading: EvidenceBlock | null,
   block: EvidenceBlock,
   context: CandidateExtractionContext,
-): ReadonlyMap<string, TermMatch> {
+): readonly TermMatch[] {
   const headingMatches =
     heading === null
       ? []
@@ -870,23 +1127,30 @@ function matchesByIngredientKey(
   const bodyMatches = suppressOverlappingAliases(
     findAliasMatches(block.text, context.entries, 'body'),
   );
-  const byKey = new Map<string, TermMatch>();
-  for (const match of [...headingMatches, ...bodyMatches]) {
-    if (
-      context.documentInput.sourceProductIngredientKeys.includes(
-        match.entry.key,
-      )
-    )
-      continue;
-    const existing = byKey.get(match.entry.key);
-    if (
-      !existing ||
-      (existing.source === 'heading' && match.source === 'body')
-    ) {
-      byKey.set(match.entry.key, match);
-    }
-  }
-  return byKey;
+  return [
+    ...dedupeIdenticalMatches(
+      [...headingMatches, ...bodyMatches].filter(
+        (match) =>
+          !context.documentInput.sourceProductIngredientKeys.includes(
+            match.entry.key,
+          ),
+      ),
+    ),
+  ].sort(compareMatches);
+}
+
+function occurrenceFor(match: TermMatch): RcpEvidenceMentionOccurrence {
+  return {
+    source: match.source,
+    characterStart: match.start,
+    characterEnd: match.end,
+  };
+}
+
+interface AssessedMention {
+  readonly match: TermMatch;
+  readonly occurrence: RcpEvidenceMentionOccurrence;
+  readonly roleAssessment: RcpEvidenceRoleAssessment;
 }
 
 function interactingTermFor(match: TermMatch) {
@@ -909,6 +1173,7 @@ function buildCandidateForMatch(
   context: CandidateExtractionContext,
   roleAssessment: RcpEvidenceRoleAssessment,
   evidenceQualifiers: readonly string[],
+  directOccurrences: readonly RcpEvidenceMentionOccurrence[],
 ): RcpEvidenceCandidate {
   const singleSourceIngredient =
     context.documentInput.sourceProductIngredientKeys.length === 1
@@ -945,6 +1210,13 @@ function buildCandidateForMatch(
       },
       interactingKey: match.entry.key,
       exactMention: match.exactMention,
+      occurrenceSource: match.source,
+      occurrenceStart: match.start,
+      occurrenceEnd: match.end,
+      directOccurrenceKeys: directOccurrences.map(
+        (occurrence) =>
+          `${occurrence.source}:${occurrence.characterStart}:${occurrence.characterEnd}`,
+      ),
       directionality,
       status,
     }),
@@ -970,6 +1242,8 @@ function buildCandidateForMatch(
     directionality,
     status,
     locator,
+    occurrence: occurrenceFor(match),
+    directOccurrences,
     interactingTerm: interactingTermFor(match),
     qualifiersPreservedAs: 'exact-source-block',
     exactExcerpt: combinedText.slice(0, MAX_EXCERPT_CHARACTERS),
@@ -1014,6 +1288,9 @@ function buildExclusionForMatch(
       },
       interactingKey: match.entry.key,
       exactMention: match.exactMention,
+      occurrenceSource: match.source,
+      occurrenceStart: match.start,
+      occurrenceEnd: match.end,
       reason,
     }),
   ).slice(0, 32)}`;
@@ -1027,6 +1304,7 @@ function buildExclusionForMatch(
     roleAssessment,
     evidenceQualifiers,
     locator,
+    occurrence: occurrenceFor(match),
     interactingTerm: interactingTermFor(match),
     qualifiersPreservedAs: 'exact-source-block',
     exactExcerpt: combinedText.slice(0, MAX_EXCERPT_CHARACTERS),
@@ -1048,8 +1326,8 @@ function candidatesForBodyBlock(
   paragraphIndex: number,
   context: CandidateExtractionContext,
 ): BodyBlockExtraction {
-  const byKey = matchesByIngredientKey(heading, block, context);
-  if (byKey.size === 0) return { candidates: [], exclusions: [] };
+  const matches = matchesForBodyBlock(heading, block, context);
+  if (matches.length === 0) return { candidates: [], exclusions: [] };
   const contextText = heading === null ? '' : heading.text;
   const combinedText =
     contextText.length === 0 ? block.text : `${contextText}\n${block.text}`;
@@ -1076,37 +1354,64 @@ function candidatesForBodyBlock(
   };
   const candidates: RcpEvidenceCandidate[] = [];
   const exclusions: RcpEvidenceExclusion[] = [];
-  for (const match of [...byKey.values()].sort((a, b) =>
-    compareText(a.entry.key, b.entry.key),
-  )) {
-    const roleAssessment = assessMentionRole(block, match);
+  const byKey = new Map<string, AssessedMention[]>();
+  for (const match of matches) {
+    const roleBlock =
+      match.source === 'heading' && heading !== null ? heading : block;
+    const assessed: AssessedMention = {
+      match,
+      occurrence: occurrenceFor(match),
+      roleAssessment: assessMentionRole(roleBlock, match),
+    };
+    const group = byKey.get(match.entry.key) ?? [];
+    group.push(assessed);
+    byKey.set(match.entry.key, group);
+  }
+  const groups = [...byKey.values()].sort((a, b) => {
+    const first = a[0];
+    const second = b[0];
+    if (!first || !second) return 0;
+    return compareText(first.match.entry.key, second.match.entry.key);
+  });
+  for (const group of groups) {
+    const first = group[0];
+    if (!first) continue;
     const evidenceQualifiers = classifyEvidenceQualifiers(
       combinedText,
-      match.entry,
+      first.match.entry,
       baseStatus,
       byKey.size,
     );
-    if (roleAssessment.role === 'direct-counterpart-candidate') {
+    const direct = group.filter(
+      (item) => item.roleAssessment.role === 'direct-counterpart-candidate',
+    );
+    const excluded = group.filter(
+      (item) => item.roleAssessment.role !== 'direct-counterpart-candidate',
+    );
+    const representative = direct[0];
+    if (representative) {
       candidates.push(
         buildCandidateForMatch(
-          match,
+          representative.match,
           combinedText,
           directionality,
           baseStatus,
           locatorBase,
           context,
-          roleAssessment,
+          representative.roleAssessment,
           evidenceQualifiers,
+          direct.map((item) => item.occurrence),
         ),
       );
-    } else {
+    }
+    for (const item of excluded) {
       exclusions.push(
         buildExclusionForMatch(
-          match,
+          item.match,
           combinedText,
           locatorBase,
           context,
-          roleAssessment,
+          item.roleAssessment,
           evidenceQualifiers,
         ),
       );

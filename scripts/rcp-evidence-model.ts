@@ -220,6 +220,12 @@ export interface RcpEvidenceInteractingTerm {
   readonly authorityIdentifier: string | null;
 }
 
+export interface RcpEvidenceMentionOccurrence {
+  readonly source: 'heading' | 'body';
+  readonly characterStart: number;
+  readonly characterEnd: number;
+}
+
 export interface RcpEvidenceCandidate {
   readonly candidateId: string;
   readonly documentId: string;
@@ -236,6 +242,8 @@ export interface RcpEvidenceCandidate {
   readonly directionality: RcpEvidenceDirectionality;
   readonly status: RcpEvidenceClaimStatus;
   readonly locator: RcpEvidenceLocator;
+  readonly occurrence: RcpEvidenceMentionOccurrence;
+  readonly directOccurrences: readonly RcpEvidenceMentionOccurrence[];
   readonly interactingTerm: RcpEvidenceInteractingTerm;
   readonly qualifiersPreservedAs: 'exact-source-block';
   readonly exactExcerpt: string;
@@ -260,6 +268,7 @@ export interface RcpEvidenceExclusion {
   readonly roleAssessment: RcpEvidenceRoleAssessment;
   readonly evidenceQualifiers: readonly string[];
   readonly locator: RcpEvidenceLocator;
+  readonly occurrence: RcpEvidenceMentionOccurrence;
   readonly interactingTerm: RcpEvidenceInteractingTerm;
   readonly qualifiersPreservedAs: 'exact-source-block';
   readonly exactExcerpt: string;

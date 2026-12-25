@@ -992,6 +992,193 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     expect(registry.exclusions[0]?.locator.section).toBe('4.5');
   });
 
+  it('assesses an uncertain earlier mention without losing the later direct interaction occurrence', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta este enumerat într-o listă auxiliară. Administrarea cu fictional beta a determinat modificarea expunerii.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.roleAssessment.role).toBe(
+      'direct-counterpart-candidate',
+    );
+    expect(registry.candidates[0]?.occurrence.source).toBe('body');
+    expect(registry.exclusions).toHaveLength(1);
+    expect(registry.exclusions[0]?.reason).toBe(
+      'role-uncertain-review-required',
+    );
+    expect(registry.exclusions[0]?.occurrence.source).toBe('body');
+    expect(registry.candidates[0]?.occurrence.characterStart).toBeGreaterThan(
+      registry.exclusions[0]?.occurrence.characterStart ?? -1,
+    );
+    expect(registry.candidates[0]?.candidateId).not.toBe(
+      registry.exclusions[0]?.exclusionId,
+    );
+  });
+
+  it('keeps direct evidence and a later uncertain exclusion separate in reverse occurrence order', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea cu fictional beta a determinat modificarea expunerii. Ulterior fictional beta este enumerat într-o listă auxiliară.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.exclusions).toHaveLength(1);
+    expect(registry.candidates[0]?.occurrence.characterStart).toBeLessThan(
+      registry.exclusions[0]?.occurrence.characterStart ?? 0,
+    );
+    expect(registry.exclusions[0]?.reason).toBe(
+      'role-uncertain-review-required',
+    );
+  });
+
+  it('consolidates repeated direct mentions in one source row while preserving every direct occurrence position', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea cu fictional beta a determinat modificarea expunerii. Fictional beta a crescut ASC.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.directOccurrences).toHaveLength(2);
+    expect(
+      registry.candidates[0]?.directOccurrences[0]?.characterStart,
+    ).not.toBe(registry.candidates[0]?.directOccurrences[1]?.characterStart);
+    expect(registry.exclusions).toHaveLength(0);
+  });
+
+  it('gives repeated uncertain occurrences separate provenance and exclusion identities', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta este enumerat într-o listă auxiliară. Fictional beta apare din nou fără context farmacologic.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(0);
+    expect(registry.exclusions).toHaveLength(2);
+    expect(registry.exclusions[0]?.exclusionId).not.toBe(
+      registry.exclusions[1]?.exclusionId,
+    );
+    expect(registry.exclusions[0]?.occurrence.characterStart).not.toBe(
+      registry.exclusions[1]?.occurrence.characterStart,
+    );
+  });
+
+  it('does not treat a separately dosed direct counterpart beside an unrelated combination as a regimen member', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'În combinația de fictional alpha / fictional gamma (10 mg / 5 mg), administrarea de fictional beta (0,5 mg) a determinat modificarea expunerii.',
+        ),
+      ]),
+    );
+    expect(
+      registry.candidates.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:beta']);
+    expect(registry.candidates[0]?.roleAssessment.role).toBe(
+      'direct-counterpart-candidate',
+    );
+    expect(
+      registry.exclusions.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:gamma']);
+    expect(registry.exclusions[0]?.reason).toBe(
+      'background-regimen-component-not-counterpart',
+    );
+  });
+
+  it('does not treat a reversed direct mention outside the bounded regimen as a regimen member', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Administrarea de fictional beta (0,5 mg) a determinat modificarea expunerii la pacienți. În combinația de fictional alpha / fictional gamma (10 mg / 5 mg), expunerea este descrisă separat.',
+        ),
+      ]),
+    );
+    expect(
+      registry.candidates.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:beta']);
+    expect(registry.candidates[0]?.roleAssessment.role).toBe(
+      'direct-counterpart-candidate',
+    );
+    expect(
+      registry.exclusions.map((row) => row.interactingIngredientKey),
+    ).toEqual(['ingredient:gamma']);
+  });
+
+  it('keeps an unclear mention near a dose-qualified regimen review-only rather than assigning a regimen role by proximity', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'În combinația de fictional alpha / fictional gamma (10 mg / 5 mg), informația este separată. Fictional beta este enumerat fără context farmacologic.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(0);
+    const betaExclusion = registry.exclusions.find(
+      (row) => row.interactingIngredientKey === 'ingredient:beta',
+    );
+    expect(betaExclusion?.reason).toBe('role-uncertain-review-required');
+  });
+
+  it('labels an explicit comparison to historical healthy-subject data', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'Fictional beta: în comparație cu date istorice de la subiecți sănătoși, expunerea a fost modificată.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.evidenceQualifiers).toEqual(
+      expect.arrayContaining([
+        'healthy-population-scope',
+        'historical-healthy-comparator',
+      ]),
+    );
+  });
+
+  it.each([
+    [
+      'healthy participants alone',
+      'Fictional beta: studiul la subiecți sănătoși a condus la modificarea expunerii.',
+    ],
+    [
+      'historical data alone',
+      'Fictional beta: datele istorice privind expunerea au condus la o comparație nespecificată.',
+    ],
+    [
+      'explicit contemporaneous comparator',
+      'Fictional beta: în comparație cu un comparator contemporan la subiecți sănătoși, expunerea a fost modificată.',
+    ],
+    [
+      'mixed contemporaneous comparator and separate historical wording',
+      'Fictional beta: în comparație cu un comparator contemporan la subiecți sănătoși, datele istorice separate au fost discutate, iar expunerea a fost modificată.',
+    ],
+  ])('does not label %s as a historical healthy comparison', (name, text) => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([documentFixture(text)]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
+      'historical-healthy-comparator',
+    );
+    if (name === 'historical data alone') {
+      expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
+        'healthy-population-scope',
+      );
+    } else {
+      expect(registry.candidates[0]?.evidenceQualifiers).toContain(
+        'healthy-population-scope',
+      );
+    }
+  });
+
   it('classifies deterministic pharmacokinetic change wording as a reported candidate while preserving scope qualifiers', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([

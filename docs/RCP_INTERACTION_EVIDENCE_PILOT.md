@@ -223,25 +223,43 @@ interacting ingredient are checked after evidence validation before a pair or
 exact-claim state can be represented; if either side is not exact, the row
 remains review-only/unresolved.
 
-A matched term is not automatically a counterpart. The extractor records a
-conservative role assessment. A subsection-heading mention or interaction
-context in the same sentence can remain a direct counterpart candidate. A
-mention inside a dose-qualified slash-separated combination regimen is emitted
-only as an explicit exclusion with provenance, not as a candidate; this prevents
-a background regimen component from becoming an actionable pair. A mention
+A matched term is not automatically a counterpart. Every exact occurrence is
+role-assessed before ingredient grouping. Truly identical duplicate matches
+(same ingredient, heading/body source, character span, and exact mention) are
+deduplicated; distinct uncertain or background occurrences remain separate
+exclusions with distinct provenance and identifiers. Repeated direct mentions
+inside the same source block are consolidated into one source-row candidate
+because they are not independent source rows, but the candidate preserves the
+representative occurrence plus every direct occurrence position. Candidate and
+exclusion occurrence positions state whether the match was in the subsection
+heading or body and the character offsets within that text.
+
+A subsection-heading mention or interaction context in the same sentence can
+remain a direct counterpart candidate. A mention is a background regimen
+component only when the mention itself is inside the bounded slash-separated
+ingredient list after combination/regimen wording and immediately before that
+list's dose series; nearby combination wording, a nearby slash, or the direct
+counterpart's own dose are not sufficient. Such a mention is emitted only as an
+explicit exclusion with provenance, not as a candidate; this prevents a
+background regimen component from becoming an actionable pair. A mention
 without either marker is also excluded as uncertain and review-required. These
 exclusions keep the document review identity, crosswalk version, exact excerpt,
-locator, term identity, role reason, and non-activation flags so the omission is
-auditable rather than silent.
+locator, term identity, occurrence position, role reason, and non-activation
+flags so the omission is auditable rather than silent.
 
 Evidence qualifiers are metadata, not clinical conclusions. They preserve
 combination-regimen/non-isolated attribution, single-dose, population,
 historical-comparator, in-vitro, pharmacokinetic, monitoring,
 nonmedication-context, class-level/no-member-inference, no-study, theoretical,
 and scoped-negative constraints where deterministic language supports them.
-Multi-substance or combination-regimen negative evidence is never generalized
-to universal pair safety, and a nonmedicinal context never becomes a medicinal
-ingredient.
+`healthy-population-scope` is a population qualifier independent of comparison
+type. `historical-healthy-comparator` requires explicit comparison wording
+together with historical and healthy-subject evidence in the same bounded
+comparison context; healthy participants alone, historical data alone, and
+contemporaneous or non-comparative controls do not receive that comparator
+qualifier. Multi-substance or combination-regimen negative evidence is never
+generalized to universal pair safety, and a nonmedicinal context never becomes
+a medicinal ingredient.
 
 The draft synthesis is deterministic review wording derived only from the
 extracted source block and its locator. It is not model memory and is not a
@@ -301,7 +319,7 @@ Observed public source/version/hash evidence:
 | Resource                                                                                                                                         | Version/date evidence                          | SHA-256                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------ |
 | ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot           | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `5675569277f147c9cc61c99253f70b4ac5d6b0c4b180effaf4be26c6dfe7c035` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `8d11bcdf39bc62d9505fef4f5d5b693f4c146761a7aed3480c89ff3e288c410f` |
 | EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T17:51:11Z`         | `3769e711974298d8b079e2db2fc8636685e75199a27820b1d9cd516e5cb8ef09` |
 | EMA SMS CSV                                                                                                                                      | CSV retrieval timestamp `2026-12-25T18:13:20Z` | `a44aa559bdc61f8720af02213e942baf78690c554009a644277ada14b4e79c64` |
 | [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                       | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
