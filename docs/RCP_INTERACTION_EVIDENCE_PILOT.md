@@ -190,7 +190,7 @@ clinical claim.
 The corrected local pilot was executed through `scripts/rcp-evidence-pilot.ts`
 against three bounded official Romanian product-information PDFs on
 2026-12-25. The final validation run retrieved six remote resources
-sequentially in approximately 28.4 seconds. No raw label prose or generated real
+sequentially in approximately 26.2 seconds. No raw label prose or generated real
 row is reproduced here.
 
 Aggregate results:
@@ -222,7 +222,7 @@ Observed public source/version/hash evidence:
 | Resource                                                                                                                                         | Version/date evidence                       | SHA-256                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------ |
 | ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot        | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `31b297dbc7b88dfd9278786d43a48dea3ee9bd4d51012595126d6a6246c514a8` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `ad14414473971c47e322f0f5c123ed58b585a8d9e0c690635942103c915405c3` |
 | EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T05:51:14Z`      | `e3a9545e748d29873954572b98309f2d73eaaf220403d9a9f00d84629c93e54b` |
 | [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                    | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
 | [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf)  | EMA JSON update time `2026-10-08T12:03:00Z` | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |

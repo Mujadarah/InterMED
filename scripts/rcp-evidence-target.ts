@@ -295,6 +295,13 @@ function targetStartPageIsCleanlyBounded(
   return firstLine !== undefined && isSmpcNameHeading(firstLine.text);
 }
 
+function isIdentifierBoundaryCharacter(char: string): boolean {
+  return (
+    char.trim().length === 0 ||
+    ' .,;:!?()[]{}<>/\\|+-_*"“”’\'`~=\t\r\n'.includes(char)
+  );
+}
+
 function hasBoundedIdentifier(value: string, identifier: string): boolean {
   let searchIndex = 0;
   while (searchIndex <= value.length - identifier.length) {
@@ -302,8 +309,10 @@ function hasBoundedIdentifier(value: string, identifier: string): boolean {
     if (index === -1) return false;
     const before = value[index - 1];
     const after = value[index + identifier.length];
-    const boundedBefore = before === undefined || !/[\p{L}\p{N}]/u.test(before);
-    const boundedAfter = after === undefined || !/[\p{L}\p{N}]/u.test(after);
+    const boundedBefore =
+      before === undefined || isIdentifierBoundaryCharacter(before);
+    const boundedAfter =
+      after === undefined || isIdentifierBoundaryCharacter(after);
     if (boundedBefore && boundedAfter) return true;
     searchIndex = index + 1;
   }

@@ -201,6 +201,10 @@ describe('local path boundaries', () => {
   });
 });
 
+function expectedEntrypointCode(code: string): string {
+  return process.platform === 'win32' ? 'unsupported-platform' : code;
+}
+
 describe('local pilot entrypoint boundaries', () => {
   function runCli(
     manifest: unknown,
@@ -278,7 +282,9 @@ describe('local pilot entrypoint boundaries', () => {
   it('rejects private output inside the repository before any source access', () => {
     const result = runCli(minimalManifest(), resolve('.rcp-private-output'));
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('invalid-output-directory');
+    expect(result.stderr).toContain(
+      expectedEntrypointCode('invalid-output-directory'),
+    );
   });
 
   it('rejects unsupported crosswalk identity before any source access', () => {
@@ -291,7 +297,9 @@ describe('local pilot entrypoint boundaries', () => {
       ).identityStatus = 'invented-exactness';
       const result = runCli(manifest, workdir);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('invalid-manifest');
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -310,7 +318,9 @@ describe('local pilot entrypoint boundaries', () => {
       entry.authorityIdentifier = null;
       const result = runCli(manifest, workdir);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('invalid-manifest');
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -326,7 +336,9 @@ describe('local pilot entrypoint boundaries', () => {
         'https://www.ema.europa.eu/ro/documents/product-information/fictional_ro.pdf';
       const result = runCli(manifest, workdir);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('invalid-manifest');
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -341,7 +353,9 @@ describe('local pilot entrypoint boundaries', () => {
       ).documentType = 'package-leaflet';
       const result = runCli(manifest, workdir);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('invalid-manifest');
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
     } finally {
       rmSync(workdir, { recursive: true, force: true });
     }
@@ -354,7 +368,9 @@ describe('local pilot entrypoint boundaries', () => {
       symlinkSync(resolve('.'), workdir, 'dir');
       const result = runCli(minimalManifest(), workdir);
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('invalid-output-directory');
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-output-directory'),
+      );
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

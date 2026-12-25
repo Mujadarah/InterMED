@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { physicalPathOutsideDirectory } from '../../scripts/rcp-private-files.ts';
 import { describe, expect, it, vi } from 'vitest';
@@ -168,6 +168,7 @@ describe('private output file boundaries', () => {
         await expect(ensurePrivateDirectory(nested)).rejects.toMatchObject({
           code: 'unsupported-platform',
         });
+        mkdirSync(nested);
         await expect(writePrivateFile(filePath, '{}')).rejects.toMatchObject({
           code: 'unsupported-platform',
         });
@@ -215,9 +216,14 @@ describe('private output file boundaries', () => {
       await expect(
         physicalPathOutsideDirectory(join(boundary, '..fake'), boundary),
       ).rejects.toMatchObject({ code: 'invalid-output-directory' });
-      await expect(
-        physicalPathOutsideDirectory(join(directory, '..fake'), boundary),
-      ).resolves.toBe(join(realpathSync(directory), '..fake'));
+      const resolvedOutside = await physicalPathOutsideDirectory(
+        join(directory, '..fake'),
+        boundary,
+      );
+      expect(basename(resolvedOutside)).toBe('..fake');
+      expect(realpathSync(dirname(resolvedOutside))).toBe(
+        realpathSync(directory),
+      );
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -230,9 +236,14 @@ describe('private output file boundaries', () => {
       mkdirSync(boundary);
       const separatorSensitivePath = join(boundary, '..\\fake');
       if (process.platform === 'win32') {
-        await expect(
-          physicalPathOutsideDirectory(separatorSensitivePath, boundary),
-        ).resolves.toBe(join(realpathSync(directory), 'fake'));
+        const resolvedOutside = await physicalPathOutsideDirectory(
+          separatorSensitivePath,
+          boundary,
+        );
+        expect(basename(resolvedOutside)).toBe('fake');
+        expect(realpathSync(dirname(resolvedOutside))).toBe(
+          realpathSync(directory),
+        );
       } else {
         await expect(
           physicalPathOutsideDirectory(separatorSensitivePath, boundary),
