@@ -119,6 +119,24 @@ function syntheticFixtureXml(): string {
 </UDTRAEK>`;
 }
 
+function incompleteExactPairRow(
+  level3Id: string,
+  sourceIngredientId1: string,
+  sourceIngredientId2: string,
+): string {
+  return `<NIVEAU3><ID_Niveau2>FICT-L2-EXACT</ID_Niveau2><ID_Niveau3>${level3Id}</ID_Niveau3><ID_Dokumentationsgrad>FICT-DOC-1</ID_Dokumentationsgrad><ID_KliniskBetydning>FICT-CLIN-1</ID_KliniskBetydning><ID_Rekommandation>FICT-REC-1</ID_Rekommandation><Tekst></Tekst><Rekommandationstekst></Rekommandationstekst><ID_Stof1>${sourceIngredientId1}</ID_Stof1><ID_Stof2>${sourceIngredientId2}</ID_Stof2></NIVEAU3>`;
+}
+
+function withIncompletePairRow(
+  row: string,
+  position: 'before-valid' | 'after-valid',
+): string {
+  const xml = syntheticFixtureXml();
+  return position === 'before-valid'
+    ? xml.replace('<NIVEAU3ER>', `<NIVEAU3ER>${row}`)
+    : xml.replace('</NIVEAU3ER>', `${row}</NIVEAU3ER>`);
+}
+
 function syntheticPermission(
   overrides: Partial<SourcePermissionRecord> = {},
 ): SourcePermissionRecord {
@@ -462,6 +480,105 @@ describe('synthetic PIDB XML adapter', () => {
       'missing-required-field',
     );
   });
+
+  it.each([
+    [
+      'incomplete first, source XML order',
+      'before-valid',
+      'FICT-STOF-B',
+      'FICT-STOF-A',
+    ],
+    [
+      'valid first, source XML order',
+      'after-valid',
+      'FICT-STOF-B',
+      'FICT-STOF-A',
+    ],
+    [
+      'incomplete first, reversed source XML order',
+      'before-valid',
+      'FICT-STOF-A',
+      'FICT-STOF-B',
+    ],
+    [
+      'valid first, reversed source XML order',
+      'after-valid',
+      'FICT-STOF-A',
+      'FICT-STOF-B',
+    ],
+  ] as const)(
+    'fails closed for an incomplete duplicate pair: %s',
+    (_label, position, sourceIngredientId1, sourceIngredientId2) => {
+      const result = adapt(
+        withIncompletePairRow(
+          incompleteExactPairRow(
+            'FICT-L3-INCOMPLETE-DUPLICATE',
+            sourceIngredientId1,
+            sourceIngredientId2,
+          ),
+          position,
+        ),
+      );
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'conflicting-source-record',
+      });
+    },
+  );
+
+  it('keeps the valid single-row control and unresolved nonconflicting incomplete row distinct', () => {
+    const validOnly = adapt();
+    expect(validOnly.ok).toBe(true);
+    if (!validOnly.ok) return;
+    expect(validOnly.value.interactions).toHaveLength(1);
+
+    const nonconflicting = adapt(
+      withIncompletePairRow(
+        incompleteExactPairRow(
+          'FICT-L3-INCOMPLETE-NONCONFLICT',
+          'FICT-STOF-A',
+          'FICT-STOF-C',
+        ),
+        'after-valid',
+      ),
+    );
+    expect(nonconflicting.ok).toBe(true);
+    if (!nonconflicting.ok) return;
+    expect(nonconflicting.value.interactions).toHaveLength(1);
+    expect(nonconflicting.value.unresolvedRecords).toHaveLength(1);
+    expect(nonconflicting.value.unresolvedRecords[0]).toMatchObject({
+      level3Id: 'FICT-L3-INCOMPLETE-NONCONFLICT',
+      reason: 'missing-required-field',
+    });
+  });
+
+  it.each([
+    [
+      'removed',
+      '<INTERAKTION><ID_Interaktion>FICT-IA-EXACT</ID_Interaktion><Redigeringsdato>fictional-edit-date-001</Redigeringsdato><Litteraturdato>fictional-literature-date-001</Litteraturdato><Nr>1</Nr></INTERAKTION>',
+      '',
+    ],
+    [
+      'renamed',
+      '<INTERAKTION><ID_Interaktion>FICT-IA-EXACT</ID_Interaktion><Redigeringsdato>fictional-edit-date-001</Redigeringsdato><Litteraturdato>fictional-literature-date-001</Litteraturdato><Nr>1</Nr></INTERAKTION>',
+      '<INTERAKTION><ID_Interaktion>FICT-IA-OTHER</ID_Interaktion><Redigeringsdato>fictional-edit-date-001</Redigeringsdato><Litteraturdato>fictional-literature-date-001</Litteraturdato><Nr>1</Nr></INTERAKTION>',
+    ],
+  ])(
+    'does not report an exact row when its parent interaction declaration is %s',
+    (_label, search, replacement) => {
+      const result = adapt(syntheticFixtureXml().replace(search, replacement));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.interactions).toEqual([]);
+      expect(result.value.unresolvedRecords).toHaveLength(1);
+      expect(result.value.unresolvedRecords[0]?.reason).toBe(
+        'unknown-interaction-parent',
+      );
+      expect(result.value.issues.map((issue) => issue.code)).toContain(
+        'unknown-interaction-parent',
+      );
+    },
+  );
 
   it('rejects repeated contract fields and sections instead of merging conflicts', () => {
     const repeatedStatus = adapt(

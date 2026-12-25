@@ -206,6 +206,7 @@ export type PidbSyntheticAdapterIssueCode =
   | 'unknown-recommendation-code'
   | 'unknown-record-status'
   | 'unknown-reference'
+  | 'unknown-interaction-parent'
   | 'stale-fixture';
 
 export interface PidbSyntheticAdapterIssue {
@@ -220,7 +221,8 @@ export type PidbSyntheticUnresolvedReason =
   | 'unknown-source-ingredient'
   | 'unmapped-source-ingredient'
   | 'same-canonical-ingredient'
-  | 'unknown-record-status';
+  | 'unknown-record-status'
+  | 'unknown-interaction-parent';
 
 export interface PidbSyntheticUnresolvedRecord {
   readonly level3Id: string | undefined;
@@ -1238,6 +1240,9 @@ export function adaptPidbSyntheticDocument(
       .filter((row) => nonempty(row.level2Id))
       .map((row) => [row.level2Id, row] as const),
   );
+  const declaredInteractionIds = new Set(
+    xmlDocument.interactions.map((row) => row.interactionId).filter(nonempty),
+  );
   const significanceByCode = mapByCode(xmlDocument.significanceEntries);
   const documentationByCode = mapByCode(xmlDocument.documentationEntries);
   const recommendationCodes = new Set(
@@ -1274,6 +1279,16 @@ export function adaptPidbSyntheticDocument(
     const source1 = row.sourceIngredientId1;
     const source2 = row.sourceIngredientId2;
     const status = row.syntheticRecordStatus;
+    if (nonempty(source1) && nonempty(source2)) {
+      const sourcePairKey = keyForSourcePair(source1, source2);
+      if (seenSourcePairs.has(sourcePairKey))
+        return adaptFailure(
+          'conflicting-source-record',
+          'Multiple exact rows describe one unordered source pair; no merge is inferred',
+          issues,
+        );
+      seenSourcePairs.add(sourcePairKey);
+    }
     if (
       !nonempty(level2Id) ||
       !nonempty(level3Id) ||
@@ -1309,6 +1324,20 @@ export function adaptPidbSyntheticDocument(
         code: 'missing-required-field',
         detail: 'Exact record lacks complete level-2 provenance',
         recordId: level3Id,
+      });
+      continue;
+    }
+    if (!declaredInteractionIds.has(level2.interactionId)) {
+      unresolvedRecords.push({
+        ...unresolvedBase,
+        reason: 'unknown-interaction-parent',
+      });
+      issues.push({
+        code: 'unknown-interaction-parent',
+        detail:
+          'Exact record level-2 provenance references an undeclared interaction',
+        recordId: level3Id,
+        value: level2.interactionId,
       });
       continue;
     }
@@ -1351,15 +1380,6 @@ export function adaptPidbSyntheticDocument(
       });
       continue;
     }
-    const sourcePairKey = keyForSourcePair(source1, source2);
-    if (seenSourcePairs.has(sourcePairKey))
-      return adaptFailure(
-        'conflicting-source-record',
-        'Multiple exact rows describe one unordered source pair; no merge is inferred',
-        issues,
-      );
-    seenSourcePairs.add(sourcePairKey);
-
     if (
       status !== 'current' &&
       status !== 'superseded' &&
