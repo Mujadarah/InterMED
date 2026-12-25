@@ -180,7 +180,7 @@ The clinical limits also remain:
 - Regulatory updates are not synchronized across all documents. An offline package needs a verified revision inventory, update monitoring, recall/correction route and stale-content policy.
 - Translation, summarization and extraction can alter meaning. No LLM-generated verdict or automated severity assignment can replace permitted source content and clinician review.
 
-**Proposed fallback:** only a bounded, rights-cleared, clinically reviewed regulatory-information feature showing source documents/excerpts and explicit coverage limits, if the owner approves that scope. It must not claim comprehensive DDI checking and must not be counted as approval of the M10 provider gate. Prefer current Romanian RCPs for local product context when rights permit; EMA central product information alone is incomplete for the national market.
+**Proposed fallback:** only a bounded, rights-cleared, clinically reviewed regulatory-information feature showing source documents/excerpts and explicit coverage limits, if the owner approves that scope. It must not claim comprehensive DDI checking and must not be counted as approval of the M10 provider gate. Prefer current Romanian RCPs for local product context when rights permit; EMA central product information alone is incomplete for the national market. The local-only implementation boundary and bounded private pilot evidence are recorded in [RCP_INTERACTION_EVIDENCE_PILOT](RCP_INTERACTION_EVIDENCE_PILOT.md); that pilot does not close the rights or clinical gates described here.
 
 ## Questions prepared for vendors and rights holders
 

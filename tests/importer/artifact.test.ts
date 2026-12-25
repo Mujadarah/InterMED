@@ -352,6 +352,11 @@ describe('importer function artifact', () => {
             /(^|\/)(mock|fixture|in-memory)/i.test(file),
           ),
         ).toBe(false);
+        expect(
+          artifactFiles.some((file) =>
+            /rcp-evidence|rcp-pdf-text|pidb-v3/i.test(file),
+          ),
+        ).toBe(false);
         expect(files).toContain(
           'vendor/@intermed/data-access/src/validate-synthetic-source.js',
         );
