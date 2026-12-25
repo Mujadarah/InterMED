@@ -1286,6 +1286,31 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     }
   });
 
+  it.each([
+    [
+      'separate historical clause plus placebo healthy comparator',
+      'Administrarea cu fictional beta a determinat modificarea expunerii. Datele istorice au fost descrise separat. În comparație cu placebo la voluntari sănătoși, expunerea a crescut.',
+    ],
+    [
+      'separate healthy clause plus historical patient comparator',
+      'Administrarea cu fictional beta a determinat modificarea expunerii. La voluntari sănătoși s-au efectuat studii. În comparație cu date istorice la pacienții cu boală, expunerea a crescut.',
+    ],
+  ])(
+    'does not link historical and healthy evidence across separate clauses: %s',
+    (_name, text) => {
+      const registry = buildEvidenceRegistry(
+        inputFixture([documentFixture(text)]),
+      );
+      expect(registry.candidates).toHaveLength(1);
+      expect(registry.candidates[0]?.evidenceQualifiers).toContain(
+        'healthy-population-scope',
+      );
+      expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
+        'historical-healthy-comparator',
+      );
+    },
+  );
+
   it('classifies deterministic pharmacokinetic change wording as a reported candidate while preserving scope qualifiers', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([

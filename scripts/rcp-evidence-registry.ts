@@ -763,18 +763,50 @@ function uniqueSorted(values: readonly string[]): readonly string[] {
   return [...new Set(values)].sort(compareText);
 }
 
-function comparisonIndexes(folded: string): readonly number[] {
+const COMPARISON_INTRODUCERS = [
+  'in comparatie cu',
+  'comparatie cu',
+  'comparativ cu',
+] as const;
+
+function exactPhraseIndexes(value: string, phrase: string): readonly number[] {
   const indexes: number[] = [];
-  for (const term of ['comparatie', 'comparativ', 'comparator']) {
-    let searchIndex = 0;
-    while (searchIndex < folded.length) {
-      const index = folded.indexOf(term, searchIndex);
-      if (index === -1) break;
+  let searchIndex = 0;
+  while (searchIndex <= value.length - phrase.length) {
+    const index = value.indexOf(phrase, searchIndex);
+    if (index === -1) break;
+    const before = value[index - 1];
+    const after = value[index + phrase.length];
+    if (!isWordCharacter(before) && !isWordCharacter(after)) {
       indexes.push(index);
-      searchIndex = index + term.length;
+    }
+    searchIndex = index + 1;
+  }
+  return indexes;
+}
+
+interface ComparisonIntroducer {
+  readonly index: number;
+  readonly end: number;
+}
+
+function comparisonIntroducers(
+  folded: string,
+): readonly ComparisonIntroducer[] {
+  const introducers: ComparisonIntroducer[] = [];
+  for (const phrase of COMPARISON_INTRODUCERS) {
+    for (const index of exactPhraseIndexes(folded, phrase)) {
+      if (
+        introducers.some(
+          (existing) => index >= existing.index && index < existing.end,
+        )
+      ) {
+        continue;
+      }
+      introducers.push({ index, end: index + phrase.length });
     }
   }
-  return indexes.sort((a, b) => a - b);
+  return introducers.sort((a, b) => a.index - b.index);
 }
 
 const HEALTHY_POPULATION_TERMS = [
@@ -787,18 +819,53 @@ function hasHealthyPopulation(folded: string): boolean {
   return HEALTHY_POPULATION_TERMS.some((term) => folded.includes(term));
 }
 
-function hasHistoricalHealthyComparator(folded: string): boolean {
-  for (const index of comparisonIndexes(folded)) {
-    const windowText = folded.slice(
-      Math.max(0, index - 80),
-      Math.min(folded.length, index + 160),
-    );
+function comparisonObjectSegment(folded: string, start: number): string {
+  let end = folded.length;
+  for (let index = start; index < folded.length; index += 1) {
+    const char = folded[index];
     if (
-      !windowText.includes('contemporan') &&
-      !windowText.includes('non-compar') &&
-      !windowText.includes('fara comparatie') &&
-      windowText.includes('istoric') &&
-      HEALTHY_POPULATION_TERMS.some((term) => windowText.includes(term))
+      char === ',' ||
+      char === ';' ||
+      char === '.' ||
+      char === '!' ||
+      char === '?' ||
+      char === '\n'
+    ) {
+      end = index;
+      break;
+    }
+  }
+  return folded.slice(start, end);
+}
+
+function hasNegatedComparisonContext(
+  folded: string,
+  introducerIndex: number,
+): boolean {
+  const before = folded.slice(
+    Math.max(0, introducerIndex - 30),
+    introducerIndex,
+  );
+  return before.includes('fara') || before.includes('non-compar');
+}
+
+function hasHistoricalComparatorValues(segment: string): boolean {
+  return ['istoric', 'istorica', 'istorice'].some((term) =>
+    hasExactToken(segment, term),
+  );
+}
+
+function hasHistoricalHealthyComparator(folded: string): boolean {
+  for (const introducer of comparisonIntroducers(folded)) {
+    if (hasNegatedComparisonContext(folded, introducer.index)) continue;
+    const objectStart = skipWhitespace(folded, introducer.end);
+    const segment = comparisonObjectSegment(folded, objectStart);
+    if (segment.includes('contemporan') || segment.includes('non-compar')) {
+      continue;
+    }
+    if (
+      hasHistoricalComparatorValues(segment) &&
+      HEALTHY_POPULATION_TERMS.some((term) => segment.includes(term))
     ) {
       return true;
     }

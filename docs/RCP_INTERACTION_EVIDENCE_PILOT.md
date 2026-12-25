@@ -255,9 +255,11 @@ historical-comparator, in-vitro, pharmacokinetic, monitoring,
 nonmedication-context, class-level/no-member-inference, no-study, theoretical,
 and scoped-negative constraints where deterministic language supports them.
 `healthy-population-scope` is a population qualifier independent of comparison
-type. `historical-healthy-comparator` requires explicit comparison wording
-together with historical and healthy-subject evidence in the same bounded
-comparison context; healthy participants alone, historical data alone, and
+type. `historical-healthy-comparator` requires an explicit comparison
+introducer whose bounded comparator object itself links historical values to
+healthy subjects before the clause boundary; merely nearby or merely same-sentence
+historical and healthy wording is insufficient. Healthy participants alone,
+historical data alone, unrelated placebo/patient comparator objects, and
 contemporaneous or non-comparative controls do not receive that comparator
 qualifier. Multi-substance or combination-regimen negative evidence is never
 generalized to universal pair safety, and a nonmedicinal context never becomes
@@ -321,7 +323,7 @@ Observed public source/version/hash evidence:
 | Resource                                                                                                                                         | Version/date evidence                          | SHA-256                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------ |
 | ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot           | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `1a17ecfa51f446d5d69331d127cf0188ccae29367acc2b59ed8e4278a96f96ab` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `b7d98a59776240bc7aa232922aceab4121a075c4305865ff711c1a4ccad6ce63` |
 | EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T17:51:11Z`         | `3769e711974298d8b079e2db2fc8636685e75199a27820b1d9cd516e5cb8ef09` |
 | EMA SMS CSV                                                                                                                                      | CSV retrieval timestamp `2026-12-25T18:13:20Z` | `a44aa559bdc61f8720af02213e942baf78690c554009a644277ada14b4e79c64` |
 | [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                       | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
