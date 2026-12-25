@@ -12,3 +12,4 @@ export * from './xlsx-reader';
 export * from './anmdmr-xlsx-adapter';
 export * from './anmdmr-refresh';
 export * from './anmdmr-publication';
+export * from './pidb-synthetic-adapter';
