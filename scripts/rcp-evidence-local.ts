@@ -160,55 +160,97 @@ function productFromRows(
   };
 }
 
-export function resolveAnmdmrProductMapping(
-  lookup: AnmdmrProductLookup,
+type CommercialNameLookup = Extract<
+  AnmdmrProductLookup,
+  { method: 'anmdmr-commercial-name' }
+>;
+type ExactAuthorityLookup = Extract<
+  AnmdmrProductLookup,
+  { method: 'anmdmr-exact-cim-authorization' }
+>;
+
+function resolveCommercialNameMapping(
+  lookup: CommercialNameLookup,
+  workbookRows: readonly AnmdmrMappingRow[],
+): AnmdmrProductMappingResult {
+  const wanted = normalizeComparative(lookup.commercialName);
+  const matches = workbookRows.filter(
+    (row) => normalizeComparative(row.commercialName) === wanted,
+  );
+  const evidenceRefs = [
+    `anmdmr-workbook-commercial-name-match-count:${matches.length}`,
+  ];
+  if (matches.length === 0) {
+    return {
+      product: {
+        ...emptyProduct(lookup.commercialName),
+        mappingStatus: 'missing',
+        mappingEvidenceRefs: evidenceRefs,
+      },
+      issues: ['anmdmr-workbook-mapping-missing'],
+    };
+  }
+  if (matches.length > 1) {
+    return {
+      product: productFromRows(
+        lookup.commercialName,
+        'ambiguous',
+        matches,
+        evidenceRefs,
+        false,
+      ),
+      issues: ['anmdmr-workbook-multiple-authorization-rows'],
+    };
+  }
+  return {
+    product: productFromRows(
+      lookup.commercialName,
+      'unresolved',
+      matches,
+      evidenceRefs,
+      false,
+    ),
+    issues: ['commercial-name-alone-cannot-establish-exact-authorization'],
+  };
+}
+
+function compareExactRowEvidence(
+  workbook: AnmdmrMappingRow,
+  html: AnmdmrHtmlMappingRow,
+  documentUrl: string,
+): readonly string[] {
+  const issues: string[] = [];
+  const comparisons: readonly (readonly [
+    string,
+    string | null,
+    string | null,
+  ])[] = [
+    ['commercial-name', workbook.commercialName, html.commercialName],
+    ['dci', workbook.dci, html.dci],
+    ['dosage-form', workbook.dosageForm, html.dosageForm],
+    ['strength', workbook.strength, html.strength],
+  ];
+  for (const [field, left, right] of comparisons) {
+    if (normalizeComparative(left) !== normalizeComparative(right)) {
+      issues.push(`${field}-mismatch`);
+    }
+  }
+  const expectedDocumentUrl = canonicalUrlForComparison(documentUrl);
+  const htmlRcpUrl =
+    html.rcpUrl === null ? null : canonicalUrlForComparison(html.rcpUrl);
+  if (expectedDocumentUrl === null || htmlRcpUrl === null)
+    issues.push('rcp-url-invalid');
+  else if (expectedDocumentUrl !== htmlRcpUrl) issues.push('rcp-url-mismatch');
+  return issues;
+}
+
+function resolveExactAuthorityMapping(
+  lookup: ExactAuthorityLookup,
   workbookRows: readonly AnmdmrMappingRow[],
   htmlRows: readonly AnmdmrHtmlMappingRow[],
   documentUrl: string,
 ): AnmdmrProductMappingResult {
   const issues: string[] = [];
-  if (lookup.method === 'anmdmr-commercial-name') {
-    const wanted = normalizeComparative(lookup.commercialName);
-    const matches = workbookRows.filter(
-      (row) => normalizeComparative(row.commercialName) === wanted,
-    );
-    const evidenceRefs = [
-      `anmdmr-workbook-commercial-name-match-count:${matches.length}`,
-    ];
-    if (matches.length === 0) {
-      return {
-        product: {
-          ...emptyProduct(lookup.commercialName),
-          mappingStatus: 'missing',
-          mappingEvidenceRefs: evidenceRefs,
-        },
-        issues: ['anmdmr-workbook-mapping-missing'],
-      };
-    }
-    if (matches.length > 1) {
-      return {
-        product: productFromRows(
-          lookup.commercialName,
-          'ambiguous',
-          matches,
-          evidenceRefs,
-          false,
-        ),
-        issues: ['anmdmr-workbook-multiple-authorization-rows'],
-      };
-    }
-    return {
-      product: productFromRows(
-        lookup.commercialName,
-        'unresolved',
-        matches,
-        evidenceRefs,
-        false,
-      ),
-      issues: ['commercial-name-alone-cannot-establish-exact-authorization'],
-    };
-  }
-
   const cim = normalizeExactKey(lookup.cim);
   const authorization = normalizeExactKey(lookup.authorizationNumber);
   const workbookMatches = workbookRows.filter(
@@ -229,28 +271,7 @@ export function resolveAnmdmrProductMapping(
   const workbook = workbookMatches[0];
   const html = htmlMatches[0];
   if (workbook && html) {
-    const comparisons: readonly (readonly [
-      string,
-      string | null,
-      string | null,
-    ])[] = [
-      ['commercial-name', workbook.commercialName, html.commercialName],
-      ['dci', workbook.dci, html.dci],
-      ['dosage-form', workbook.dosageForm, html.dosageForm],
-      ['strength', workbook.strength, html.strength],
-    ];
-    for (const [field, left, right] of comparisons) {
-      if (normalizeComparative(left) !== normalizeComparative(right)) {
-        issues.push(`${field}-mismatch`);
-      }
-    }
-    const expectedDocumentUrl = canonicalUrlForComparison(documentUrl);
-    const htmlRcpUrl =
-      html.rcpUrl === null ? null : canonicalUrlForComparison(html.rcpUrl);
-    if (expectedDocumentUrl === null || htmlRcpUrl === null)
-      issues.push('rcp-url-invalid');
-    else if (expectedDocumentUrl !== htmlRcpUrl)
-      issues.push('rcp-url-mismatch');
+    issues.push(...compareExactRowEvidence(workbook, html, documentUrl));
   }
 
   const exact =
@@ -289,6 +310,23 @@ export function resolveAnmdmrProductMapping(
     },
     issues,
   };
+}
+
+export function resolveAnmdmrProductMapping(
+  lookup: AnmdmrProductLookup,
+  workbookRows: readonly AnmdmrMappingRow[],
+  htmlRows: readonly AnmdmrHtmlMappingRow[],
+  documentUrl: string,
+): AnmdmrProductMappingResult {
+  if (lookup.method === 'anmdmr-commercial-name') {
+    return resolveCommercialNameMapping(lookup, workbookRows);
+  }
+  return resolveExactAuthorityMapping(
+    lookup,
+    workbookRows,
+    htmlRows,
+    documentUrl,
+  );
 }
 
 export interface EmaDocumentEvidenceSpec {

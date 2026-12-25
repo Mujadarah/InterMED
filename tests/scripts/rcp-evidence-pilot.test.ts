@@ -17,7 +17,67 @@ function sectionPages(body: string) {
   return [
     {
       pageNumber: 1,
-      text: `1\n4.5 Interacţiuni cu alte medicamente şi alte forme de interacţiune\n\n${body}\n\n4.6 Fertilitatea, sarcina și alăptarea\n`,
+      text: `1\n1. DENUMIREA COMERCIALĂ A MEDICAMENTULUI\nFICT PRODUCT A 1 mg comprimate filmate\n2. COMPOZIŢIA CALITATIVĂ ŞI CANTITATIVĂ\nAutorizaţie fictivă FICT-APP-A\n\n4.5 Interacţiuni cu alte medicamente şi alte forme de interacţiune\n\n${body}\n\n4.6 Fertilitatea, sarcina și alăptarea\n`,
+    },
+  ];
+}
+
+function multiSmpcPages(targetBody: string) {
+  return [
+    {
+      pageNumber: 2,
+      text: `2
+1. DENUMIREA COMERCIALĂ A MEDICAMENTULUI
+FICT PRODUCT A 2 mg comprimate filmate
+2. COMPOZIŢIA CALITATIVĂ ŞI CANTITATIVĂ
+Autorizaţie fictivă FICT-APP-A
+
+4.5 Interacţiuni cu alte medicamente
+
+Administrarea cu fictional beta a determinat modificarea expunerii în rezumatul vecin.
+
+4.6 Fertilitatea
+`,
+    },
+    {
+      pageNumber: 3,
+      text: `3
+continuarea rezumatului vecin fictiv
+`,
+    },
+    {
+      pageNumber: 4,
+      text: `4
+1. DENUMIREA COMERCIALĂ A MEDICAMENTULUI
+FICT PRODUCT A 1 mg comprimate filmate
+2. COMPOZIŢIA CALITATIVĂ ŞI CANTITATIVĂ
+Autorizaţie fictivă FICT-APP-A
+`,
+    },
+    {
+      pageNumber: 5,
+      text: `5
+4.5 Interacţiuni cu alte medicamente
+
+${targetBody}
+
+4.6 Fertilitatea
+`,
+    },
+    {
+      pageNumber: 6,
+      text: `6
+A. ETICHETAREA
+`,
+    },
+    {
+      pageNumber: 7,
+      text: `7
+INFORMAŢII CARE TREBUIE SĂ APARĂ PE AMBALAJUL SECUNDAR
+1. DENUMIREA COMERCIALĂ A MEDICAMENTULUI
+FICT PRODUCT A 1 mg comprimate filmate
+2. DECLARAREA SUBSTANŢEI(LOR) ACTIVE
+`,
     },
   ];
 }
@@ -96,13 +156,13 @@ function documentFixture(
     documentVersionOrDate: 'fictional-document-v1',
     sha256: SHA_A,
     product: {
-      commercialName: 'FICT PRODUCT A',
+      commercialName: 'FICT PRODUCT A 1 mg',
       mappingStatus: 'exact',
       cim: 'FICT-CIM-A',
       authorizationNumber: 'FICT-APP-A',
-      strength: '1 mg',
-      dosageForm: 'fictional tablet',
-      route: 'fictional oral route',
+      strength: '1mg',
+      dosageForm: 'COMPR. FILM.',
+      route: null,
       mappingEvidenceRefs: ['fictional-workbook-row', 'fictional-index-row'],
     },
     sourceProductIngredientKeys: ['ingredient:alpha'],
@@ -174,6 +234,50 @@ abc
   it('reports unreadable input separately when no page text is available', () => {
     expect(extractSection45([]).status).toBe('unreadable-section');
   });
+
+  it('finds a genuine section heading after a same-page cross-reference to 4.5', () => {
+    const result = extractSection45([
+      {
+        pageNumber: 1,
+        text: `1
+text fictiv din secțiunea 4.4; vezi 4.5 Interacţiuni cu alte medicamente pentru context
+
+4.5 Interacţiuni cu alte medicamente
+
+Fictional beta este menționat.
+
+4.6 Fertilitatea`,
+      },
+    ]);
+    expect(result.status).toBe('extracted');
+    if (result.status === 'extracted') {
+      expect(result.text).toContain('Fictional beta');
+    }
+  });
+
+  it('fails closed when multiple genuine section 4.5 headings remain in scope', () => {
+    const result = extractSection45([
+      {
+        pageNumber: 1,
+        text: `1
+4.5 Interacţiuni cu alte medicamente
+
+primul text fictiv
+
+4.6 Fertilitatea`,
+      },
+      {
+        pageNumber: 2,
+        text: `2
+4.5 Interacţiuni cu alte medicamente
+
+al doilea text fictiv
+
+4.6 Fertilitatea`,
+      },
+    ]);
+    expect(result.status).toBe('ambiguous-section');
+  });
 });
 
 describe('RCP evidence registry', () => {
@@ -198,6 +302,148 @@ describe('RCP evidence registry', () => {
     expect(row?.clinicalUseApproved).toBe(false);
     expect(row?.automaticallySelected).toBe(false);
     expect(row?.draftSynthesis).toContain('nevalidat clinic');
+  });
+
+  it('resolves heading and body alias overlaps within their disjoint source strings', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          `Efectul fictional alpha asupra expunerii
+
+Administrarea cu fictional beta a determinat modificarea expunerii.`,
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.interactingIngredientKey).toBe(
+      'ingredient:beta',
+    );
+  });
+
+  it('keeps an independent repeated ingredient mention when an earlier occurrence is inside a combination', () => {
+    const input = inputFixture([
+      documentFixture(
+        'fictional salt combination este menționat mai întâi. Ulterior fictional beta a determinat modificarea expunerii.',
+      ),
+    ]);
+    const combination = input.crosswalk.entries.find(
+      (entry) => entry.key === 'combination:salt',
+    );
+    if (!combination) throw new Error('fixture missing combination');
+    const expandedInput: RcpEvidenceInput = {
+      ...input,
+      crosswalk: {
+        ...input.crosswalk,
+        entries: input.crosswalk.entries.map((entry) =>
+          entry.key === 'combination:salt'
+            ? { ...entry, label: 'fictional salt combination beta' }
+            : entry,
+        ),
+      },
+    };
+    const registry = buildEvidenceRegistry(expandedInput);
+    expect(
+      registry.candidates.some(
+        (row) => row.interactingIngredientKey === 'ingredient:beta',
+      ),
+    ).toBe(true);
+  });
+
+  it('does not carry a stale directional heading into a new unknown subsection', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          `Efectul fictional beta asupra fictional alpha
+
+Administrarea concomitentă a determinat modificarea expunerii.
+
+Interacţiuni cu alimente
+
+Administrarea cu fictional gamma a fost descrisă în context fictiv.`,
+        ),
+      ]),
+    );
+    const gamma = registry.candidates.find(
+      (row) => row.interactingIngredientKey === 'ingredient:gamma',
+    );
+    expect(gamma?.directionality).toBe('unresolved');
+    expect(gamma?.exactExcerpt).not.toContain('Efectul fictional beta');
+  });
+
+  it('selects the exact target SmPC span instead of the first neighboring section', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture('Text fictiv fără termeni de interacţiune.', {
+          pages: multiSmpcPages('Text fictiv fără termeni de interacţiune.'),
+        }),
+      ]),
+    );
+    expect(registry.documents[0]?.targetSpan.status).toBe('exact');
+    expect(registry.documents[0]?.targetSpan.startPage).toBe(4);
+    expect(registry.documents[0]?.sectionLocator.startPage).toBe(5);
+    expect(registry.candidates).toHaveLength(0);
+  });
+
+  it('extracts evidence from the exact second target SmPC when unambiguous', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture('ignored', {
+          pages: multiSmpcPages(
+            'Administrarea cu fictional beta a determinat modificarea expunerii în ţinta exactă.',
+          ),
+        }),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(1);
+    expect(registry.candidates[0]?.locator.startPage).toBe(5);
+    expect(registry.documents[0]?.targetSpan.matchedLabel).toBe(
+      'FICT PRODUCT A 1 mg comprimate filmate',
+    );
+  });
+
+  it('does not generate target-attributed evidence when product mapping is unresolved', () => {
+    const document = documentFixture('ignored', {
+      pages: multiSmpcPages(
+        'Administrarea cu fictional beta a determinat modificarea expunerii în ţinta exactă.',
+      ),
+    });
+    const unresolved: RcpEvidenceDocumentInput = {
+      ...document,
+      product: {
+        ...document.product,
+        mappingStatus: 'unresolved',
+        cim: null,
+        authorizationNumber: null,
+      },
+    };
+    const registry = buildEvidenceRegistry(inputFixture([unresolved]));
+    expect(registry.documents[0]?.targetSpan.status).toBe('exact');
+    expect(registry.candidates).toHaveLength(0);
+  });
+
+  it('invalidates review identity when the selected target span changes', () => {
+    const first = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture('ignored', {
+          pages: multiSmpcPages('Text fictiv fără termeni.'),
+        }),
+      ]),
+    );
+    const changedBase = documentFixture('ignored', {
+      pages: multiSmpcPages('Text fictiv fără termeni.'),
+    });
+    const changedProduct: RcpEvidenceDocumentInput = {
+      ...changedBase,
+      product: {
+        ...changedBase.product,
+        commercialName: 'FICT PRODUCT A 2 mg',
+        strength: '2mg',
+      },
+    };
+    const second = buildEvidenceRegistry(inputFixture([changedProduct]));
+    expect(first.documents[0]?.reviewIdentity).not.toBe(
+      second.documents[0]?.reviewIdentity,
+    );
   });
 
   it('uses unordered pair keys only for retrieval while preserving direction on reversed lookup', () => {
@@ -344,6 +590,37 @@ describe('RCP evidence registry', () => {
     expect(registry.candidates[0]?.status).toBe('unresolved');
   });
 
+  it('requires source and interacting identity status before exact claim semantics or pair retrieval', () => {
+    const base = inputFixture([
+      documentFixture(
+        'Administrarea concomitentă a determinat modificarea expunerii la fictional beta.',
+      ),
+    ]);
+    for (const sourceStatus of [
+      'candidate-unverified',
+      'unsupported',
+    ] as const) {
+      const input: RcpEvidenceInput = {
+        ...base,
+        crosswalk: {
+          ...base.crosswalk,
+          entries: base.crosswalk.entries.map((entry) =>
+            entry.key === 'ingredient:alpha'
+              ? { ...entry, identityStatus: sourceStatus }
+              : entry,
+          ),
+        },
+      };
+      const registry = buildEvidenceRegistry(input);
+      const row = registry.candidates[0];
+      expect(row?.sourceCrosswalkStatus).toBe(sourceStatus);
+      expect(row?.identityReviewRequired).toBe(true);
+      expect(row?.status).toBe('unresolved');
+      if (sourceStatus === 'unsupported') expect(row?.pairKey).toBeNull();
+      else expect(row?.pairKey).not.toBeNull();
+    }
+  });
+
   it('matches a combination or salt alias as one exact mention without silently splitting it', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([
@@ -368,6 +645,15 @@ describe('RCP evidence registry', () => {
     expect(registry.candidates[0]?.exactExcerpt.length).toBeLessThanOrEqual(
       4000,
     );
+  });
+
+  it('fails closed when document reference validation reports unresolved issues', () => {
+    const document = documentFixture('Fictional beta este menționat.', {
+      documentReferenceIssues: ['ema-document-reference-unresolved'],
+    });
+    const registry = buildEvidenceRegistry(inputFixture([document]));
+    expect(registry.documents[0]?.provenanceStatus).toBe('invalid');
+    expect(registry.candidates).toHaveLength(0);
   });
 
   it('fails closed on missing required provenance instead of inventing it', () => {
@@ -438,6 +724,20 @@ describe('RCP evidence registry', () => {
     ).toBe(false);
   });
 
+  it('invalidates review identity when the crosswalk version changes', () => {
+    const input = inputFixture([
+      documentFixture('Fictional beta este menționat.'),
+    ]);
+    const first = buildEvidenceRegistry(input);
+    const second = buildEvidenceRegistry({
+      ...input,
+      crosswalk: { ...input.crosswalk, version: 'fictional-crosswalk-v2' },
+    });
+    expect(second.documents[0]?.reviewIdentity).not.toBe(
+      first.documents[0]?.reviewIdentity,
+    );
+  });
+
   it('never activates candidates when redistribution/translation or clinical review gates are unresolved', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([
@@ -504,7 +804,7 @@ describe('RCP evidence registry', () => {
     const registry = buildEvidenceRegistry(
       inputFixture([
         documentFixture(
-          'Administrarea concomitentă a determinat modificarea expunerii la fictional beta; fictive-secret-prose',
+          'Administrarea concomitentă a determinat modificarea expunerii la fictional beta; fictive-secret-prose.',
         ),
       ]),
     );

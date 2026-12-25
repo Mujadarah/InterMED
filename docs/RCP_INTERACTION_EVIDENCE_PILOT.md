@@ -54,11 +54,19 @@ node scripts/rcp-evidence-pilot.ts \
   --workdir /absolute/private/pilot-output
 ```
 
-The CLI intentionally refuses output inside the repository. It also bounds the
-pilot to at most four documents and eight remote resources, sequential requests
-with a configurable delay, a 30-second per-request timeout, a 40 MiB resource
-limit, and the official ANMDMR/EMA host allowlist. Credentialed URLs are
-rejected. This is not a bulk scraper.
+The CLI intentionally refuses output whose physical path is inside the
+repository, including symlinked paths. It also refuses symlinked output targets,
+requires private output directories (mode `0700`), and creates output files with
+mode `0600` before writing. It bounds the pilot to at most four documents and
+eight remote resources, sequential requests with a configurable delay, a
+30-second per-request timeout, a 40 MiB resource limit, and the official
+ANMDMR/EMA host allowlist. Credentialed URLs are rejected. Redirects are not
+followed implicitly: every redirect destination is validated against the same
+host/protocol policy before any redirected request is made, redirect count is
+bounded, and HTTPS-to-HTTP redirect downgrades are rejected before the insecure
+request. Plain HTTP is accepted only for a legacy official ANMDMR document
+URL with an independently trusted expected SHA-256; use the HTTPS form whenever
+available. This is not a bulk scraper.
 
 The manifest is private operator input. It names the crosswalk version, gate
 state, exact public source URLs, expected hashes when stable, product lookup
@@ -68,9 +76,9 @@ outputs must not be committed.
 PDF text extraction uses `scripts/rcp-pdf-text.py`, a bounded operator-only
 helper around the pre-existing local `pypdf` installation. No package was added
 to the repository or release closure. If `pypdf` is unavailable, extraction
-fails closed. The helper accepts at most 300 pages, 200,000 characters per
-page, and 5,000,000 total characters, rejects encrypted PDFs, and writes page
-JSON only inside the private workdir.
+fails closed. The helper accepts at most 400 pages, 200,000 characters per
+page, and 5,000,000 total characters, rejects encrypted PDFs, and creates page
+JSON privately inside the private workdir with mode `0600` from creation.
 
 Outputs inside the private workdir are:
 
@@ -96,17 +104,44 @@ URL. A commercial-name lookup can never establish exact authorization by name:
 zero rows are missing, multiple rows are ambiguous, and even one row remains
 unresolved unless independently substantiated.
 
-For the bounded EMA sample, the EPAR JSON must match the declared product-information
-document identifier, EMA product number, and Romanian translation URL. That
-validates the official document reference; it does not by itself establish a
-Romanian CIM or packaging authorization.
+For each EMA document, the EPAR JSON must exactly match the declared product-information
+document identifier, EMA product number, and Romanian translation URL. Missing
+or failed validation invalidates document provenance and prevents candidates.
+That validates the official document reference; it does not by itself establish
+a Romanian CIM or packaging authorization.
+
+Official EMA product-information PDFs can contain several SmPC subdocuments for
+strengths/forms plus packaging/labelling text that repeats similar headings.
+The pipeline must first select one unambiguous target SmPC span. It recognizes
+a SmPC start only from the exact section-1 heading, immediately following
+product label, and nearby section-2 composition structure; packaging sections
+are boundaries, not SmPC starts. The target label must uniquely match the
+declared commercial name plus every substantiated strength, pharmaceutical
+form, route, and authorization identifier using conservative normalization; an
+authorization identifier substantiated by mapping must be demonstrable inside
+the bounded target span. Unknown or unsupported form
+identity, missing target structure, duplicate matching labels, multiple SmPC
+starts on one page, inverted boundaries, cross-page ambiguity, content before a
+multi-SmPC target heading on its start page, or a missing terminal packaging
+boundary for the last multi-SmPC target fail closed. No first-match or guessed
+range is used.
+
+Section 4.5 extraction runs only inside the selected target span. Genuine
+multiple 4.5 headings inside that span produce an explicit ambiguous-section
+state. Target-attributed candidates are generated only when the target span,
+document provenance, and exact product/authorization mapping are all
+demonstrated. Missing, ambiguous, unresolved, or mismatched product mapping
+therefore suppresses target-attributed evidence even when a PDF span is
+structurally readable.
 
 Every document has a review identity derived from regulator, document type,
 language, URL, document version/date, source hash, product mapping identity,
-strength/form/route state, and source-product ingredient keys. Changing the
-source hash or version changes that identity, so a prior review cannot be
-treated as current. Retrieval time, source hash, crosswalk version, section 4.5,
-and page/subsection/paragraph locators are part of the private provenance.
+strength/form/route state, source-product ingredient keys, crosswalk scope, and
+the selected target-span status/pages/label hash. Changing the source version,
+crosswalk version, target span, or product scope changes that identity, so a
+prior review cannot be treated as current. Retrieval time, source hash,
+crosswalk version, section 4.5, and page/subsection/paragraph locators are part
+of the private provenance.
 
 ## Candidate and retrieval semantics
 
@@ -129,7 +164,10 @@ Combination, salt, class, and nonmedicinal-context phrases are matched only as
 explicit complete crosswalk terms. They are not silently split into components.
 Exact ingredient authority requires the crosswalk entry to be marked
 `exact-authority`; candidate and unsupported identities remain review-only.
-Unsupported identities do not participate in pair retrieval.
+Unsupported identities do not participate in pair retrieval. Both the
+source-product ingredient and the interacting ingredient are checked before a
+pair or exact-claim state can be represented; if either side is not exact, the
+row remains review-only/unresolved.
 
 The draft synthesis is deterministic review wording derived only from the
 extracted source block and its locator. It is not model memory and is not a
@@ -137,52 +175,76 @@ clinical claim.
 
 ## Bounded real-input pilot result
 
-The local pilot was executed through `scripts/rcp-evidence-pilot.ts` against
-two current official Romanian product-information PDFs on 2026-12-25. No raw
-label prose or generated real row is reproduced here.
+The corrected local pilot was executed through `scripts/rcp-evidence-pilot.ts`
+against three bounded official Romanian product-information PDFs on
+2026-12-25. The final validation run retrieved six remote resources
+sequentially in approximately 26 seconds. No raw label prose or generated real
+row is reproduced here.
 
 Aggregate results:
 
 | Measure                                                                       | Count |
 | ----------------------------------------------------------------------------- | ----: |
-| Documents processed                                                           |     2 |
-| Documents with section 4.5 extracted                                          |     2 |
+| Documents processed                                                           |     3 |
+| Documents with exact target SmPC span selected                                |     3 |
+| Documents with section 4.5 extracted inside the selected span                 |     3 |
 | Exact ANMDMR product/authorization mappings                                   |     1 |
 | Ambiguous product/authorization mappings                                      |     1 |
-| Candidate review rows                                                         |    31 |
-| Unique unordered review pair keys                                             |    26 |
+| Unresolved product/authorization mappings                                     |     1 |
+| Invalid-provenance documents                                                  |     0 |
+| Candidate review rows                                                         |    10 |
+| Unique unordered review pair keys                                             |     9 |
 | Conflicting pair keys                                                         |     0 |
-| Rows with candidate-unverified ingredient identity                            |    31 |
-| Rows with unresolved evidence status because exact ingredient proof is absent |    31 |
+| Rows with candidate-unverified ingredient identity                            |    10 |
+| Rows with unresolved evidence status because exact ingredient proof is absent |    10 |
 
-Directionality counts were 8 interacting-affects-source-product, 7
-source-product-affects-interacting, 2 co-administration-or-mutual, and 14
-unresolved. These counts are extraction metadata, not clinical findings.
+All 10 candidate rows came only from the single exact ANMDMR mapping. The
+ambiguous EMA/ANMDMR case and the unresolved multi-SmPC case produced zero
+target-attributed rows even though their target spans were structurally exact.
+This is why the candidate total changed downward from the initial pre-correction
+pilot. Directionality for those 10 rows was unresolved; these counts are
+extraction metadata, not clinical findings.
 
 Observed public source/version/hash evidence:
 
-| Resource                                                                                                                                        | Version/date evidence                       | SHA-256                                                            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------ |
-| ANMDMR workbook                                                                                                                                 | workbook copy retrieved during pilot        | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                         | dynamic HTML copy retrieved during pilot    | `61ee07e68973d0687a2da50bc820802e478ec7e2a5f8b752b0b3deeed6a39137` |
-| EMA EPAR documents JSON                                                                                                                         | index timestamp `2026-12-25T05:51:14Z`      | `e3a9545e748d29873954572b98309f2d73eaaf220403d9a9f00d84629c93e54b` |
-| [ANMDMR RCP sample PDF](http://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                    | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
-| [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf) | EMA JSON update time `2026-10-08T12:03:00Z` | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |
+| Resource                                                                                                                                         | Version/date evidence                       | SHA-256                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- | ------------------------------------------------------------------ |
+| ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot        | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot    | `18c0a1392832ca3219ac9abf00c26bf332dc508dd8f89385a34771ad52e6ff29` |
+| EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T05:51:14Z`      | `e3a9545e748d29873954572b98309f2d73eaaf220403d9a9f00d84629c93e54b` |
+| [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                    | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
+| [EMA Romanian product-information sample PDF](https://www.ema.europa.eu/ro/documents/product-information/mvasi-epar-product-information_ro.pdf)  | EMA JSON update time `2026-10-08T12:03:00Z` | `b11e3ffeae89d862627457b97978698a1f019bc24fda8a4ce37c7725481885d2` |
+| [EMA Romanian multi-SmPC structural example](https://www.ema.europa.eu/ro/documents/product-information/xarelto-epar-product-information_ro.pdf) | EMA JSON update time `2026-09-22T13:29:00Z` | `d8bd40e6d322d24b2460a99e93bd418794359a23a184467558a3fcf6923c5fdf` |
+
+Structural target-span validation on the real multi-SmPC example, using only
+page/status aggregates and no label text:
+
+| Target identity state                           | SmPC starts detected | Selected SmPC pages | Section 4.5 pages | Result                                                   |
+| ----------------------------------------------- | -------------------: | ------------------- | ----------------- | -------------------------------------------------------- |
+| Film-coated tablet target used in the pilot     |                    6 | 2-31                | 8-10              | exact span; product mapping unresolved, zero rows        |
+| Granules-for-oral-suspension neighboring target |                    6 | 154-181             | 161-163           | exact independent neighbor span in structural validation |
+
+The packaging/labelling boundary beginning after page 182 was excluded. The
+first target was never substituted for the second. The corresponding ANMDMR
+row's public RCP link was a generic register page rather than this exact EMA
+PDF, so no CIM-to-document authorization mapping was claimed or inferred.
 
 The exact ANMDMR case had one exact workbook match and one exact index match
-(`1/1`) with agreeing compared fields and RCP link. The EMA/ANMDMR case had two
-same-name workbook rows (`match-count:2`) and one exact EMA document reference
-match (`match-count:1`), so CIM/authorization remained ambiguous and no row was
-selected. This was a real ambiguity caused by packaging/authorization rows, not
-a synthetic defect.
+(`1/1`) with agreeing compared fields and RCP link. The other EMA/ANMDMR case
+had two same-name workbook rows (`match-count:2`) and one exact EMA document
+reference match (`match-count:1`), so CIM/authorization remained ambiguous and
+no row was selected. This was a real ambiguity caused by packaging/authorization
+rows, not a synthetic defect.
 
 ## Limitations and unresolved gates
 
-- Ingredient identity is unresolved. Anonymous reads of the SPOR SMS web API
-  endpoints tested during assessment returned HTTP 401, and credentials are
-  forbidden. No EMA SMS exact ingredient identifier was therefore claimed. All
-  real pilot rows are `candidate-unverified` and `unresolved` pending a
-  documented exact-ingredient crosswalk.
+- Ingredient identity is unresolved. Anonymous SPOR SMS API endpoints tested
+  during assessment returned HTTP 401, but that does not establish that public
+  SMS data are inaccessible: EMA documents a public CSV export. The CSV was not
+  used for this blocker correction, and exact source equivalence, rights,
+  versioning, and clinical review remain unproven. No EMA SMS exact ingredient
+  identifier was claimed. All real pilot rows are `candidate-unverified` and
+  `unresolved` pending a documented exact-ingredient crosswalk.
 - ANMDMR pages contain copyright/all-rights-reserved wording. Denis approved
   only the bounded private local technical assessment. Redistribution,
   translation, derived database publication, commercial use, and any upstream
@@ -194,7 +256,10 @@ a synthetic defect.
   repository/runtime dependency and the pilot fails closed without it.
 - PDF text extraction is layout-sensitive. Exact page/section/subsection
   locators are preserved, but table semantics and visual emphasis are not
-  reconstructed.
+  reconstructed. Target-span recognition is deliberately conservative and
+  currently supports only explicitly mapped pharmaceutical-form abbreviations;
+  unrecognized forms, cross-page starts, duplicate labels, or ambiguous
+  structure fail closed rather than guessing.
 - Coverage is limited to explicit crosswalk terms in the bounded pilot. Terms
   outside that crosswalk are not inferred, and missing rows are not evidence of
   absence.

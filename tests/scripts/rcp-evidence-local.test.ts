@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,18 +26,20 @@ function row(overrides: Partial<AnmdmrMappingRow> = {}): AnmdmrMappingRow {
   };
 }
 
-function htmlFixture(url = 'http://www.anm.ro/_/_RCP/FICT.pdf'): string {
-  return `<button type="button"
-    data-dencom="FICT PRODUCT 1 mg"
-    data-dci="FICT INGREDIENT"
-    data-formafarm="fictional tablet"
-    data-conc="1 mg"
-    data-cim="FICT-CIM-1"
-    data-nrdtamb="FICT-APP-1"
-    data-linkrcp="${url}"
-    data-linkpro=""
-    data-linkamb=""
-  >Detalii</button>`;
+function htmlFixture(url = 'https://www.anm.ro/_/_RCP/FICT.pdf'): string {
+  return (
+    '<button type="button"' +
+    ' data-dencom="FICT PRODUCT 1 mg"' +
+    ' data-dci="FICT INGREDIENT"' +
+    ' data-formafarm="fictional tablet"' +
+    ' data-conc="1 mg"' +
+    ' data-cim="FICT-CIM-1"' +
+    ' data-nrdtamb="FICT-APP-1"' +
+    ' data-linkrcp="' +
+    url +
+    '"' +
+    ' data-linkpro="" data-linkamb="">Detalii</button>'
+  );
 }
 
 describe('ANMDMR local HTML mapping parser', () => {
@@ -47,7 +49,7 @@ describe('ANMDMR local HTML mapping parser', () => {
     expect(rows[0]).toMatchObject({
       cim: 'FICT-CIM-1',
       authorizationInfo: 'FICT-APP-1',
-      rcpUrl: 'http://www.anm.ro/_/_RCP/FICT.pdf',
+      rcpUrl: 'https://www.anm.ro/_/_RCP/FICT.pdf',
     });
   });
 });
@@ -327,6 +329,34 @@ describe('local pilot entrypoint boundaries', () => {
       expect(result.stderr).toContain('invalid-manifest');
     } finally {
       rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects unsupported document types before any source access', () => {
+    const workdir = mkdtempSync(join(tmpdir(), 'intermed-rcp-workdir-'));
+    try {
+      const manifest = minimalManifest();
+      (
+        (manifest.documents as Array<Record<string, unknown>>)[0] ?? {}
+      ).documentType = 'package-leaflet';
+      const result = runCli(manifest, workdir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('invalid-manifest');
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a symlinked workdir that physically resolves inside the repository', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'intermed-rcp-link-'));
+    const workdir = join(directory, 'repo-link');
+    try {
+      symlinkSync(resolve('.'), workdir, 'dir');
+      const result = runCli(minimalManifest(), workdir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('invalid-output-directory');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
   });
 });

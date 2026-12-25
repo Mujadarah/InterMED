@@ -1,9 +1,20 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import {
+  fetchWithValidatedRedirects,
+  validateOfficialTransferUrl,
+} from './rcp-official-fetch.ts';
+import {
+  ensurePrivateDirectory,
+  physicalPathOutsideDirectory,
+  preparePrivateOutputPath,
+  writePrivateFile,
+} from './rcp-private-files.ts';
+import { RcpPilotError, failPilot } from './rcp-pilot-error.ts';
 import { readFirstXlsxWorksheet } from '../packages/importer/src/xlsx-reader.ts';
 import {
   buildEvidenceRegistry,
@@ -32,19 +43,9 @@ const MAX_EXTRACTION_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_REMOTE_RESOURCES = 8;
 const MAX_DOCUMENTS = 4;
 const DEFAULT_REQUEST_DELAY_MS = 1_200;
-const FETCH_TIMEOUT_MS = 30_000;
-
-class RcpPilotError extends Error {
-  readonly code: string;
-
-  constructor(code: string, message: string) {
-    super(message);
-    this.code = code;
-  }
-}
 
 function fail(code: string, message: string): never {
-  throw new RcpPilotError(code, message);
+  failPilot(code, message);
 }
 
 interface RemoteResourceSpec {
@@ -189,6 +190,12 @@ function parseDocument(value: unknown, index: number): PilotDocumentSpec {
         'emaEvidence.emaProductNumber',
       ),
     };
+  }
+  if (
+    (regulator === 'EMA' || documentType === 'EMA-SmPC') &&
+    emaEvidence === undefined
+  ) {
+    fail('invalid-manifest', 'EMA documents require exact emaEvidence');
   }
   const expectedSha256 = optionalString(
     value.expectedSha256,
@@ -444,61 +451,24 @@ function parseManifest(value: unknown): PilotManifest {
   };
 }
 
-function validateOfficialUrl(rawUrl: string): void {
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    fail('invalid-source-url', 'Source URL is not parseable');
-  }
-  if (url.username || url.password)
-    fail('invalid-source-url', 'Credentialed source URLs are forbidden');
-  const host = url.hostname.toLowerCase();
-  const allowedHosts = new Set([
-    'nomenclator.anm.ro',
-    'www.anm.ro',
-    'www.ema.europa.eu',
-  ]);
-  if (!allowedHosts.has(host))
-    fail(
-      'invalid-source-url',
-      'Source host is outside the approved official pilot boundary',
-    );
-  if (url.protocol === 'http:' && host !== 'www.anm.ro') {
-    fail(
-      'invalid-source-url',
-      'Plain HTTP is only accepted for legacy official ANMDMR document links',
-    );
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    fail(
-      'invalid-source-url',
-      'Only HTTP(S) official source URLs are accepted',
-    );
-  }
+function validateOfficialUrl(rawUrl: string, expectedSha256?: string): void {
+  validateOfficialTransferUrl(rawUrl, expectedSha256);
 }
 
 async function downloadResource(
   spec: RemoteResourceSpec,
   filePath: string,
 ): Promise<DownloadedResource> {
-  validateOfficialUrl(spec.url);
-  const response = await fetch(spec.url, {
-    headers: {
-      'user-agent':
-        'InterMED local RCP evidence pilot/0.1 (bounded private technical assessment)',
-      accept:
-        'application/pdf,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/html,*/*;q=0.1',
-    },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  }).catch(() => fail('source-fetch-failed', 'Official source fetch failed'));
+  validateOfficialUrl(spec.url, spec.expectedSha256);
+  const response = await fetchWithValidatedRedirects(
+    spec.url,
+    spec.expectedSha256,
+  );
   if (!response.ok)
     fail(
       'source-fetch-failed',
       `Official source returned HTTP ${response.status}`,
     );
-  if (response.url) validateOfficialUrl(response.url);
   if (!response.body)
     fail('source-fetch-failed', 'Official source response has no body');
   const chunks: Uint8Array[] = [];
@@ -530,8 +500,7 @@ async function downloadResource(
       'Downloaded source SHA-256 does not match the manifest',
     );
   }
-  await writeFile(filePath, buffer, { mode: 0o600 });
-  await chmod(filePath, 0o600);
+  await writePrivateFile(filePath, buffer);
   return {
     spec,
     filePath,
@@ -699,16 +668,7 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 
-async function runPilot(
-  manifestPath: string,
-  workdir: string,
-): Promise<number> {
-  validateRcpLocalPathLexically(manifestPath);
-  validateRcpLocalPathLexically(workdir);
-  validateWorkdirOutsideRepository(workdir);
-  const manifest = parseManifest(
-    await readJsonFile(manifestPath, MAX_MANIFEST_BYTES),
-  );
+function validateManifestReferences(manifest: PilotManifest): void {
   if (!manifest.references.anmdmrWorkbook) {
     fail('invalid-manifest', 'anmdmrWorkbook reference is required');
   }
@@ -718,22 +678,36 @@ async function runPilot(
   ) {
     fail('invalid-manifest', 'emaEparJson reference is required');
   }
-  for (const reference of [
+  const references = [
     manifest.references.anmdmrWorkbook,
     ...(manifest.references.anmdmrIndexPages ?? []),
     ...(manifest.references.emaEparJson
       ? [manifest.references.emaEparJson]
       : []),
-    ...manifest.documents.map((document) => ({ url: document.officialUrl })),
-  ]) {
-    validateOfficialUrl(reference.url);
+    ...manifest.documents.map((document) => ({
+      url: document.officialUrl,
+      ...(document.expectedSha256 === undefined
+        ? {}
+        : { expectedSha256: document.expectedSha256 }),
+    })),
+  ];
+  for (const reference of references) {
+    validateOfficialUrl(reference.url, reference.expectedSha256);
   }
-  const resolvedWorkdir = resolve(workdir);
+}
+
+async function preparePrivateWorkdirs(
+  resolvedWorkdir: string,
+): Promise<{ readonly cacheDir: string; readonly extractionDir: string }> {
+  await ensurePrivateDirectory(resolvedWorkdir);
   const cacheDir = resolve(resolvedWorkdir, 'source-cache');
   const extractionDir = resolve(resolvedWorkdir, 'extracted-pages');
-  await mkdir(cacheDir, { recursive: true });
-  await mkdir(extractionDir, { recursive: true });
+  await ensurePrivateDirectory(cacheDir);
+  await ensurePrivateDirectory(extractionDir);
+  return { cacheDir, extractionDir };
+}
 
+function collectRemoteSpecs(manifest: PilotManifest): RemoteResourceSpec[] {
   const remoteSpecs: RemoteResourceSpec[] = [];
   if (manifest.references.anmdmrWorkbook)
     remoteSpecs.push(manifest.references.anmdmrWorkbook);
@@ -742,16 +716,27 @@ async function runPilot(
   if (manifest.references.emaEparJson)
     remoteSpecs.push(manifest.references.emaEparJson);
   for (const document of manifest.documents)
-    remoteSpecs.push({ url: document.officialUrl });
+    remoteSpecs.push({
+      url: document.officialUrl,
+      ...(document.expectedSha256 === undefined
+        ? {}
+        : { expectedSha256: document.expectedSha256 }),
+    });
   if (remoteSpecs.length > MAX_REMOTE_RESOURCES) {
     fail(
       'input-too-large',
       `At most ${MAX_REMOTE_RESOURCES} remote resources are allowed`,
     );
   }
+  return remoteSpecs;
+}
 
+async function downloadRemoteResources(
+  remoteSpecs: readonly RemoteResourceSpec[],
+  cacheDir: string,
+  delayMs: number,
+): Promise<ReadonlyMap<string, DownloadedResource>> {
   const downloads = new Map<string, DownloadedResource>();
-  const delayMs = manifest.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
   for (const [index, spec] of remoteSpecs.entries()) {
     if (index > 0) await delay(delayMs);
     const key = spec.url;
@@ -762,7 +747,17 @@ async function runPilot(
     );
     downloads.set(key, await downloadResource(spec, filePath));
   }
+  return downloads;
+}
 
+async function parseReferenceInputs(
+  manifest: PilotManifest,
+  downloads: ReadonlyMap<string, DownloadedResource>,
+): Promise<{
+  readonly workbookRows: readonly AnmdmrMappingRow[];
+  readonly htmlRows: ReturnType<typeof parseAnmdmrHtmlRows>;
+  readonly emaText: string;
+}> {
   const workbookSpec = manifest.references.anmdmrWorkbook;
   if (!workbookSpec)
     fail('invalid-manifest', 'anmdmrWorkbook reference is required');
@@ -777,88 +772,125 @@ async function runPilot(
       return parseAnmdmrHtmlRows(Buffer.from(download.bytes).toString('utf8'));
     },
   );
-
   const emaSpec = manifest.references.emaEparJson;
   const emaText = emaSpec
     ? Buffer.from(
         downloads.get(emaSpec.url)?.bytes ?? new Uint8Array(),
       ).toString('utf8')
     : '';
+  return { workbookRows, htmlRows, emaText };
+}
 
-  const documents: RcpEvidenceDocumentInput[] = [];
-  for (const [index, spec] of manifest.documents.entries()) {
-    const documentSpec: RemoteResourceSpec = {
-      url: spec.officialUrl,
-      ...(spec.expectedSha256 === undefined
-        ? {}
-        : { expectedSha256: spec.expectedSha256 }),
-    };
-    const download = downloads.get(spec.officialUrl);
-    if (!download) fail('source-fetch-failed', 'Document was not downloaded');
-    if (
-      documentSpec.expectedSha256 !== undefined &&
-      download.sha256 !== documentSpec.expectedSha256
-    ) {
-      fail('input-metadata-mismatch', 'Document hash mismatch');
-    }
-    const extractionPath = resolve(
-      extractionDir,
-      `document-${String(index + 1).padStart(2, '0')}.json`,
-    );
-    const pages = await extractPdfPages(download.filePath, extractionPath);
-    await chmod(extractionPath, 0o600);
+function validatedEmaReference(
+  spec: PilotDocumentSpec,
+  emaSpec: RemoteResourceSpec | undefined,
+  emaText: string,
+  evidenceRefs: string[],
+  versionOrDate: string,
+): {
+  readonly versionOrDate: string;
+  readonly documentReferenceIssues?: readonly string[];
+} {
+  if (spec.emaEvidence === undefined) return { versionOrDate };
+  if (!emaSpec || emaText.length === 0)
+    fail('invalid-manifest', 'emaEparJson reference is required');
+  const validation = validateEmaDocumentReference(
+    emaText,
+    spec.emaEvidence,
+    spec.officialUrl,
+  );
+  evidenceRefs.push(...validation.evidenceRefs);
+  if (validation.status !== 'exact')
+    evidenceRefs.push('ema-document-reference-unresolved');
+  const resolvedVersion =
+    versionOrDate.length === 0 && validation.versionOrDate !== null
+      ? validation.versionOrDate
+      : versionOrDate;
+  if (validation.status === 'exact') return { versionOrDate: resolvedVersion };
+  return {
+    versionOrDate: resolvedVersion,
+    documentReferenceIssues:
+      validation.issues.length === 0
+        ? ['ema-document-reference-unresolved']
+        : validation.issues,
+  };
+}
 
-    const mapping = resolveAnmdmrProductMapping(
-      spec.productLookup,
-      workbookRows,
-      htmlRows,
-      spec.officialUrl,
-    );
-    const evidenceRefs = [...mapping.product.mappingEvidenceRefs];
-    let versionOrDate = spec.documentVersionOrDate ?? '';
-    if (spec.emaEvidence !== undefined) {
-      if (!emaSpec || emaText.length === 0)
-        fail('invalid-manifest', 'emaEparJson reference is required');
-      const validation = validateEmaDocumentReference(
-        emaText,
-        spec.emaEvidence,
-        spec.officialUrl,
-      );
-      evidenceRefs.push(...validation.evidenceRefs);
-      if (validation.status !== 'exact')
-        evidenceRefs.push('ema-document-reference-unresolved');
-      if (versionOrDate.length === 0 && validation.versionOrDate !== null) {
-        versionOrDate = validation.versionOrDate;
-      }
-    }
-    documents.push({
-      documentId: spec.documentId,
-      regulator: spec.regulator,
-      jurisdiction: 'RO',
-      documentType: spec.documentType,
-      language: 'ro',
-      officialUrl: spec.officialUrl,
-      retrievalTime: download.retrievalTime,
-      documentVersionOrDate: versionOrDate,
-      sha256: download.sha256,
-      product: {
-        ...mapping.product,
-        mappingEvidenceRefs: evidenceRefs,
-      },
-      sourceProductIngredientKeys: spec.sourceProductIngredientKeys,
-      pages,
-    });
+async function buildPilotDocument(
+  spec: PilotDocumentSpec,
+  index: number,
+  extractionDir: string,
+  downloads: ReadonlyMap<string, DownloadedResource>,
+  workbookRows: readonly AnmdmrMappingRow[],
+  htmlRows: ReturnType<typeof parseAnmdmrHtmlRows>,
+  emaSpec: RemoteResourceSpec | undefined,
+  emaText: string,
+): Promise<RcpEvidenceDocumentInput> {
+  const download = downloads.get(spec.officialUrl);
+  if (!download) fail('source-fetch-failed', 'Document was not downloaded');
+  if (
+    spec.expectedSha256 !== undefined &&
+    download.sha256 !== spec.expectedSha256
+  ) {
+    fail('input-metadata-mismatch', 'Document hash mismatch');
   }
+  const extractionPath = resolve(
+    extractionDir,
+    `document-${String(index + 1).padStart(2, '0')}.json`,
+  );
+  await preparePrivateOutputPath(extractionPath);
+  const pages = await extractPdfPages(download.filePath, extractionPath);
+  const mapping = resolveAnmdmrProductMapping(
+    spec.productLookup,
+    workbookRows,
+    htmlRows,
+    spec.officialUrl,
+  );
+  const evidenceRefs = [...mapping.product.mappingEvidenceRefs];
+  const validated = validatedEmaReference(
+    spec,
+    emaSpec,
+    emaText,
+    evidenceRefs,
+    spec.documentVersionOrDate ?? '',
+  );
+  return {
+    documentId: spec.documentId,
+    regulator: spec.regulator,
+    jurisdiction: 'RO',
+    documentType: spec.documentType,
+    language: 'ro',
+    officialUrl: spec.officialUrl,
+    retrievalTime: download.retrievalTime,
+    documentVersionOrDate: validated.versionOrDate,
+    sha256: download.sha256,
+    product: {
+      ...mapping.product,
+      mappingEvidenceRefs: evidenceRefs,
+    },
+    sourceProductIngredientKeys: spec.sourceProductIngredientKeys,
+    ...(validated.documentReferenceIssues === undefined
+      ? {}
+      : { documentReferenceIssues: validated.documentReferenceIssues }),
+    pages,
+  };
+}
 
+async function writePilotOutputs(
+  manifest: PilotManifest,
+  downloads: ReadonlyMap<string, DownloadedResource>,
+  documents: readonly RcpEvidenceDocumentInput[],
+  resolvedWorkdir: string,
+): Promise<void> {
   const registry = buildEvidenceRegistry({
     crosswalk: manifest.crosswalk,
     gates: manifest.gates,
     documents,
   });
-  const reviewExport = renderCandidateReviewExport(registry);
-  const reviewPath = resolve(resolvedWorkdir, 'candidate-review-export.json');
-  await writeFile(reviewPath, reviewExport, { encoding: 'utf8', mode: 0o600 });
-  await chmod(reviewPath, 0o600);
+  await writePrivateFile(
+    resolve(resolvedWorkdir, 'candidate-review-export.json'),
+    renderCandidateReviewExport(registry),
+  );
   const summary = {
     ...summarizeRegistry(registry),
     input: {
@@ -876,13 +908,56 @@ async function runPilot(
       candidateReviewExport: 'candidate-review-export.json',
     },
   };
-  const summaryPath = resolve(resolvedWorkdir, 'aggregate-summary.json');
-  await writeFile(summaryPath, `${canonicalJson(summary)}\n`, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  await chmod(summaryPath, 0o600);
-  process.stdout.write(`${canonicalJson(summary)}\n`);
+  const serialized = `${canonicalJson(summary)}\n`;
+  await writePrivateFile(
+    resolve(resolvedWorkdir, 'aggregate-summary.json'),
+    serialized,
+  );
+  process.stdout.write(serialized);
+}
+
+async function runPilot(
+  manifestPath: string,
+  workdir: string,
+): Promise<number> {
+  validateRcpLocalPathLexically(manifestPath);
+  validateRcpLocalPathLexically(workdir);
+  validateWorkdirOutsideRepository(workdir);
+  const resolvedWorkdir = await physicalPathOutsideDirectory(
+    resolve(workdir),
+    repositoryRoot(),
+  );
+  const manifest = parseManifest(
+    await readJsonFile(manifestPath, MAX_MANIFEST_BYTES),
+  );
+  validateManifestReferences(manifest);
+  const { cacheDir, extractionDir } =
+    await preparePrivateWorkdirs(resolvedWorkdir);
+  const downloads = await downloadRemoteResources(
+    collectRemoteSpecs(manifest),
+    cacheDir,
+    manifest.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS,
+  );
+  const { workbookRows, htmlRows, emaText } = await parseReferenceInputs(
+    manifest,
+    downloads,
+  );
+  const documents: RcpEvidenceDocumentInput[] = [];
+  for (const [index, spec] of manifest.documents.entries()) {
+    documents.push(
+      await buildPilotDocument(
+        spec,
+        index,
+        extractionDir,
+        downloads,
+        workbookRows,
+        htmlRows,
+        manifest.references.emaEparJson,
+        emaText,
+      ),
+    );
+  }
+  await writePilotOutputs(manifest, downloads, documents, resolvedWorkdir);
   return 0;
 }
 
