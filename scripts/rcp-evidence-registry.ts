@@ -850,6 +850,7 @@ function hasNegatedComparisonContext(
     'fara comparatie',
     'fara o comparatie',
     'fara nicio comparatie',
+    'fara vreo comparatie',
     'non-compar',
   ].some((term) => context.includes(term));
 }

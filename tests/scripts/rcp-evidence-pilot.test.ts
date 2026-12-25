@@ -1300,19 +1300,27 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     );
   });
 
-  it('does not label an explicitly absent comparison as historical healthy evidence', () => {
-    const registry = buildEvidenceRegistry(
-      inputFixture([
-        documentFixture(
-          'Fictional beta: fără comparație cu date istorice la subiecți sănătoși, expunerea a fost descrisă separat.',
-        ),
-      ]),
-    );
-    expect(registry.candidates).toHaveLength(1);
-    expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
-      'historical-healthy-comparator',
-    );
-  });
+  it.each([
+    'fără comparație cu date istorice la subiecți sănătoși',
+    'fără o comparație cu date istorice la subiecți sănătoși',
+    'fără nicio comparație cu date istorice la subiecți sănătoși',
+    'fără vreo comparație cu date istorice la subiecți sănătoși',
+  ])(
+    'does not label an explicitly absent comparison as historical healthy evidence: %s',
+    (negatedComparison) => {
+      const registry = buildEvidenceRegistry(
+        inputFixture([
+          documentFixture(
+            `Fictional beta: ${negatedComparison}, expunerea a fost descrisă separat.`,
+          ),
+        ]),
+      );
+      expect(registry.candidates).toHaveLength(1);
+      expect(registry.candidates[0]?.evidenceQualifiers).not.toContain(
+        'historical-healthy-comparator',
+      );
+    },
+  );
 
   it.each([
     [
