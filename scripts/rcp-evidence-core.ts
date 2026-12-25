@@ -25,9 +25,13 @@ export type {
   RcpEvidenceDirectionality,
   RcpEvidenceDocument,
   RcpEvidenceDocumentInput,
+  RcpEvidenceExclusion,
+  RcpEvidenceExclusionReason,
   RcpEvidenceGates,
   RcpEvidenceInput,
   RcpEvidenceLocator,
+  RcpEvidenceMentionRole,
+  RcpEvidenceRoleAssessment,
   RcpEvidenceProduct,
   RcpEvidenceRegistry,
   RcpGateValue,
@@ -95,6 +99,7 @@ export function renderCandidateReviewExport(
     activation: registry.activation,
     documents: registry.documents,
     candidates: registry.candidates,
+    exclusions: registry.exclusions,
     exportNotice:
       'PRIVATE local human-review export. Candidates are not selected, activated, clinically reviewed or approved.',
   } as unknown as CanonicalValue)}\n`;
@@ -113,6 +118,7 @@ export function summarizeRegistry(
   const directionalityCounts: Record<string, number> = {};
   const mappingStatusCounts: Record<string, number> = {};
   const crosswalkStatusCounts: Record<string, number> = {};
+  const exclusionReasonCounts: Record<string, number> = {};
   for (const document of registry.documents) {
     increment(sectionStatusCounts, document.sectionStatus);
     increment(targetSpanStatusCounts, document.targetSpan.status);
@@ -122,6 +128,9 @@ export function summarizeRegistry(
     increment(claimStatusCounts, candidate.status);
     increment(directionalityCounts, candidate.directionality);
     increment(crosswalkStatusCounts, candidate.crosswalkStatus);
+  }
+  for (const exclusion of registry.exclusions) {
+    increment(exclusionReasonCounts, exclusion.reason);
   }
   const pairKeys = new Set(
     registry.candidates
@@ -146,6 +155,7 @@ export function summarizeRegistry(
     totals: {
       documents: registry.documents.length,
       candidates: registry.candidates.length,
+      exclusions: registry.exclusions.length,
       pairKeys: pairKeys.size,
       conflictPairs,
       invalidProvenanceDocuments: registry.documents.filter(
@@ -158,6 +168,7 @@ export function summarizeRegistry(
     directionalityCounts,
     mappingStatusCounts,
     crosswalkStatusCounts,
+    exclusionReasonCounts,
     activation: registry.activation,
     limitations: [
       'candidate-review-only-not-clinically-validated',

@@ -63,6 +63,35 @@ export interface RcpSectionLine {
   readonly blankBefore: boolean;
 }
 
+export type RcpIdentityEvidenceMethod =
+  | 'authority-exact-preferred-name'
+  | 'authority-exact-public-alias'
+  | 'official-bilingual-parallel-text'
+  | 'official-product-composition';
+
+export interface RcpIdentityEvidenceSource {
+  readonly url: string;
+  readonly sha256: string;
+  readonly retrievalTime?: string;
+  readonly locator?: string;
+}
+
+export interface RcpCrosswalkIdentityEvidence {
+  readonly alias: string;
+  readonly method: RcpIdentityEvidenceMethod;
+  readonly evidenceVersion: string;
+  readonly authoritySystem: string;
+  readonly authorityIdentifier: string;
+  readonly reviewStatus: 'candidate-corroborated';
+  readonly sources: readonly RcpIdentityEvidenceSource[];
+}
+
+export interface RcpRelatedAuthorityIdentity {
+  readonly role: 'salt-form';
+  readonly authoritySystem: string;
+  readonly authorityIdentifier: string;
+}
+
 export interface RcpCrosswalkEntry {
   readonly key: string;
   readonly label: string;
@@ -77,6 +106,8 @@ export interface RcpCrosswalkEntry {
     | 'class'
     | 'nonmedicinal-context'
     | 'unresolved';
+  readonly identityEvidence?: readonly RcpCrosswalkIdentityEvidence[];
+  readonly relatedAuthorityIdentities?: readonly RcpRelatedAuthorityIdentity[];
 }
 
 export interface RcpEvidenceCrosswalk {
@@ -170,6 +201,31 @@ export interface RcpEvidenceLocator {
   readonly paragraphIndex: number;
 }
 
+export type RcpEvidenceMentionRole =
+  | 'direct-counterpart-candidate'
+  | 'background-regimen-component'
+  | 'uncertain-review-required';
+
+export interface RcpEvidenceRoleAssessment {
+  readonly role: RcpEvidenceMentionRole;
+  readonly reasons: readonly string[];
+}
+
+export interface RcpEvidenceInteractingTerm {
+  readonly exactMention: string;
+  readonly normalizedMention: string;
+  readonly label: string;
+  readonly kind: RcpCrosswalkEntry['kind'];
+  readonly authoritySystem: string | null;
+  readonly authorityIdentifier: string | null;
+}
+
+export interface RcpEvidenceMentionOccurrence {
+  readonly source: 'heading' | 'body';
+  readonly characterStart: number;
+  readonly characterEnd: number;
+}
+
 export interface RcpEvidenceCandidate {
   readonly candidateId: string;
   readonly documentId: string;
@@ -181,21 +237,42 @@ export interface RcpEvidenceCandidate {
   readonly sourceCrosswalkStatus: RcpCrosswalkIdentityStatus | null;
   readonly crosswalkStatus: RcpCrosswalkIdentityStatus;
   readonly identityReviewRequired: boolean;
+  readonly roleAssessment: RcpEvidenceRoleAssessment;
+  readonly evidenceQualifiers: readonly string[];
   readonly directionality: RcpEvidenceDirectionality;
   readonly status: RcpEvidenceClaimStatus;
   readonly locator: RcpEvidenceLocator;
-  readonly interactingTerm: {
-    readonly exactMention: string;
-    readonly normalizedMention: string;
-    readonly label: string;
-    readonly kind: RcpCrosswalkEntry['kind'];
-    readonly authoritySystem: string | null;
-    readonly authorityIdentifier: string | null;
-  };
+  readonly occurrence: RcpEvidenceMentionOccurrence;
+  readonly directOccurrences: readonly RcpEvidenceMentionOccurrence[];
+  readonly interactingTerm: RcpEvidenceInteractingTerm;
   readonly qualifiersPreservedAs: 'exact-source-block';
   readonly exactExcerpt: string;
   readonly exactExcerptTruncated: boolean;
   readonly draftSynthesis: string;
+  readonly references: readonly RcpSectionReference[];
+  readonly clinicalUseApproved: false;
+  readonly automaticallySelected: false;
+}
+
+export type RcpEvidenceExclusionReason =
+  | 'background-regimen-component-not-counterpart'
+  | 'role-uncertain-review-required';
+
+export interface RcpEvidenceExclusion {
+  readonly exclusionId: string;
+  readonly documentId: string;
+  readonly documentReviewIdentity: string;
+  readonly crosswalkVersion: string;
+  readonly interactingIngredientKey: string;
+  readonly reason: RcpEvidenceExclusionReason;
+  readonly roleAssessment: RcpEvidenceRoleAssessment;
+  readonly evidenceQualifiers: readonly string[];
+  readonly locator: RcpEvidenceLocator;
+  readonly occurrence: RcpEvidenceMentionOccurrence;
+  readonly interactingTerm: RcpEvidenceInteractingTerm;
+  readonly qualifiersPreservedAs: 'exact-source-block';
+  readonly exactExcerpt: string;
+  readonly exactExcerptTruncated: boolean;
   readonly references: readonly RcpSectionReference[];
   readonly clinicalUseApproved: false;
   readonly automaticallySelected: false;
@@ -207,6 +284,7 @@ export interface RcpEvidenceRegistry {
   readonly gates: RcpEvidenceGates;
   readonly documents: readonly RcpEvidenceDocument[];
   readonly candidates: readonly RcpEvidenceCandidate[];
+  readonly exclusions: readonly RcpEvidenceExclusion[];
   readonly activation: {
     readonly status: 'blocked';
     readonly reasons: readonly string[];
@@ -232,6 +310,7 @@ export interface RcpRegistrySummary {
   readonly totals: {
     readonly documents: number;
     readonly candidates: number;
+    readonly exclusions: number;
     readonly pairKeys: number;
     readonly conflictPairs: number;
     readonly invalidProvenanceDocuments: number;
@@ -242,6 +321,7 @@ export interface RcpRegistrySummary {
   readonly directionalityCounts: Readonly<Record<string, number>>;
   readonly mappingStatusCounts: Readonly<Record<string, number>>;
   readonly crosswalkStatusCounts: Readonly<Record<string, number>>;
+  readonly exclusionReasonCounts: Readonly<Record<string, number>>;
   readonly activation: RcpEvidenceRegistry['activation'];
   readonly limitations: readonly string[];
 }

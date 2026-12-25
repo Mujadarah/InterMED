@@ -326,6 +326,74 @@ describe('local pilot entrypoint boundaries', () => {
     }
   });
 
+  it('rejects exact-authority identity claims that lack versioned alias evidence', () => {
+    const workdir = mkdtempSync(join(tmpdir(), 'intermed-rcp-workdir-'));
+    try {
+      const manifest = minimalManifest();
+      const entry = (
+        manifest.crosswalk as { entries: Array<Record<string, unknown>> }
+      ).entries[0];
+      if (!entry) throw new Error('fixture missing crosswalk entry');
+      entry.identityStatus = 'exact-authority';
+      entry.authoritySystem = 'fictional-authority';
+      entry.authorityIdentifier = 'FICT-ID';
+      const result = runCli(manifest, workdir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires the pinned SMS CSV reference before using EMA SMS exact identity evidence', () => {
+    const workdir = mkdtempSync(join(tmpdir(), 'intermed-rcp-workdir-'));
+    try {
+      const manifest = minimalManifest();
+      const entry = (
+        manifest.crosswalk as { entries: Array<Record<string, unknown>> }
+      ).entries[0];
+      if (!entry) throw new Error('fixture missing crosswalk entry');
+      entry.identityStatus = 'exact-authority';
+      entry.authoritySystem = 'EMA-SMS';
+      entry.authorityIdentifier = 'FICT-SMS-ID';
+      entry.identityEvidence = [
+        {
+          alias: 'fictional a',
+          method: 'official-bilingual-parallel-text',
+          evidenceVersion: 'fictional-evidence-v1',
+          authoritySystem: 'EMA-SMS',
+          authorityIdentifier: 'FICT-SMS-ID',
+          reviewStatus: 'candidate-corroborated',
+          sources: [
+            {
+              url: 'https://www.ema.europa.eu/en/documents/fictional_en.pdf',
+              sha256: 'a'.repeat(64),
+              locator: 'fictional parallel passage',
+            },
+          ],
+        },
+      ];
+      (
+        manifest.references as {
+          anmdmrWorkbook: { url: string; expectedSha256: string };
+        }
+      ).anmdmrWorkbook = {
+        url: 'https://nomenclator.anm.ro/files/nomenclator.xlsx',
+        expectedSha256: 'a'.repeat(64),
+      };
+      const result = runCli(manifest, workdir);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        expectedEntrypointCode('invalid-manifest'),
+      );
+      expect(result.stderr).not.toContain('source-fetch-failed');
+    } finally {
+      rmSync(workdir, { recursive: true, force: true });
+    }
+  });
+
   it('rejects a missing workbook reference before any source access', () => {
     const workdir = mkdtempSync(join(tmpdir(), 'intermed-rcp-workdir-'));
     try {
