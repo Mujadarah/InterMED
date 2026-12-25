@@ -463,6 +463,30 @@ describe('synthetic PIDB XML adapter', () => {
     );
   });
 
+  it('rejects repeated contract fields and sections instead of merging conflicts', () => {
+    const repeatedStatus = adapt(
+      syntheticFixtureXml().replace(
+        '<INTERMED_SYNTHETIC_RECORD_STATUS>current</INTERMED_SYNTHETIC_RECORD_STATUS>',
+        '<INTERMED_SYNTHETIC_RECORD_STATUS>current</INTERMED_SYNTHETIC_RECORD_STATUS><INTERMED_SYNTHETIC_RECORD_STATUS>withdrawn</INTERMED_SYNTHETIC_RECORD_STATUS>',
+      ),
+    );
+    expect(repeatedStatus).toMatchObject({
+      ok: false,
+      code: 'duplicate-xml-element',
+    });
+
+    const repeatedSection = adapt(
+      syntheticFixtureXml().replace(
+        '</UDTRAEK>',
+        '<NIVEAU3ER></NIVEAU3ER></UDTRAEK>',
+      ),
+    );
+    expect(repeatedSection).toMatchObject({
+      ok: false,
+      code: 'duplicate-xml-element',
+    });
+  });
+
   it.each([
     [
       'a DTD',
@@ -494,6 +518,16 @@ describe('synthetic PIDB XML adapter', () => {
       ok: false,
       code: 'malformed-xml',
     });
+    const missingAttributeSeparator = adapt(
+      syntheticFixtureXml().replace(
+        'navn="' + PIDB_SYNTHETIC_ROOT_NAME + '" version=',
+        'navn="' + PIDB_SYNTHETIC_ROOT_NAME + '"version=',
+      ),
+    );
+    expect(missingAttributeSeparator).toMatchObject({
+      ok: false,
+      code: 'malformed-xml',
+    });
     const oversized = adapt(syntheticFixtureXml(), syntheticPermission());
     expect(oversized.ok).toBe(true);
     const tooSmall = adaptPidbSyntheticXml(syntheticFixtureXml(), {
@@ -521,6 +555,16 @@ describe('synthetic PIDB XML adapter', () => {
   ])('rejects %s', (_label, search, replacement, code) => {
     const xml = syntheticFixtureXml().replace(search, replacement);
     expect(adapt(xml)).toMatchObject({ ok: false, code });
+  });
+
+  it('returns invalid metadata rather than throwing for padded fixture versions', () => {
+    const result = adapt(
+      syntheticFixtureXml().replace(
+        'fixtureContentVersion="fictional-content-2026-01"',
+        'fixtureContentVersion=" fictional-content-2026-01"',
+      ),
+    );
+    expect(result).toMatchObject({ ok: false, code: 'invalid-metadata' });
   });
 
   it('keeps stale fixture data unavailable rather than clinically current', async () => {

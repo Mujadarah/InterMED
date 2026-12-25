@@ -47,6 +47,7 @@ export type PidbSyntheticXmlErrorCode =
   | 'missing-metadata'
   | 'incompatible-metadata'
   | 'invalid-metadata'
+  | 'duplicate-xml-element'
   | 'duplicate-source-id';
 
 export type PidbSyntheticAdapterErrorCode =
@@ -593,6 +594,7 @@ function parseXmlDocument(
     let tagCursor = parsedName.next;
     let selfClosing = false;
     for (;;) {
+      const beforeWhitespace = tagCursor;
       tagCursor = skipWhitespace(xml, tagCursor);
       if (xml.startsWith('/>', tagCursor)) {
         selfClosing = true;
@@ -603,6 +605,12 @@ function parseXmlDocument(
         tagCursor += 1;
         break;
       }
+      if (tagCursor === beforeWhitespace)
+        return {
+          ok: false,
+          code: 'malformed-xml',
+          detail: 'XML attributes must be separated by whitespace',
+        };
       const attributeName = parseXmlName(xml, tagCursor);
       if (!attributeName)
         return {
@@ -727,6 +735,54 @@ function duplicateFailure(
   return undefined;
 }
 
+const SYNTHETIC_SECTION_ROWS = [
+  ['NIVEAU2ER', 'NIVEAU2'],
+  ['STOFFER', 'STOF'],
+  ['STOFGRUPPER', 'STOFGRUPPE'],
+  ['STOFGRUPPERINGER', 'STOFGRUPPERING'],
+  ['INTERAKTIONER', 'INTERAKTION'],
+  ['INTERAKTION_STOFGRUPPER', 'INTERAKTION_STOFGRUPPE'],
+  ['NIVEAU3ER', 'NIVEAU3'],
+  ['REFERENCER', 'REFERENCE'],
+  ['REFERENCETILKNYTNINGER', 'REFERENCETILKNYTNING'],
+  ['KLINISKEBETYDNINGER', 'KLINISKBETYDNING'],
+  ['DOKUMENTATIONSGRADER', 'DOKUMENTATIONSGRAD'],
+  ['REKOMMANDATIONER', 'REKOMMANDATION'],
+] as const;
+
+function duplicateChildName(element: XmlElement): string | undefined {
+  const seen = new Set<string>();
+  for (const child of element.children) {
+    if (seen.has(child.name)) return child.name;
+    seen.add(child.name);
+  }
+  return undefined;
+}
+
+function validateSyntheticShape(
+  root: XmlElement,
+): PidbSyntheticXmlParseResult | undefined {
+  for (const [sectionName, rowName] of SYNTHETIC_SECTION_ROWS) {
+    const sections = childrenNamed(root, sectionName);
+    if (sections.length > 1)
+      return parseFailure(
+        'duplicate-xml-element',
+        `Duplicate XML section: ${sectionName}`,
+      );
+    const section = sections[0];
+    if (!section) continue;
+    for (const row of childrenNamed(section, rowName)) {
+      const duplicate = duplicateChildName(row);
+      if (duplicate !== undefined)
+        return parseFailure(
+          'duplicate-xml-element',
+          `Duplicate XML field ${duplicate} in ${rowName}`,
+        );
+    }
+  }
+  return undefined;
+}
+
 function utcMillis(value: string): number | null {
   const millis = Date.parse(value);
   return Number.isFinite(millis) && new Date(millis).toISOString() === value
@@ -796,6 +852,8 @@ export function parsePidbSyntheticXml(
   const metadataRead = readMetadata(parsed.root);
   if ('ok' in metadataRead) return metadataRead;
   const metadata: PidbSyntheticMetadata = metadataRead;
+  const shapeFailure = validateSyntheticShape(parsed.root);
+  if (shapeFailure) return shapeFailure;
 
   const substances = sectionElements(parsed.root, 'STOFFER', 'STOF').map(
     (row) => ({
@@ -1117,11 +1175,17 @@ export function adaptPidbSyntheticDocument(
     'intermed',
     PIDB_SYNTHETIC_SOURCE_KEY,
   );
-  const datasetVersionId = mustDomainId(
+  const datasetVersionIdResult = deriveStableId(
     'DatasetVersion',
     PIDB_SYNTHETIC_SOURCE_KEY,
     metadata.contentVersion,
   );
+  if (!datasetVersionIdResult.ok)
+    return adaptFailure(
+      'invalid-metadata',
+      'Fixture content version cannot form a canonical dataset-version identity',
+    );
+  const datasetVersionId = datasetVersionIdResult.id;
   const permissionUse = options.permissionUse ?? 'offline-cache';
   const permissionRecord = options.permissionRecord ?? null;
   const rightsDecision = evaluateSourcePermission(
