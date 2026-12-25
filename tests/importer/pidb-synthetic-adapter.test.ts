@@ -124,7 +124,15 @@ function incompleteExactPairRow(
   sourceIngredientId1: string,
   sourceIngredientId2: string,
 ): string {
-  return `<NIVEAU3><ID_Niveau2>FICT-L2-EXACT</ID_Niveau2><ID_Niveau3>${level3Id}</ID_Niveau3><ID_Dokumentationsgrad>FICT-DOC-1</ID_Dokumentationsgrad><ID_KliniskBetydning>FICT-CLIN-1</ID_KliniskBetydning><ID_Rekommandation>FICT-REC-1</ID_Rekommandation><Tekst></Tekst><Rekommandationstekst></Rekommandationstekst><ID_Stof1>${sourceIngredientId1}</ID_Stof1><ID_Stof2>${sourceIngredientId2}</ID_Stof2></NIVEAU3>`;
+  return (
+    '<NIVEAU3><ID_Niveau2>FICT-L2-EXACT</ID_Niveau2><ID_Niveau3>' +
+    level3Id +
+    '</ID_Niveau3><ID_Dokumentationsgrad>FICT-DOC-1</ID_Dokumentationsgrad><ID_KliniskBetydning>FICT-CLIN-1</ID_KliniskBetydning><ID_Rekommandation>FICT-REC-1</ID_Rekommandation><Tekst></Tekst><Rekommandationstekst></Rekommandationstekst><ID_Stof1>' +
+    sourceIngredientId1 +
+    '</ID_Stof1><ID_Stof2>' +
+    sourceIngredientId2 +
+    '</ID_Stof2></NIVEAU3>'
+  );
 }
 
 function withIncompletePairRow(
@@ -133,8 +141,8 @@ function withIncompletePairRow(
 ): string {
   const xml = syntheticFixtureXml();
   return position === 'before-valid'
-    ? xml.replace('<NIVEAU3ER>', `<NIVEAU3ER>${row}`)
-    : xml.replace('</NIVEAU3ER>', `${row}</NIVEAU3ER>`);
+    ? xml.replace('<NIVEAU3ER>', '<NIVEAU3ER>'.concat(row))
+    : xml.replace('</NIVEAU3ER>', row.concat('</NIVEAU3ER>'));
 }
 
 function syntheticPermission(
