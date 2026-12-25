@@ -546,15 +546,26 @@ function doseSeriesSpans(foldedText: string): readonly DoseSeriesSpan[] {
   return spans;
 }
 
-function lastIndexOfAny(
+function lastExactIndexOfAny(
   value: string,
   terms: readonly string[],
 ): { readonly index: number; readonly term: string } | null {
   let best: { readonly index: number; readonly term: string } | null = null;
   for (const term of terms) {
-    const index = value.lastIndexOf(term);
-    if (index !== -1 && (best === null || index > best.index)) {
-      best = { index, term };
+    let searchIndex = 0;
+    while (searchIndex <= value.length - term.length) {
+      const index = value.indexOf(term, searchIndex);
+      if (index === -1) break;
+      const before = value[index - 1];
+      const after = value[index + term.length];
+      if (
+        !isWordCharacter(before) &&
+        !isWordCharacter(after) &&
+        (best === null || index > best.index)
+      ) {
+        best = { index, term };
+      }
+      searchIndex = index + 1;
     }
   }
   return best;
@@ -576,16 +587,31 @@ function containsRegimenListBoundary(value: string): boolean {
   return false;
 }
 
+function isWhitespaceChar(char: string | undefined): boolean {
+  return char !== undefined && char.trim().length === 0;
+}
+
+function skipWhitespace(value: string, start: number): number {
+  let index = start;
+  while (index < value.length && isWhitespaceChar(value[index])) index += 1;
+  return index;
+}
+
 function regimenListStart(
   prefix: string,
   keyword: { readonly index: number; readonly term: string },
 ): number {
-  const afterKeyword = prefix.slice(keyword.index);
-  const deIndex = afterKeyword.lastIndexOf(' de ');
-  if (deIndex !== -1) return keyword.index + deIndex + 4;
-  const cuIndex = afterKeyword.lastIndexOf(' cu ');
-  if (cuIndex !== -1) return keyword.index + cuIndex + 4;
-  return keyword.index + keyword.term.length;
+  let index = skipWhitespace(prefix, keyword.index + keyword.term.length);
+  for (const connector of ['de', 'cu']) {
+    if (
+      prefix.startsWith(connector, index) &&
+      isWhitespaceChar(prefix[index + connector.length])
+    ) {
+      index = skipWhitespace(prefix, index + connector.length);
+      break;
+    }
+  }
+  return index;
 }
 
 function isBackgroundRegimenMention(
@@ -597,10 +623,14 @@ function isBackgroundRegimenMention(
     if (match.end > span.open) continue;
     const searchStart = Math.max(0, span.open - 180);
     const prefix = folded.slice(searchStart, span.open);
-    const keyword = lastIndexOfAny(prefix, [
-      'combina',
-      'regim',
+    const keyword = lastExactIndexOfAny(prefix, [
       'tratament concomitent',
+      'combinatiei',
+      'combinatia',
+      'combinatie',
+      'regimului',
+      'regimul',
+      'regim',
     ]);
     if (keyword === null) continue;
     const listStart = searchStart + regimenListStart(prefix, keyword);

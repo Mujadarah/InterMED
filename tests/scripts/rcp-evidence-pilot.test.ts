@@ -218,6 +218,31 @@ function inputFixture(
   };
 }
 
+function inputWithDeltaFixture(
+  documents: readonly RcpEvidenceDocumentInput[],
+): RcpEvidenceInput {
+  const input = inputFixture(documents);
+  return {
+    ...input,
+    crosswalk: {
+      ...input.crosswalk,
+      entries: [
+        ...input.crosswalk.entries,
+        {
+          key: 'ingredient:delta',
+          label: 'fictional delta',
+          aliases: ['fictional delta'],
+          identityStatus: 'exact-authority' as const,
+          authoritySystem: 'fictional-authority',
+          authorityIdentifier: 'FICT-ING-D',
+          kind: 'single-ingredient' as const,
+          identityEvidence: evidenceForTerms(['fictional delta'], 'FICT-ING-D'),
+        },
+      ],
+    },
+  };
+}
+
 describe('RCP evidence section extraction', () => {
   it('extracts bounded section 4.5 with page locators and references', () => {
     const result = extractSection45(
@@ -1068,6 +1093,88 @@ Administrarea cu fictional gamma a fost descrisă în context fictiv;`,
     expect(registry.exclusions[0]?.occurrence.characterStart).not.toBe(
       registry.exclusions[1]?.occurrence.characterStart,
     );
+  });
+
+  it.each([
+    ['combinația without connector', 'În combinația'],
+    ['combinația with de', 'În combinația de'],
+    ['combinație with cu', 'În combinație cu'],
+    ['regimul without connector', 'În regimul'],
+    ['regimul with cu', 'În regimul cu'],
+    ['regim with de', 'În regim de'],
+  ])(
+    'keeps a first non-source %s regimen component out of direct evidence while retaining the separate counterpart',
+    (_name, lead) => {
+      const registry = buildEvidenceRegistry(
+        inputWithDeltaFixture([
+          documentFixture(
+            `${lead} fictional beta / fictional gamma (10 mg / 5 mg), administrarea de fictional delta (0,5 mg) a determinat modificarea expunerii.`,
+          ),
+        ]),
+      );
+      expect(
+        registry.candidates.map((row) => row.interactingIngredientKey),
+      ).toEqual(['ingredient:delta']);
+      expect(registry.candidates[0]?.roleAssessment.role).toBe(
+        'direct-counterpart-candidate',
+      );
+      expect(
+        Object.fromEntries(
+          registry.exclusions.map((row) => [
+            row.interactingIngredientKey,
+            row.reason,
+          ]),
+        ),
+      ).toEqual({
+        'ingredient:beta': 'background-regimen-component-not-counterpart',
+        'ingredient:gamma': 'background-regimen-component-not-counterpart',
+      });
+    },
+  );
+
+  it('does not infer regimen membership from a partial keyword stem', () => {
+    const registry = buildEvidenceRegistry(
+      inputFixture([
+        documentFixture(
+          'În combinațional fictional beta / fictional gamma (10 mg / 5 mg), informația este separată.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(0);
+    expect(
+      Object.fromEntries(
+        registry.exclusions.map((row) => [
+          row.interactingIngredientKey,
+          row.reason,
+        ]),
+      ),
+    ).toEqual({
+      'ingredient:beta': 'role-uncertain-review-required',
+      'ingredient:gamma': 'role-uncertain-review-required',
+    });
+  });
+
+  it('keeps an ambiguous connector-less regimen mention review-only outside the bounded list', () => {
+    const registry = buildEvidenceRegistry(
+      inputWithDeltaFixture([
+        documentFixture(
+          'În combinația fictional beta / fictional gamma (10 mg / 5 mg), informația este separată. Fictional delta este enumerat fără context farmacologic.',
+        ),
+      ]),
+    );
+    expect(registry.candidates).toHaveLength(0);
+    expect(
+      Object.fromEntries(
+        registry.exclusions.map((row) => [
+          row.interactingIngredientKey,
+          row.reason,
+        ]),
+      ),
+    ).toEqual({
+      'ingredient:beta': 'background-regimen-component-not-counterpart',
+      'ingredient:gamma': 'background-regimen-component-not-counterpart',
+      'ingredient:delta': 'role-uncertain-review-required',
+    });
   });
 
   it('does not treat a separately dosed direct counterpart beside an unrelated combination as a regimen member', () => {

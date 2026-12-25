@@ -236,11 +236,13 @@ heading or body and the character offsets within that text.
 
 A subsection-heading mention or interaction context in the same sentence can
 remain a direct counterpart candidate. A mention is a background regimen
-component only when the mention itself is inside the bounded slash-separated
-ingredient list after combination/regimen wording and immediately before that
-list's dose series; nearby combination wording, a nearby slash, or the direct
-counterpart's own dose are not sufficient. Such a mention is emitted only as an
-explicit exclusion with provenance, not as a candidate; this prevents a
+component only when the mention itself is a complete component inside the
+bounded slash-separated ingredient list after an explicitly recognized complete
+combination/regimen phrase (including the supported Romanian inflected forms
+with optional `de`/`cu` connector) and immediately before that list's dose
+series; nearby combination wording, a nearby slash, partial keyword stems, or
+the direct counterpart's own dose are not sufficient. Such a mention is emitted
+only as an explicit exclusion with provenance, not as a candidate; this prevents a
 background regimen component from becoming an actionable pair. A mention
 without either marker is also excluded as uncertain and review-required. These
 exclusions keep the document review identity, crosswalk version, exact excerpt,
@@ -319,7 +321,7 @@ Observed public source/version/hash evidence:
 | Resource                                                                                                                                         | Version/date evidence                          | SHA-256                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------ |
 | ANMDMR workbook                                                                                                                                  | workbook copy retrieved during pilot           | `2cfdd0fee742b08aa742e0aba0ae7c5fa4d1ee2916d051319b17b33984b6804f` |
-| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `8d11bcdf39bc62d9505fef4f5d5b693f4c146761a7aed3480c89ff3e288c410f` |
+| ANMDMR first index page                                                                                                                          | dynamic HTML copy retrieved during pilot       | `1a17ecfa51f446d5d69331d127cf0188ccae29367acc2b59ed8e4278a96f96ab` |
 | EMA EPAR documents JSON                                                                                                                          | index timestamp `2026-12-25T17:51:11Z`         | `3769e711974298d8b079e2db2fc8636685e75199a27820b1d9cd516e5cb8ef09` |
 | EMA SMS CSV                                                                                                                                      | CSV retrieval timestamp `2026-12-25T18:13:20Z` | `a44aa559bdc61f8720af02213e942baf78690c554009a644277ada14b4e79c64` |
 | [ANMDMR RCP sample PDF](https://www.anm.ro/_/_RCP/RCP_15483_31.05.24.pdf)                                                                        | document date `31.05.24`                       | `143df9c4df4ba6183047eeb92eebbc1e31a98d18bd9b569714d6c22fe8cecf34` |
