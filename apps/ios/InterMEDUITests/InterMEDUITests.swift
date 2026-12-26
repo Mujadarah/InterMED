@@ -375,6 +375,144 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompletePresentationSearchSelectsExactPackAndCIMFavorite() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PRESENTATION_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        let query = "amoxicilina 500mg comprimate"
+        search.typeText(query)
+
+        XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
+        let pack10 = app.buttons["catalogue-product-demo-presentation-pack-10"]
+        let pack20 = app.buttons["catalogue-product-demo-presentation-pack-20"]
+        XCTAssertTrue(pack10.waitForExistence(timeout: 5))
+        XCTAssertTrue(pack20.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
+        XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-strength-250"].exists)
+        for (row, cim, pack) in [
+            (pack10, "FICT-CIM-P010", "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            (pack20, "FICT-CIM-P020", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.")
+        ] {
+            for expected in ["Fictionalmos 500 mg", "AMOXICILLINUM", "500mg", "COMPR. FILM.", pack, cim] {
+                XCTAssertTrue(row.label.contains(expected), row.label)
+            }
+        }
+
+        pack20.tap()
+        let title = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Fictionalmos 500 mg")
+        let copyCIM = app.buttons["copy-medication-cim"]
+        for _ in 0..<6 where !copyCIM.exists { app.swipeUp() }
+        XCTAssertTrue(copyCIM.waitForExistence(timeout: 5))
+        XCTAssertTrue(copyCIM.label.contains("FICT-CIM-P020"), copyCIM.label)
+        let packDetail = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.")
+        ).firstMatch
+        for _ in 0..<3 where !packDetail.exists { app.swipeUp() }
+        XCTAssertTrue(packDetail.waitForExistence(timeout: 5))
+
+        let toggle = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
+
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(pack20.waitForExistence(timeout: 5))
+        XCTAssertTrue(pack10.exists)
+        XCTAssertEqual(search.value as? String, query)
+
+        let favorites = app.tabBars.buttons["Favorite"]
+        XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        favorites.tap()
+        let saved20 = app.descendants(matching: .any)["favorite-demo-presentation-pack-20"].firstMatch
+        XCTAssertTrue(saved20.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved20.label.contains("FICT-CIM-P020"), saved20.label)
+        XCTAssertFalse(app.descendants(matching: .any)["favorite-demo-presentation-pack-10"].firstMatch.exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        favorites.tap()
+        XCTAssertTrue(saved20.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["favorite-demo-presentation-pack-10"].firstMatch.exists)
+    }
+
+    @MainActor
+    func testCompletePresentationSearchMatchesConnectorFormPhraseInMainField() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PRESENTATION_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("eliberinum 500mg comprimate cu elib prel")
+
+        XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
+        let prolonged = app.buttons["catalogue-product-demo-presentation-release-prolonged"]
+        XCTAssertTrue(prolonged.waitForExistence(timeout: 5))
+        XCTAssertTrue(prolonged.label.contains("COMPR. CU ELIB. PREL."), prolonged.label)
+        XCTAssertTrue(prolonged.label.contains("FICT-CIM-PREL"), prolonged.label)
+        XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-release-modified"].exists)
+    }
+
+    @MainActor
+    func testCompletePresentationSearchBackPreservesContextAtAccessibilityXXXL() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PRESENTATION_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+        defer { app.terminate() }
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        let query = "amoxicilina 500mg comprimate"
+        search.typeText(query + "\n")
+
+        let selected = app.buttons["catalogue-product-demo-presentation-pack-10"]
+        for _ in 0..<5 where !selected.isHittable { app.swipeUp() }
+        XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
+        selected.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, query)
+        for _ in 0..<5 where !selected.isHittable { app.swipeUp() }
+        XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
     func testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM() {
         continueAfterFailure = false
         let app = XCUIApplication()
