@@ -325,6 +325,104 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("produs de test").matches.map(\.rank), [.exact])
     }
 
+
+    func testBoundedFormRecognitionDoesNotDependOnUnrelatedCatalogueRows() throws {
+        func makeIndex(includeUnrelated: Bool) throws -> CatalogueSearchIndex {
+            var records = [
+                presentation(id: "a-produs", name: "A Produs Fictiv", ingredient: "Testină",
+                             strength: nil, form: "CAPS."),
+                presentation(id: "exact-produs", name: "Produs Fictiv", ingredient: "Testină",
+                             strength: nil, form: "CAPS.")
+            ]
+            if includeUnrelated {
+                records.append(presentation(id: "unrelated", name: "Altprodus", ingredient: "Altfictină",
+                                            strength: nil, form: "Sirop fictiv de recuperare"))
+            }
+            return try CatalogueSearchIndex(records)
+        }
+
+        for includeUnrelated in [false, true] {
+            let index = try makeIndex(includeUnrelated: includeUnrelated)
+            let result = index.search("produs fictiv", limit: 1)
+            XCTAssertEqual(result.matches.map(\.productID), ["exact-produs"],
+                           "includeUnrelated: \(includeUnrelated)")
+            XCTAssertEqual(result.matches.map(\.rank), [.exact],
+                           "includeUnrelated: \(includeUnrelated)")
+            XCTAssertEqual(result.total, 2, "includeUnrelated: \(includeUnrelated)")
+        }
+    }
+
+    func testAmbiguousBareNumberDoesNotResolveAcrossIngredientAndProductName() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "brand", name: "Fictiv 42", ingredient: "Testină",
+                         strength: "500 mg", form: "COMPR.")
+        ])
+
+        XCTAssertEqual(index.search("fictiv 42 comprimate").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("fictiv 42 500mg comprimate").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("testina 500mg comprimate").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("testina 42 comprimate").total, 0)
+        XCTAssertEqual(index.search("testina 42 500mg comprimate").total, 0)
+        XCTAssertEqual(index.search("fictiv 42 250mg comprimate").total, 0)
+    }
+
+    func testUIAndIUStrengthUnitsRemainDistinct() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "ui", name: "Fictiv UI", ingredient: "Testină",
+                         strength: "1000 UI", form: "CAPS."),
+            presentation(id: "iu", name: "Fictiv IU", ingredient: "Testină",
+                         strength: "1000 IU", form: "CAPS.")
+        ])
+
+        XCTAssertEqual(index.search("testina 1000 ui capsule").matches.map(\.productID), ["ui"])
+        XCTAssertEqual(index.search("testina 1000 iu capsule").matches.map(\.productID), ["iu"])
+    }
+
+    func testUnsupportedUnitTextCannotUseADeceptiveProductOrManufacturerName() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "missing-strength", name: "Fictiv 1000 XYZ", ingredient: "Testină",
+                         strength: nil, form: "CAPS."),
+            presentation(id: "wrong-strength", name: "Fictiv", ingredient: "Testină",
+                         extraText: ["Producător 1000 XYZ fictiv"], strength: "500 mg", form: "CAPS."),
+            presentation(id: "partial-name", name: "Fictiv 1000", ingredient: "Testină",
+                         extraText: ["Producător XYZ fictiv"], strength: nil, form: "CAPS."),
+            presentation(id: "exact-strength", name: "Fictiv", ingredient: "Testină",
+                         strength: "1000 xyz", form: "CAPS.")
+        ])
+
+        XCTAssertEqual(index.search("testina 1000 xyz capsule").matches.map(\.productID), ["exact-strength"])
+        XCTAssertEqual(index.search("fictiv 1000 xyz capsule").matches.map(\.productID),
+                       ["exact-strength", "missing-strength"])
+    }
+
+
+    func testExplicitProductNameCanResolveANumberButIngredientPlusNumberCannot() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "numeric-name", name: "Fictiv 1000 XYZ", ingredient: "Testină",
+                         strength: nil, form: "CAPS.")
+        ])
+
+        XCTAssertEqual(index.search("fictiv 1000 xyz capsule").matches.map(\.productID), ["numeric-name"])
+        XCTAssertEqual(index.search("testina 1000 xyz capsule").total, 0)
+    }
+
+    func testOfficialPhraseAndReleaseQualifiersRemainExactFormConstraints() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "mouthwash", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "APA DE GURA"),
+            presentation(id: "prolonged", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR. CU ELIB. PREL."),
+            presentation(id: "modified", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR. CU ELIB. MODIF.")
+        ])
+
+        XCTAssertEqual(index.search("testina apa de gura").matches.map(\.productID), ["mouthwash"])
+        XCTAssertEqual(index.search("testina apa").total, 0)
+        XCTAssertEqual(index.search("testina comprimate elib prel").matches.map(\.productID), ["prolonged"])
+        XCTAssertEqual(index.search("testina comprimate elib modif").matches.map(\.productID), ["modified"])
+        XCTAssertEqual(index.search("testina comprimate eliberare prelungita").total, 0)
+    }
+
     func testIdenticalOfficialShapedPresentationsKeepDistinctExactCIMs() throws {
         let index = try CatalogueSearchIndex([
             presentation(id: "pack-100", name: "Fictionalcilin ATB 500 mg", ingredient: "AMOXICILLINUM",
