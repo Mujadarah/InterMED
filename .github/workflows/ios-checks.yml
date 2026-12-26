@@ -39,22 +39,8 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data" \
             CODE_SIGNING_ALLOWED=NO build
-      - name: Build unsigned Beta for iPhone
-        shell: bash
-        run: |
-          derived_data="$RUNNER_TEMP/intermed-ios-beta-derived-data"
-          xcodebuild -project InterMED.xcodeproj -scheme 'InterMED Beta' \
-            -configuration Beta -destination 'generic/platform=iOS' \
-            -derivedDataPath "$derived_data" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
-          beta_plist="$derived_data/Build/Products/Beta-iphoneos/InterMED.app/Info.plist"
-          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$beta_plist")"
-          if [[ "$bundle_id" != 'com.brandon.intermed.beta' ]]; then
-            printf 'Unexpected Beta bundle ID: %s\n' "$bundle_id" >&2
-            exit 1
-          fi
-      - name: Run iPhone simulator smoke
-        id: smoke
+      - name: Start iPhone simulator before Beta build
+        id: iphone
         shell: bash
         run: |
           simulator="$(
@@ -84,9 +70,32 @@ jobs:
           # A specific simulator runs on the runner architecture. Xcode may
           # otherwise request an x86_64 app while building SwiftPM for arm64.
           architecture="$(uname -m)"
-          # Let first-boot migration overlap the short test-target build, then
-          # wait for completion before installing or launching the app.
+          # Overlap first-boot migration with Beta and the test build.
+          # The smoke step still waits for boot completion before testing.
           xcrun simctl boot "$simulator" >/dev/null 2>&1 || true
+          printf 'simulator=%s\narchitecture=%s\n' "$simulator" "$architecture" >> "$GITHUB_OUTPUT"
+      - name: Build unsigned Beta for iPhone
+        shell: bash
+        run: |
+          derived_data="$RUNNER_TEMP/intermed-ios-beta-derived-data"
+          xcodebuild -project InterMED.xcodeproj -scheme 'InterMED Beta' \
+            -configuration Beta -destination 'generic/platform=iOS' \
+            -derivedDataPath "$derived_data" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          beta_plist="$derived_data/Build/Products/Beta-iphoneos/InterMED.app/Info.plist"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$beta_plist")"
+          if [[ "$bundle_id" != 'com.brandon.intermed.beta' ]]; then
+            printf 'Unexpected Beta bundle ID: %s\n' "$bundle_id" >&2
+            exit 1
+          fi
+      - name: Run iPhone simulator smoke
+        id: smoke
+        shell: bash
+        env:
+          simulator: ${{ steps.iphone.outputs.simulator }}
+          architecture: ${{ steps.iphone.outputs.architecture }}
+        run: |
+          : "${simulator:?Missing simulator ID}" "${architecture:?Missing runner architecture}"
           result_root="$RUNNER_TEMP/intermed-ios-results"
           mkdir -p "$result_root"
           # The two copy assertions write different values; verify each against
