@@ -1072,6 +1072,84 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, query)
         XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+
+        // Establish both strengths before filtering so an absent sibling is meaningful.
+        let clear = app.buttons["Șterge căutarea"]
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clear.tap()
+        search.tap()
+        search.typeText("sirex\n")
+        let sibling = app.buttons["catalogue-product-demo-sirex-20"]
+        let selected = app.buttons["catalogue-product-demo-sirex-40"]
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+        for _ in 0..<4 where !sibling.isHittable { app.swipeUp() }
+        XCTAssertTrue(sibling.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        for _ in 0..<4 where !selected.isHittable { app.swipeUp() }
+        XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+
+        let strength = "40 unități fictive"
+        let form = "Capsulă demonstrativă"
+        let filters = app.buttons["open-catalogue-filters"]
+        XCTAssertTrue(filters.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        filters.tap()
+        for (dimension, value) in [("strength", strength), ("form", form)] {
+            let row = app.buttons["catalogue-filter-open-" + dimension]
+            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+            selectCatalogueFilter(app, dimension: dimension, value: value)
+            XCTAssertEqual(row.value as? String, value)
+        }
+        let close = app.buttons["close-catalogue-filters"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+
+        let count = app.staticTexts["Rezultate (1)"]
+        for _ in 0..<4 where !count.exists && !selected.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+
+        func assertFilteredSelection() {
+            XCTAssertTrue(search.waitForExistence(timeout: 5))
+            XCTAssertEqual(search.value as? String, "sirex")
+            let summary = app.staticTexts["catalogue-filter-summary"]
+            XCTAssertTrue(summary.waitForExistence(timeout: 5))
+            XCTAssertTrue(summary.label.contains("Concentrație: " + strength), summary.label)
+            XCTAssertTrue(summary.label.contains("Formă farmaceutică: " + form), summary.label)
+            for _ in 0..<4 where !selected.isHittable { app.collectionViews.firstMatch.swipeUp() }
+            XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertFalse(sibling.exists)
+            for field in ["Șirex 40", strength, form, "FICT-CIM-003"] {
+                XCTAssertTrue(selected.label.contains(field), selected.label)
+            }
+        }
+
+        assertFilteredSelection()
+        selected.tap()
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Șirex 40")
+        let identity = app.staticTexts["anmdmr-reference-product-identity"]
+        for _ in 0..<8 where !identity.exists { app.swipeUp() }
+        XCTAssertTrue(identity.waitForExistence(timeout: 5))
+        XCTAssertEqual(identity.label, "Produs selectat: Șirex 40 · \(strength) · \(form) · CIM FICT-CIM-003")
+
+        let toggle = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(toggle.label, "Adaugă la Favorite")
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        assertFilteredSelection()
+
+        // The demo closes on relaunch. The exact saved ID must survive independently.
+        app.terminate()
+        app.launch()
+        let favorites = app.tabBars.buttons["Favorite"]
+        XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        favorites.tap()
+        let saved = app.descendants(matching: .any)["favorite-demo-sirex-40"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("Șirex 40"), saved.label)
+        XCTAssertFalse(app.descendants(matching: .any)["favorite-demo-sirex-20"].firstMatch.exists)
     }
 
     @MainActor
