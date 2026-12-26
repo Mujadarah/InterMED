@@ -240,14 +240,18 @@ final class CataloguePresentationSearchTests: XCTestCase {
             presentation(id: "correct-solution", name: "Fictionalmos injectabil",
                          ingredient: "AMOXICILLINUM", strength: "500mg", form: "soluție injectabilă"),
             presentation(id: "deceptive-solution-name", name: "Fictionalmos soluție",
+                         ingredient: "AMOXICILLINUM", strength: "500mg", form: "CAPS."),
+            presentation(id: "deceptive-injectable-name", name: "Fictionalmos injectabilă",
                          ingredient: "AMOXICILLINUM", strength: "500mg", form: "CAPS.")
         ])
 
         XCTAssertEqual(index.search("amoxicilina 500mg comprimate").matches.map(\.productID), ["correct"])
         XCTAssertEqual(index.search("amoxicilina 500mg comprimate filmate").matches.map(\.productID), ["correct"])
         XCTAssertEqual(index.search("amoxicilina 500mg capsule").matches.map(\.productID).sorted(),
-                       ["deceptive-solution-name", "wrong-form-deceptive-manufacturer", "wrong-form-deceptive-name"])
+                       ["deceptive-injectable-name", "deceptive-solution-name",
+                        "wrong-form-deceptive-manufacturer", "wrong-form-deceptive-name"])
         XCTAssertEqual(index.search("amoxicilina 500mg soluție").matches.map(\.productID), ["correct-solution"])
+        XCTAssertEqual(index.search("amoxicilina 500mg injectabilă").matches.map(\.productID), ["correct-solution"])
     }
 
     func testExactMultiwordNameWinsOnlyAfterStrengthAndFormConstraintsPass() throws {
@@ -288,9 +292,37 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("fictiv b12 forte").matches.map(\.rank), [.exact])
         XCTAssertEqual(index.search("fictiv b12 forte 12mg compr").matches.map(\.productID), ["brand"])
         XCTAssertEqual(index.search("fictiv b12 forte comprimate").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("fictional 500 comprimate").matches.map(\.productID), ["numeric-name"])
+        XCTAssertEqual(index.search("fictional 500 500mg comprimate").matches.map(\.productID), ["numeric-name"])
         XCTAssertEqual(index.search("fictiv b12 forte comprimate 12").total, 0)
         XCTAssertEqual(index.search("amoxicilina 500 mg comprimate 5").total, 0)
         XCTAssertEqual(index.search("amoxicilina 5 500 mg comprimate").total, 0)
+    }
+
+    func testRecognizedUnitTextDoesNotBypassMissingStrength() throws {
+        let missing = try CatalogueSearchIndex([
+            presentation(id: "missing-strength", name: "Fictiv 1000 IU", ingredient: "Testină",
+                         strength: nil, form: "CAPS.")
+        ])
+        XCTAssertEqual(missing.search("testina 1000 iu capsule").total, 0)
+
+        let exact = try CatalogueSearchIndex([
+            presentation(id: "exact-strength", name: "Fictiv 1000 IU", ingredient: "Testină",
+                         strength: "1000 IU", form: "CAPS.")
+        ])
+        XCTAssertEqual(exact.search("testina 1000 iu capsule").matches.map(\.productID), ["exact-strength"])
+    }
+
+    func testConnectorWordsInsideUnrelatedFormsDoNotBecomeFormConstraints() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "target", name: "Produs de test", ingredient: "Testină",
+                         strength: nil, form: "CAPS."),
+            presentation(id: "unrelated", name: "Altprodus", ingredient: "Altfictină",
+                         strength: nil, form: "Sirop fictiv de recuperare")
+        ])
+
+        XCTAssertEqual(index.search("produs de test").matches.map(\.productID), ["target"])
+        XCTAssertEqual(index.search("produs de test").matches.map(\.rank), [.exact])
     }
 
     func testIdenticalOfficialShapedPresentationsKeepDistinctExactCIMs() throws {

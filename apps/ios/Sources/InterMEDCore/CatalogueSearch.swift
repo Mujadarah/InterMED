@@ -238,11 +238,16 @@ public struct CatalogueSearchIndex: Sendable {
         verifiedFormGroup(for: word) != nil
     }
 
+    private static let formConnectorWords: Set<String> = [
+        "a", "al", "ale", "cu", "de", "din", "in", "la", "pe", "pentru", "pt", "si", "sau", "sub"
+    ]
+
     private static func isStrengthUnitWord(_ word: String) -> Bool {
         [
-            "%", "g", "gram", "grame", "mcg", "mg", "miligram", "miligrame",
-            "ml", "mililitru", "mililitri", "ui", "unitate", "unitati",
-            "µg", "μg", "microgram", "micrograme"
+            "%", "dl", "g", "gram", "grame", "iu", "kg", "l", "mcg", "meq",
+            "mg", "miligram", "miligrame", "ml", "mililitru", "mililitri", "mmol", "mol",
+            "mui", "ng", "u", "ui", "unit", "unitate", "unitati", "units",
+            "µg", "μg", "microgram", "micrograme", "µl", "μl", "ul", "µmol", "μmol", "umol"
         ].contains(word)
     }
 
@@ -314,10 +319,15 @@ public struct CatalogueSearchIndex: Sendable {
                     }
                     guard formTokens.contains(.symbol(value)) || textContains(value) else { return (false, nil) }
                 case .number(let value):
-                    if !context.letterAttachedNumberIndexes.contains(index), strengthTokens.contains(.number(value)) {
-                        return (false, nil)
+                    let numberMatches: Bool
+                    if context.letterAttachedNumberIndexes.contains(index) {
+                        numberMatches = textContainsNumber(value, includeLetterAttached: true)
+                    } else {
+                        let before = index > 0 ? tokens[index - 1].word : nil
+                        let after = index + 1 < tokens.count ? tokens[index + 1].word : nil
+                        numberMatches = textContainsStandaloneNumber(value, before: before, after: after)
                     }
-                    guard textContainsNumber(value) || formContainsExact(value, in: formTokens) else {
+                    guard numberMatches || formContainsExact(value, in: formTokens) else {
                         return (false, nil)
                     }
                 case .word(let value):
@@ -344,9 +354,32 @@ public struct CatalogueSearchIndex: Sendable {
             }
         }
 
-        private func textContainsNumber(_ needle: String) -> Bool {
+        private func textContainsNumber(_ needle: String, includeLetterAttached: Bool) -> Bool {
             text.contains { term in
-                CatalogueSearchIndex.lexicalTokens(term).contains(.number(needle))
+                let analysis = CatalogueSearchIndex.lexicalTokenAnalysis(term)
+                return analysis.tokens.enumerated().contains { index, token in
+                    token.number == needle
+                        && (includeLetterAttached || !analysis.letterAttachedNumberIndexes.contains(index))
+                }
+            }
+        }
+
+        private func textContainsStandaloneNumber(_ needle: String, before: String?, after: String?) -> Bool {
+            text.contains { term in
+                let analysis = CatalogueSearchIndex.lexicalTokenAnalysis(term)
+                return analysis.tokens.enumerated().contains { position, token in
+                    guard token.number == needle,
+                          !analysis.letterAttachedNumberIndexes.contains(position) else { return false }
+
+                    func neighborMatches(_ neighborPosition: Int, _ expected: String?) -> Bool {
+                        guard let expected,
+                              analysis.tokens.indices.contains(neighborPosition),
+                              let actual = analysis.tokens[neighborPosition].word else { return false }
+                        return actual.range(of: expected, options: .literal) != nil
+                    }
+
+                    return neighborMatches(position - 1, before) || neighborMatches(position + 1, after)
+                }
             }
         }
 
@@ -509,8 +542,9 @@ public struct CatalogueSearchIndex: Sendable {
         entries = sortedEntries.map(\.entry)
         strengthTokensByEntry = sortedEntries.map(\.strengthTokens)
         formTokensByEntry = sortedEntries.map(\.formTokens)
+        // Descriptive form words are independent constraints; closed-class connectors are not.
         formVocabulary = Set(formTokensByEntry.flatMap { tokens in
-            tokens.compactMap(\.word)
+            tokens.compactMap(\.word).filter { !Self.formConnectorWords.contains($0) }
         })
     }
 
