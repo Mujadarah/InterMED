@@ -5,7 +5,7 @@
 | Priority | Work |
 | --- | --- |
 | P0 | Address safety or identity errors, data corruption, security issues and reproducible failures first. |
-| P1 | Correct documentation, verify exact product and RCP lookup, trace source and evidence provenance, and verify offline behavior on device. |
+| P1 | Correct documentation, verify exact product lookup, RCP availability and the ANMDMR search fallback, trace source and evidence provenance, and verify offline behavior on device. |
 | P2 | Plan a versioned identity and evidence graph, change history, deterministic coverage, review queues, signed dataset distribution assessment and synthetic workflow evaluation. |
 | P3 | Expand only within explicitly approved scopes. |
 | P4 | Retain the longer-term capabilities below. |
@@ -50,7 +50,7 @@ Keep Appwrite environments and least-privilege Functions, database and Storage s
 
 ANMDMR source strategy and rights review; normalized commercial products/ingredients/combination joins, CIM/ATC/form/manufacturer/holder, regulatory documents and source versions. Build validated ingestion with quarantine/diff/completeness checks and rollback.
 
-Download compatible versioned compact datasets into protected device storage; search locally, view details/unavailable fields/RCP/prospect links, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation.
+Download compatible versioned compact datasets into protected device storage; search locally, view details, unavailable fields and the official catalogue search, use local favorites/recent and see update/age/coverage states. A failed update preserves the prior generation. Direct RCP and prospect links remain a future goal requiring verified product-specific destinations and approval for the intended use.
 
 ## Phase 2 — Drug interactions
 

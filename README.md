@@ -4,7 +4,9 @@ InterMED is an offline-first Romanian medication reference for clinicians. The s
 
 **Private evaluation only.** Normal launches offer neither a fictional catalogue nor an interaction preview. Both require Debug with `INTERMED_TEST_ENABLE_FIXTURES=1`. Development calculators are Debug-only. Clinical use remains unapproved.
 
-The private Shell Test requires email-code sign-in and a separate grant for one exact identity-only catalogue generation. A verified download supports local lookup while authorization remains valid. External RCP links require connectivity.
+The private Shell Test requires email-code sign-in and a separate grant for one exact identity-only catalogue generation. A verified download supports local lookup while authorization remains valid.
+
+This catalogue has no verified direct RCP or patient leaflet (PIL) links. The app downloads no documents for offline use. Online, the ANMDMR Nomenclator action requests a catalogue search filtered by exact CIM when valid. A missing or invalid CIM leads to the general search form. Before opening any external document, confirm the product name, strength, form and exact CIM match.
 
 ## Project map
 
