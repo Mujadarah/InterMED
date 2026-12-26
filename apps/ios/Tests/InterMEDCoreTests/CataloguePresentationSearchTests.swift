@@ -113,6 +113,7 @@ final class CataloguePresentationSearchTests: XCTestCase {
 
         XCTAssertEqual(index.search("amoxicilina 500 comprimate").total, 0)
         XCTAssertEqual(index.search("amoxicilina 500 micrograme comprimate").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500 miligrame comprimate").total, 0)
 
         let misleadingText = try CatalogueSearchIndex([
             CatalogueSearchRecord(productID: "textual-unit", commercialName: "Fictional 500",
@@ -182,6 +183,127 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("FICT-CIM-A").matches.map(\.rank), [.exact])
         XCTAssertEqual(index.search("șirex").total, 2)
         XCTAssertEqual(index.search("Șirex 20").matches.map(\.productID), ["code-a"])
+    }
+
+    func testAuthorityShapedAliasAndAbbreviatedFormsMatchCompletePresentation() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "film", name: "Fictionalmos 500 mg", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "COMPR. FILM.", cim: "FICT-W41578001"),
+            presentation(id: "capsule", name: "Fictionalcilin 500 mg", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "CAPS.", cim: "FICT-W00351001"),
+            presentation(id: "other-dci", ingredient: "FICTICILLINUM",
+                         strength: "500mg", form: "COMPR. FILM.")
+        ])
+
+        XCTAssertEqual(index.search("amoxicilina 500mg comprimate filmate").matches.map(\.productID), ["film"])
+        XCTAssertEqual(index.search("fictionalmos 500mg comprimate filmate").matches.map(\.rank), [.exact])
+        XCTAssertEqual(index.search("amoxicillinum 500 mg compr. film.").matches.map(\.productID), ["film"])
+        XCTAssertEqual(index.search("AMOXICILINĂ 500mg capsule").matches.map(\.productID), ["capsule"])
+        XCTAssertEqual(index.search("amoxicil 500mg comprimate filmate").matches.map(\.productID), ["film"])
+        XCTAssertEqual(index.search("amoxicili 500mg comprimate filmate").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500mg comp").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500 comprimate filmate").total, 0)
+        XCTAssertEqual(index.search("500 amoxicilina comprimate filmate").total, 0)
+        XCTAssertEqual(index.search("amoxicilina comprimate filmate 500").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500mg comprimat filmat").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500mg capsulă").total, 0)
+    }
+
+    func testVerifiedAliasDoesNotUseManufacturerOrUnrelatedText() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "correct", name: "Fictionalmos", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "COMPR. FILM."),
+            presentation(id: "deceptive-manufacturer", name: "Fictionalmos", ingredient: "FICTICILLINUM",
+                         extraText: ["Producător AMOXICILLINUM fictiv"],
+                         strength: "500mg", form: "COMPR. FILM."),
+            presentation(id: "unverified-salt", name: "Fictionalmos trihidrat", ingredient: "AMOXICILLINUM TRIHYDRATUM",
+                         strength: "500mg", form: "COMPR. FILM.")
+        ])
+
+        XCTAssertEqual(index.search("amoxicilina 500mg comprimate").matches.map(\.productID), ["correct"])
+        XCTAssertEqual(index.search("amoxicillinum 500mg comprimate").matches.map(\.productID), ["correct"])
+        XCTAssertEqual(index.search("amoxicilina").matches.map(\.productID), ["correct"])
+        XCTAssertEqual(index.search("amoxicilina").matches.map(\.rank), [.partial])
+    }
+
+    func testExplicitFormWordsUseOnlyTheActualFormField() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "correct", name: "Fictionalmos", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "COMPR. FILM."),
+            presentation(id: "wrong-form-deceptive-name", name: "Fictionalmos comprimate",
+                         ingredient: "AMOXICILLINUM", strength: "500mg", form: "CAPS."),
+            presentation(id: "wrong-form-deceptive-manufacturer", name: "Fictionalmos",
+                         ingredient: "AMOXICILLINUM", extraText: ["Producător Comprimate Filmate Fictiv"],
+                         strength: "500mg", form: "CAPS."),
+            presentation(id: "missing-form-deceptive-name", name: "Fictionalmos comprimate",
+                         ingredient: "AMOXICILLINUM", strength: "500mg", form: nil),
+            presentation(id: "correct-solution", name: "Fictionalmos injectabil",
+                         ingredient: "AMOXICILLINUM", strength: "500mg", form: "soluție injectabilă"),
+            presentation(id: "deceptive-solution-name", name: "Fictionalmos soluție",
+                         ingredient: "AMOXICILLINUM", strength: "500mg", form: "CAPS.")
+        ])
+
+        XCTAssertEqual(index.search("amoxicilina 500mg comprimate").matches.map(\.productID), ["correct"])
+        XCTAssertEqual(index.search("amoxicilina 500mg comprimate filmate").matches.map(\.productID), ["correct"])
+        XCTAssertEqual(index.search("amoxicilina 500mg capsule").matches.map(\.productID).sorted(),
+                       ["deceptive-solution-name", "wrong-form-deceptive-manufacturer", "wrong-form-deceptive-name"])
+        XCTAssertEqual(index.search("amoxicilina 500mg soluție").matches.map(\.productID), ["correct-solution"])
+    }
+
+    func testExactMultiwordNameWinsOnlyAfterStrengthAndFormConstraintsPass() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "a-beta", name: "A Beta Plus", ingredient: "Betaină",
+                         strength: "500 mg", form: "COMPR. FILM."),
+            presentation(id: "exact-beta", name: "Beta Plus", ingredient: "Betaină",
+                         strength: "500 mg", form: "COMPR. FILM.")
+        ])
+
+        let constrained = index.search("beta plus 500mg comprimate", limit: 1)
+        XCTAssertEqual(constrained.matches.map(\.productID), ["exact-beta"])
+        XCTAssertEqual(constrained.matches.map(\.rank), [.exact])
+        XCTAssertEqual(index.search("beta plus", limit: 1).matches.map(\.productID), ["exact-beta"])
+        XCTAssertEqual(index.search("beta plus 250mg comprimate").total, 0)
+        XCTAssertEqual(index.search("beta plus 500mg capsule").total, 0)
+
+        let prefixOnly = try CatalogueSearchIndex([
+            presentation(id: "a-beta", name: "A Beta Plus", ingredient: "Betaină",
+                         strength: "500 mg", form: "COMPR. FILM."),
+            presentation(id: "prefix-beta", name: "Beta Plus Forte", ingredient: "Betaină",
+                         strength: "500 mg", form: "COMPR. FILM.")
+        ])
+        let prefixed = prefixOnly.search("beta plus 500mg comprimate", limit: 1)
+        XCTAssertEqual(prefixed.matches.map(\.productID), ["prefix-beta"])
+        XCTAssertEqual(prefixed.matches.map(\.rank), [.prefix])
+    }
+
+    func testNumberContainingBrandAndExtraBareNumbersAreNotStrengthFragments() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "brand", name: "Fictiv B12 Forte", ingredient: "Cianofictină",
+                         strength: "12 mg", form: "COMPR."),
+            presentation(id: "numeric-name", name: "Fictional 500", ingredient: "Amoxicilină",
+                         strength: "500 mg", form: "comprimate filmate")
+        ])
+
+        XCTAssertEqual(index.search("fictiv b12 forte").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("fictiv b12 forte").matches.map(\.rank), [.exact])
+        XCTAssertEqual(index.search("fictiv b12 forte 12mg compr").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("fictiv b12 forte comprimate").matches.map(\.productID), ["brand"])
+        XCTAssertEqual(index.search("fictiv b12 forte comprimate 12").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500 mg comprimate 5").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 5 500 mg comprimate").total, 0)
+    }
+
+    func testIdenticalOfficialShapedPresentationsKeepDistinctExactCIMs() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "pack-100", name: "Fictionalcilin ATB 500 mg", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "CAPS.", cim: "FICT-W00351002"),
+            presentation(id: "pack-10", name: "Fictionalcilin ATB 500 mg", ingredient: "AMOXICILLINUM",
+                         strength: "500mg", form: "CAPS.", cim: "FICT-W00351001")
+        ])
+
+        XCTAssertEqual(index.search("amoxicilina 500mg capsule").matches.map(\.productID), ["pack-10", "pack-100"])
+        XCTAssertEqual(index.search("FICT-W00351001").matches.map(\.productID), ["pack-10"])
+        XCTAssertEqual(index.search("FICT-W00351002").matches.map(\.productID), ["pack-100"])
     }
 
     private func presentation(id: String, name: String = "Fictional brand", ingredient: String = "Amoxicilină",

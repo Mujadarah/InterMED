@@ -613,22 +613,25 @@ struct NativeCatalogueSnapshot: Sendable {
     )
 
     static let presentationDemo: NativeCatalogueSnapshot? = {
-        func product(id: String, strength: String, form: String, cim: String, pack: String) -> NativeMedicine {
-            var product = NativeMedicine(id: id, name: "Amoxifict", ingredient: "Amoxicilină",
+        func product(id: String, name: String = "Fictionalmos 500 mg", strength: String,
+                     form: String, cim: String, pack: String) -> NativeMedicine {
+            var product = NativeMedicine(id: id, name: name, ingredient: "AMOXICILLINUM",
                                          strength: strength, form: form, cim: cim, atc: nil,
                                          manufacturer: "Producător fictiv de prezentare")
             product.fieldState = ["pack": .present(pack), "cim": .present(cim)]
             return product
         }
         return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv prezentări", medicines: [
-            product(id: "demo-presentation-pack-10", strength: "500 mg", form: "comprimate filmate",
-                    cim: "FICT-CIM-P010", pack: "Cutie fictivă × 10 comprimate"),
-            product(id: "demo-presentation-pack-20", strength: "500 mg", form: "comprimate filmate",
-                    cim: "FICT-CIM-P020", pack: "Cutie fictivă × 20 comprimate"),
-            product(id: "demo-presentation-capsule", strength: "500 mg", form: "capsule",
-                    cim: "FICT-CIM-P500", pack: "Cutie fictivă × 12 capsule"),
-            product(id: "demo-presentation-strength-250", strength: "250 mg", form: "comprimate filmate",
-                    cim: "FICT-CIM-P250", pack: "Cutie fictivă × 10 comprimate")
+            product(id: "demo-presentation-pack-10", strength: "500mg", form: "COMPR. FILM.",
+                    cim: "FICT-CIM-P010", pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            product(id: "demo-presentation-pack-20", strength: "500mg", form: "COMPR. FILM.",
+                    cim: "FICT-CIM-P020", pack: "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film."),
+            product(id: "demo-presentation-capsule", name: "Fictionalcilin ATB 500 mg",
+                    strength: "500mg", form: "CAPS.", cim: "FICT-CIM-P500",
+                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 12 caps."),
+            product(id: "demo-presentation-strength-250", name: "Fictionalmos 250 mg",
+                    strength: "250mg", form: "COMPR. FILM.", cim: "FICT-CIM-P250",
+                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film.")
         ])
     }()
 

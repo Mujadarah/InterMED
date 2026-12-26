@@ -399,10 +399,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-strength-250"].exists)
         for (row, cim, pack) in [
-            (pack10, "FICT-CIM-P010", "Cutie fictivă × 10 comprimate"),
-            (pack20, "FICT-CIM-P020", "Cutie fictivă × 20 comprimate")
+            (pack10, "FICT-CIM-P010", "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            (pack20, "FICT-CIM-P020", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.")
         ] {
-            for expected in ["Amoxifict", "Amoxicilină", "500 mg", "comprimate filmate", pack, cim] {
+            for expected in ["Fictionalmos 500 mg", "AMOXICILLINUM", "500mg", "COMPR. FILM.", pack, cim] {
                 XCTAssertTrue(row.label.contains(expected), row.label)
             }
         }
@@ -410,13 +410,13 @@ final class InterMEDUITests: XCTestCase {
         pack20.tap()
         let title = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        XCTAssertEqual(title.label, "Amoxifict")
+        XCTAssertEqual(title.label, "Fictionalmos 500 mg")
         let copyCIM = app.buttons["copy-medication-cim"]
         for _ in 0..<6 where !copyCIM.exists { app.swipeUp() }
         XCTAssertTrue(copyCIM.waitForExistence(timeout: 5))
         XCTAssertTrue(copyCIM.label.contains("FICT-CIM-P020"), copyCIM.label)
         let packDetail = app.staticTexts.containing(
-            NSPredicate(format: "label CONTAINS %@", "Cutie fictivă × 20 comprimate")
+            NSPredicate(format: "label CONTAINS %@", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.")
         ).firstMatch
         for _ in 0..<3 where !packDetail.exists { app.swipeUp() }
         XCTAssertTrue(packDetail.waitForExistence(timeout: 5))
