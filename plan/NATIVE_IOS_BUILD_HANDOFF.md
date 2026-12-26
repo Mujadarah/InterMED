@@ -19,9 +19,13 @@ team to run the simulator.
 4. To reproduce CI, use `swift test` from `apps/ios` and **Product → Test** in
    Xcode with the shared scheme. See the [complete test gates](NATIVE_IOS_TESTING.md).
 
-The checked-in configuration does not enable a real catalogue. A real-data
-handoff requires a reviewed exact Appwrite publication, online validation and
-offline device verification; a green simulator run does not establish those.
+The checked-in Shell Test grant enables sign-in for one private Appwrite
+publication. Read-only access requires the authorized account’s email-code
+session and valid permission for that exact identity-only generation. Offline
+access to the verified cache ends at the earlier of session or permission
+expiry. The app detects server-side revocation on the next authenticated
+request. A private handoff still requires review of the exact publication,
+online validation and offline verification on a signed iPhone build.
 
 The native target includes the existing InterMED monogram as an opaque 1024 px
 image in an [Apple app icon asset catalog](https://developer.apple.com/documentation/xcode/configuring-your-app-icon).

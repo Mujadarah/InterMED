@@ -4,7 +4,7 @@
 
 First-party software is Apache-2.0; clinical source data are not automatically covered. A public website, downloadable spreadsheet or official regulatory document is not proof of permission to reproduce, normalize, cache or redistribute it. No Mediately database copying/scraping is permitted.
 
-For each source, document authority, jurisdiction, exact URL/document, upstream identifiers/version/date, retrieval/import date, expected update cadence, import method, attribution, rights evidence and review owner/date. Record separately permission to retrieve, server-store, transform, display excerpts, redistribute derived datasets, cache offline, distribute PDF/document bodies and use commercially. Unresolved permissions block the affected import/publication; synthetic fixtures may proceed.
+For each source, document authority, jurisdiction, exact URL/document, upstream identifiers/version/date, retrieval/import date, expected update cadence, import method, attribution, rights evidence and review owner/date. Record separately permission to retrieve, conduct local research, store locally or on a server, transform, translate, display excerpts, redistribute derived datasets, cache offline, distribute PDF/document bodies and use commercially. Unresolved permissions block the affected import/publication; synthetic fixtures may proceed.
 
 ## Initial registry (checked 2026-10-01)
 
@@ -20,6 +20,12 @@ For each source, document authority, jurisdiction, exact URL/document, upstream 
 | Future guidelines/terminologies | Evidence packages; ICD/LOINC/UCUM/SNOMED CT where appropriate | Check each jurisdiction/license/redistribution right; no wholesale copyrighted guideline copying | Organization/version/publication date, section/link, evidence certainty as supplied, last review |
 
 The upstream date is evidence of that page snapshot, not an InterMED dataset release or an assertion that a scheduled importer exists.
+
+## Current scope and candidates for rights review
+
+The private ANMDMR exception covers only the specifically authorized identity generation, account, purpose and validity period. Broader Nomenclator reuse and RCP/prospect reuse remain unresolved. A link or a technical extraction test cannot extend that scope.
+
+Potential no-fee inputs for later assessment include attributed, EMA-managed public SMS substance identities ([EMA legal notice](https://www.ema.europa.eu/en/about-us/about-website/legal-notice)) and Spanish agency CIMA open data ([AEMPS open data](https://sede.aemps.gob.es/datos-abiertos/)). Verify field ownership, applicable terms and attribution for each operation. Product documents and third-party contributions need separate rights review. This assessment grants no permission, legal assurance or clinical approval.
 
 ## Source decision record
 
