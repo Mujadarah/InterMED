@@ -12,7 +12,7 @@
 
 1. Romanian alias mapping and RCP extraction merged in #233. Preserve the [local evidence pilot and its gates](../docs/RCP_INTERACTION_EVIDENCE_PILOT.md). Clinical activation remains blocked.
 2. Align documentation with the merged implementation and the [six live Stitch objectives](STITCH.md) verified on 25 December.
-3. Seek separate approval for narrow Cockcroft–Gault wording and Swift/TypeScript parity checks, then targeted accessibility gaps. Preserve formula behavior.
+3. After the documentation PR, run the approved focused accessibility regression with synthetic fixtures. Cockcroft–Gault presentation and Swift/TypeScript parity checks remain a separate task requiring clinical review and approval. Accessibility work can proceed independently. Preserve formula behavior.
 4. Only after explicit approval of the exact private build and scope, run [Wave 1 M1 signed iPhone acceptance](NATIVE_IOS_TESTING.md). M1 here is a device checkpoint within the existing roadmap.
 
 Mediately is the primary Romanian UX benchmark only. Do not copy protected content. Future international expansion needs jurisdiction-specific identity, language, rights and evidence review. Planned medication intelligence includes drug–drug, drug–food and drug–disease interactions, therapeutic duplication, renal and hepatic considerations, pregnancy and breastfeeding, pediatric and geriatric use, pharmacogenomics, medication reconciliation and perioperative monitoring. Preserve calculators and scores, clinical pathways, evidence-grounded AI, privacy-preserving patient workspaces and interoperability under the gates below.

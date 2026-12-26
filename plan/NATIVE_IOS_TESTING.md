@@ -1,9 +1,9 @@
 # InterMED iOS test gates
 
-The native job runs Swift package tests,
-compiles unsigned Debug and Release simulator apps, and runs an XCTest smoke
-flow in the shared Xcode scheme. The smoke uses fictional data only, with an isolated
-preferences directory. It does not sign, deploy, or test a physical iPhone.
+Native CI runs Swift package tests, builds unsigned Debug and Release simulator
+apps and runs XCTest smoke tests with fictional data and isolated preferences.
+It also builds an unsigned Beta for a generic iPhone destination and checks the
+bundle ID. CI produces no signed build and does not deploy or test on hardware.
 
 ## Required on native pull requests
 
@@ -80,8 +80,11 @@ and pass/fail for each step. Use no real data.
    check its basename, export date, and one new Favorite, then cancel from
    the app preview and confirm Favorites is unchanged. Reopen and confirm;
    verify exactly one Favorite was added.
-3. In fixture Debug only, open a fictional catalogue result to create one recent search. Choose
-   **Exportă preferințele**, cancel at the system save panel, and verify no
+3. In **fixture Debug only**, open a fictional result to create one recent search.
+   Skip that preparation in Beta.
+
+   **In both Debug and Beta**, choose **Exportă preferințele**, cancel at
+   the system save panel, and verify no
    file appeared. Reopen, save a uniquely named `.json`, and confirm it is
    visible in Files. Inspect the JSON and confirm it contains one Favorite
    and either one fictional recent search (fixture Debug) or none (beta).
