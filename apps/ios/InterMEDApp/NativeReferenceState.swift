@@ -341,6 +341,8 @@ final class NativeReferenceState {
             snapshot = NativeCatalogueSnapshot.testTwins
         } else if ProcessInfo.processInfo.environment["INTERMED_TEST_FILTER_SCALE_CATALOGUE"] == "1" {
             snapshot = NativeCatalogueSnapshot.filterScale
+        } else if ProcessInfo.processInfo.environment["INTERMED_TEST_PRESENTATION_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.presentationDemo
         } else {
             snapshot = NativeCatalogueSnapshot.demo
         }
@@ -609,6 +611,26 @@ struct NativeCatalogueSnapshot: Sendable {
                            manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS")
         ]
     )
+
+    static let presentationDemo: NativeCatalogueSnapshot? = {
+        func product(id: String, strength: String, form: String, cim: String, pack: String) -> NativeMedicine {
+            var product = NativeMedicine(id: id, name: "Amoxifict", ingredient: "Amoxicilină",
+                                         strength: strength, form: form, cim: cim, atc: nil,
+                                         manufacturer: "Producător fictiv de prezentare")
+            product.fieldState = ["pack": .present(pack), "cim": .present(cim)]
+            return product
+        }
+        return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv prezentări", medicines: [
+            product(id: "demo-presentation-pack-10", strength: "500 mg", form: "comprimate filmate",
+                    cim: "FICT-CIM-P010", pack: "Cutie fictivă × 10 comprimate"),
+            product(id: "demo-presentation-pack-20", strength: "500 mg", form: "comprimate filmate",
+                    cim: "FICT-CIM-P020", pack: "Cutie fictivă × 20 comprimate"),
+            product(id: "demo-presentation-capsule", strength: "500 mg", form: "capsule",
+                    cim: "FICT-CIM-P500", pack: "Cutie fictivă × 12 capsule"),
+            product(id: "demo-presentation-strength-250", strength: "250 mg", form: "comprimate filmate",
+                    cim: "FICT-CIM-P250", pack: "Cutie fictivă × 10 comprimate")
+        ])
+    }()
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
         NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",

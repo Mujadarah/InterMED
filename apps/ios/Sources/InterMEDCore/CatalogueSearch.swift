@@ -176,6 +176,30 @@ public enum CatalogueSearchError: Error, Equatable {
 }
 
 public struct CatalogueSearchIndex: Sendable {
+    private enum LexicalToken: Equatable, Sendable {
+        case number(String)
+        case word(String)
+        case slash
+        case symbol(String)
+
+        var word: String? {
+            if case .word(let value) = self { return value }
+            return nil
+        }
+
+        var number: String? {
+            if case .number(let value) = self { return value }
+            return nil
+        }
+
+        var continuesStrength: Bool {
+            switch self {
+            case .number, .slash, .symbol: return true
+            case .word: return false
+            }
+        }
+    }
+
     private struct Entry: Sendable {
         let id: String
         let name: String
@@ -194,6 +218,47 @@ public struct CatalogueSearchIndex: Sendable {
             if let expected = filters.form,
                form.map({ CatalogueLiteralText.equals($0, expected) }) != true { return false }
             return true
+        }
+
+        func matchesStructured(tokens: [LexicalToken], requiresStrength: Bool,
+                               strengthTokens: [LexicalToken], formTokens: [LexicalToken]) -> Bool {
+            var strengthRange: Range<Int>?
+            if requiresStrength {
+                // A typed strength is the complete ordered source token sequence;
+                // missing units, denominators, separators or components fail closed.
+                guard !strengthTokens.isEmpty, strengthTokens.count <= tokens.count else { return false }
+                for start in 0...(tokens.count - strengthTokens.count) {
+                    let end = start + strengthTokens.count
+                    guard tokens[start..<end].elementsEqual(strengthTokens) else { continue }
+                    if end < tokens.count, tokens[end].continuesStrength { continue }
+                    strengthRange = start..<end
+                    break
+                }
+                guard strengthRange != nil else { return false }
+            }
+
+            for (index, token) in tokens.enumerated() where strengthRange?.contains(index) != true {
+                switch token {
+                case .slash:
+                    return false
+                case .symbol(let value):
+                    guard formTokens.contains(.symbol(value)) || textContains(value) else { return false }
+                case .number:
+                    if index + 1 < tokens.count, tokens[index + 1].word != nil { return false }
+                    guard textContains(token.number ?? "") || formContains(token.number ?? "", in: formTokens) else { return false }
+                case .word(let value):
+                    guard formContains(value, in: formTokens) || textContains(value) else { return false }
+                }
+            }
+            return true
+        }
+
+        private func formContains(_ needle: String, in formTokens: [LexicalToken]) -> Bool {
+            formTokens.contains { $0.word?.hasPrefix(needle) == true || $0.number == needle }
+        }
+
+        private func textContains(_ needle: String) -> Bool {
+            !needle.isEmpty && text.contains { $0.range(of: needle, options: .literal) != nil }
         }
 
         func rank(for query: String) -> CatalogueMatchRank? {
@@ -220,6 +285,50 @@ public struct CatalogueSearchIndex: Sendable {
 
     public let filterFacets: CatalogueFilterFacets
     private let entries: [Entry]
+    private let strengthTokensByEntry: [[LexicalToken]]
+    private let formTokensByEntry: [[LexicalToken]]
+
+    private static func lexicalTokens(_ normalized: String) -> [LexicalToken] {
+        let scalars = Array(normalized.unicodeScalars)
+        var tokens: [LexicalToken] = []
+        var index = 0
+
+        func isDigit(_ scalar: Unicode.Scalar) -> Bool {
+            (48...57).contains(scalar.value)
+        }
+
+        func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+            CharacterSet.letters.contains(scalar) || scalar.value == 0x00b5 || scalar.value == 0x03bc || scalar == "%"
+        }
+
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if isDigit(scalar) {
+                var end = index + 1
+                while end < scalars.count, isDigit(scalars[end]) { end += 1 }
+                if end + 1 < scalars.count, [",", "."].contains(scalars[end]), isDigit(scalars[end + 1]) {
+                    end += 1
+                    while end < scalars.count, isDigit(scalars[end]) { end += 1 }
+                }
+                tokens.append(.number(String(String.UnicodeScalarView(scalars[index..<end]))))
+                index = end
+            } else if isWordScalar(scalar) {
+                var end = index + 1
+                while end < scalars.count, isWordScalar(scalars[end]) { end += 1 }
+                tokens.append(.word(String(String.UnicodeScalarView(scalars[index..<end]))))
+                index = end
+            } else if scalar == " " {
+                index += 1
+            } else if scalar == "/" {
+                tokens.append(.slash)
+                index += 1
+            } else {
+                tokens.append(.symbol(String(scalar)))
+                index += 1
+            }
+        }
+        return tokens
+    }
 
     public init(_ records: [CatalogueSearchRecord]) throws {
         filterFacets = CatalogueFilterFacets.prenormalized(
@@ -228,29 +337,44 @@ public struct CatalogueSearchIndex: Sendable {
             forms: Self.sortedUniqueFacetEntries(records.compactMap(\.form))
         )
         var ids = Set<CatalogueProductIdentity>()
+        var lexicalProfiles: [String: [LexicalToken]] = [:]
+        func lexicalProfile(for normalized: String) -> [LexicalToken] {
+            if let cached = lexicalProfiles[normalized] { return cached }
+            let tokens = Self.lexicalTokens(normalized)
+            lexicalProfiles[normalized] = tokens
+            return tokens
+        }
         let entriesInput = try records.map { record in
             guard !record.productID.isEmpty, !Self.normalize(record.commercialName).isEmpty else {
                 throw CatalogueSearchError.invalidIdentity
             }
             guard ids.insert(.init(record.productID)).inserted else { throw CatalogueSearchError.duplicateIdentity }
-            return Entry(
+            let strength = Self.usableFacetValue(record.strength)
+            let form = Self.usableFacetValue(record.form)
+            let strengthTokens = strength.map { lexicalProfile(for: Self.normalize($0)) } ?? []
+            let formTokens = form.map { lexicalProfile(for: Self.normalize($0)) } ?? []
+            let entry = Entry(
                 id: record.productID,
                 name: record.commercialName,
                 sortKey: Self.normalize(record.commercialName),
                 text: Self.uniqueTerms([record.commercialName] + record.searchText),
                 codes: Self.uniqueTerms(record.searchCodes),
                 activeSubstance: Self.usableFacetValue(record.activeSubstance),
-                strength: Self.usableFacetValue(record.strength),
-                form: Self.usableFacetValue(record.form)
+                strength: strength,
+                form: form
             )
+            return (entry: entry, strengthTokens: strengthTokens, formTokens: formTokens)
         }
         // Match the web client's JavaScript lexicographic UTF-16 ordering.
-        entries = entriesInput.sorted {
-            if !$0.sortKey.utf16.elementsEqual($1.sortKey.utf16) {
-                return $0.sortKey.utf16.lexicographicallyPrecedes($1.sortKey.utf16)
+        let sortedEntries = entriesInput.sorted {
+            if !$0.entry.sortKey.utf16.elementsEqual($1.entry.sortKey.utf16) {
+                return $0.entry.sortKey.utf16.lexicographicallyPrecedes($1.entry.sortKey.utf16)
             }
-            return $0.id.utf16.lexicographicallyPrecedes($1.id.utf16)
+            return $0.entry.id.utf16.lexicographicallyPrecedes($1.entry.id.utf16)
         }
+        entries = sortedEntries.map(\.entry)
+        strengthTokensByEntry = sortedEntries.map(\.strengthTokens)
+        formTokensByEntry = sortedEntries.map(\.formTokens)
     }
 
     /// Keep a bounded visible list while counting every matching candidate.
@@ -259,6 +383,24 @@ public struct CatalogueSearchIndex: Sendable {
         let query = Self.normalize(query)
         guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
         let limit = min(50, max(0, limit))
+        let structuredTokens = Self.lexicalTokens(query)
+        let requiresStrength = zip(structuredTokens, structuredTokens.dropFirst()).contains { token, next in
+            token.number != nil && next.word != nil
+        }
+        guard query.split(separator: " ").count > 1 else {
+            // Exact codes and established single-term text hits keep priority;
+            // otherwise a compact numeric+unit query is an exact strength query.
+            let legacy = searchSingleTerm(query, filters: filters, limit: limit)
+            guard legacy.total == 0, requiresStrength else { return legacy }
+            return searchStructured(query, tokens: structuredTokens, requiresStrength: true,
+                                    filters: filters, limit: limit)
+        }
+        return searchStructured(query, tokens: structuredTokens, requiresStrength: requiresStrength,
+                                filters: filters, limit: limit)
+    }
+
+    private func searchSingleTerm(_ query: String, filters: CatalogueSearchFilters,
+                                  limit: Int) -> CatalogueSearchResults {
         var buckets: [[CatalogueSearchMatch]] = [[], [], []]
         var unrankedMatches: [CatalogueSearchMatch] = []
         var total = 0
@@ -282,6 +424,32 @@ public struct CatalogueSearchIndex: Sendable {
         }
         if query.isEmpty {
             return CatalogueSearchResults(matches: unrankedMatches, total: total)
+        }
+        return CatalogueSearchResults(matches: Array(buckets.joined().prefix(limit)), total: total)
+    }
+
+    private func searchStructured(_ query: String, tokens: [LexicalToken], requiresStrength: Bool,
+                                  filters: CatalogueSearchFilters, limit: Int) -> CatalogueSearchResults {
+        var buckets: [[CatalogueSearchMatch]] = [[], [], []]
+        var total = 0
+        for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled {
+                return CatalogueSearchResults(matches: [], total: 0)
+            }
+            guard entry.matches(filters) else { continue }
+            var rank: CatalogueMatchRank?
+            if entry.matchesStructured(tokens: tokens, requiresStrength: requiresStrength,
+                                       strengthTokens: strengthTokensByEntry[index],
+                                       formTokens: formTokensByEntry[index]) {
+                rank = .partial
+            } else if !requiresStrength {
+                rank = entry.rank(for: query)
+            }
+            guard let rank else { continue }
+            total += 1
+            if buckets[rank.rawValue].count < limit {
+                buckets[rank.rawValue].append(.init(productID: entry.id, commercialName: entry.name, rank: rank))
+            }
         }
         return CatalogueSearchResults(matches: Array(buckets.joined().prefix(limit)), total: total)
     }
