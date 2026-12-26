@@ -138,16 +138,19 @@ public struct CatalogueSearchRecord: Sendable {
     public let commercialName: String
     public let searchText: [String]
     public let searchCodes: [String]
+    public let substanceText: [String]
     public let activeSubstance: String?
     public let strength: String?
     public let form: String?
 
     public init(productID: String, commercialName: String, searchText: [String] = [], searchCodes: [String] = [],
-                activeSubstance: String? = nil, strength: String? = nil, form: String? = nil) {
+                substanceText: [String] = [], activeSubstance: String? = nil,
+                strength: String? = nil, form: String? = nil) {
         self.productID = productID
         self.commercialName = commercialName
         self.searchText = searchText
         self.searchCodes = searchCodes
+        self.substanceText = substanceText
         self.activeSubstance = activeSubstance
         self.strength = strength
         self.form = form
@@ -176,11 +179,234 @@ public enum CatalogueSearchError: Error, Equatable {
 }
 
 public struct CatalogueSearchIndex: Sendable {
+    private enum LexicalToken: Equatable, Sendable {
+        case number(String)
+        case word(String)
+        case slash
+        case symbol(String)
+
+        var word: String? {
+            if case .word(let value) = self { return value }
+            return nil
+        }
+
+        var number: String? {
+            if case .number(let value) = self { return value }
+            return nil
+        }
+
+        var continuesStrength: Bool {
+            switch self {
+            case .number, .slash, .symbol: return true
+            case .word: return false
+            }
+        }
+
+        var residualText: String {
+            switch self {
+            case .number(let value), .word(let value), .symbol(let value): return value
+            case .slash: return "/"
+            }
+        }
+    }
+
+    // Exact search-only lexical names, never ingredient/salt substitution evidence:
+    // EMA SMS 100000091596 lists AMOXICILLINUM and AMOXICILINĂ as current human-use names.
+    private static let verifiedSubstanceAliases: [String: String] = [
+        "amoxicilina": "amoxicillinum",
+        "amoxicillinum": "amoxicilina"
+    ]
+    private static let verifiedSubstanceAliasBits: [String: UInt64] = [
+        "amoxicilina": 1,
+        "amoxicillinum": 2
+    ]
+
+    // Closed abbreviation/full-form groups verified from ANMDMR COMPR. FILM. and CAPS.
+    // entries together with the linked official RCP full forms. These are lexical
+    // form spellings only; they do not broaden route, release or formulation identity.
+    private static let verifiedFormGroups: [[String]] = [
+        ["compr", "comprimate"],
+        ["film", "filmate"],
+        ["caps", "capsule"]
+    ]
+
+    private static func verifiedFormGroup(for word: String) -> [String]? {
+        verifiedFormGroups.first { $0.contains(word) }
+    }
+
+    private static func isVerifiedFormWord(_ word: String) -> Bool {
+        verifiedFormGroup(for: word) != nil
+    }
+
+    private static let formConnectorWords: Set<String> = [
+        "a", "al", "ale", "cu", "de", "din", "in", "la", "pe", "pentru", "prin", "pt", "si", "sau", "sub"
+    ]
+
+    // Connector spellings attested inside the public ANMDMR Nomenclator's raw
+    // pharmaceutical-form values. They are contextual form tokens only when
+    // bounded by recognized form terms; elsewhere they remain ordinary text.
+    private static let attestedFormConnectorWords: Set<String> = [
+        "cu", "de", "in", "pentru", "prin", "pt", "sau", "si"
+    ]
+
+    // Bounded lexical semantics, not a catalogue-dependent vocabulary. Full terms are
+    // taken from the ANMDMR-published Romanian EDQM Standard Terms annexes
+    // (HCS 13/26.02.2015 and HCS 26/03.07.2015); abbreviations are additionally
+    // limited to spellings attested in the public ANMDMR Nomenclator form field.
+    // Generic nouns, packaging/device words and test/procedure words are deliberately
+    // excluded, so unrelated catalogue descriptions cannot become form constraints.
+    private static let pharmaceuticalFormWords: Set<String> = [
+        // Dose forms and preparation terms.
+        "capsula", "capsule", "comprimat", "comprimate", "filmate", "drajeu", "granule",
+        "pulbere", "solutie", "suspensie", "emulsie", "dispersie", "concentrat", "solvent",
+        "liofilizat", "crema", "gel", "unguent", "sirop", "spray", "spuma", "sampon",
+        "picaturi", "ovule", "pastila", "pastile", "plasture", "implant", "guma", "lichid", "gaz",
+        "matrice", "caseta", "creion", "pasta", "banda", "insert", "lant", "ceai",
+        // Exact abbreviated spellings attested in ANMDMR raw form values.
+        "caps", "compr", "film", "draj", "gran", "pulb", "sol", "susp", "conc", "solv",
+        "liof", "pic", "ung", "supoz", "eff", "mast", "disp", "gastrorez", "elib", "prel",
+        "modif", "inj", "perf", "vag", "cut", "oft", "naz", "auric", "subling", "parent",
+        "dial", "perit", "prep", "inhal", "nebuliz",
+        // Routes and administration-site qualifiers.
+        "administrare", "orala", "orale", "oral", "injectabila", "injectabil", "perfuzabila",
+        "implantabila", "implantabil", "auricular", "auriculare", "auriculara", "nazal", "nazala",
+        "nazale", "oftalmic", "oftalmica", "oftalmice", "bucofaringian", "bucofaringiana",
+        "bucofaringiene", "bucal", "bucala", "rectala", "cutanat", "cutanata", "sublingual",
+        "sublinguala", "gingival", "gingivala", "uretrala", "vaginala", "intrauterina",
+        "intravezicala", "intraoculara", "endosinusala", "endosinusale", "transdermica",
+        "subcutanata", "intravenoasa", "intramusculara", "intraarteriala", "intraarticulara",
+        "intradermica", "intraperitoneala", "intratecala", "epidurala", "dentara", "gastrica",
+        "gastrointestinala", "intestinala", "intracardiaca", "intraosoasa", "intrapleurala",
+        "intratumorala", "intravitreana", "lezionala", "intralezionala", "subconjunctivala",
+        "submucoasa", "retrobulbara", "periarticulara", "perineurala", "periodontala",
+        "periosoasa", "peritumorala", "orofaringiana", "faringolaringiana", "faringolaringian",
+        "endocervicala", "endotraheopulmonara", "inhalare", "inhalat", "parenterale",
+        "extraamniotica", "extracorporala", "intraamniotica", "intrabursala", "intracamerala",
+        "intracartilaginoasa", "intracavernoasa", "intracelebrala", "intracervicala",
+        "intracisternala", "intracolangiopancreatica", "intracoronariana", "intradiscala",
+        "intraepidermica", "intraglandulara", "intralimfatica", "intrapericardica",
+        "intraportala", "intraprostatica", "intrasternala", "iontoforeza", "juxtasclerala",
+        "nespecifica", "oculara", "posterioara",
+        // Release, formulation and preparation qualifiers.
+        "eliberare", "prelungita", "modificata", "gastrorezistent", "gastrorezistenta",
+        "gastrorezistente", "masticabil", "masticabila", "masticabile", "dispersabil",
+        "dispersabile", "orodispersabil", "orodispersabile", "efervescent", "efervescenta",
+        "efervescente", "solubil", "solubile", "moale", "moi", "mucoadeziv", "drajefiate",
+        "homeopate", "concentrata", "reconstituire", "spalaturi", "irigare", "instilatie",
+        "hemodializa", "hemofiltrare", "hemodiafiltrare", "cardioplegie", "gargarisme",
+        "nebulizator", "medicamentoasa", "presurizata", "terapeutic", "radiofarmaceutice",
+        "radiofarmaceutic", "filmat", "solutii", "supt", "implantare", "infiltratie",
+        "intepare", "provocare", "scarificarea"
+    ]
+
+    // Ambiguous ordinary words and their connectors are constrained only as part
+    // of an exact official phrase.
+    private static let pharmaceuticalFormPhrases: [[String]] = [
+        ["apa", "de", "gura"],
+        ["gaz", "medicinal", "comprimat"],
+        ["gaz", "medicinal", "lichefiat"]
+    ]
+
+    private static func isPharmaceuticalFormWord(_ word: String) -> Bool {
+        isVerifiedFormWord(word) || pharmaceuticalFormWords.contains(word)
+    }
+
+    private static func formTokenIndexes(tokens: [LexicalToken])
+        -> (constrained: Set<Int>, connectors: Set<Int>) {
+        var constrained = Set<Int>()
+        for (index, token) in tokens.enumerated() {
+            if token.word.map(isPharmaceuticalFormWord) == true { constrained.insert(index) }
+        }
+        for phrase in pharmaceuticalFormPhrases {
+            guard phrase.count <= tokens.count else { continue }
+            for start in 0...(tokens.count - phrase.count) {
+                let matches = phrase.enumerated().allSatisfy { offset, word in
+                    tokens[start + offset].word == word
+                }
+                guard matches else { continue }
+                for offset in 0..<phrase.count {
+                    constrained.insert(start + offset)
+                }
+            }
+        }
+
+        func adjacentFormWordIndex(before index: Int) -> Int? {
+            var position = index - 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position -= 1
+                    continue
+                }
+                guard tokens[position].word != nil else { return nil }
+                return position
+            }
+            return nil
+        }
+
+        func adjacentFormWordIndex(after index: Int) -> Int? {
+            var position = index + 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position += 1
+                    continue
+                }
+                guard tokens[position].word != nil else { return nil }
+                return position
+            }
+            return nil
+        }
+
+        var connectors = Set<Int>()
+        for (index, token) in tokens.enumerated() {
+            guard let word = token.word, attestedFormConnectorWords.contains(word) else { continue }
+            let boundedByFormWords: Bool
+            if let before = adjacentFormWordIndex(before: index),
+               let after = adjacentFormWordIndex(after: index) {
+                boundedByFormWords = constrained.contains(before) && constrained.contains(after)
+            } else {
+                boundedByFormWords = false
+            }
+            guard constrained.contains(index) || boundedByFormWords else { continue }
+            constrained.insert(index)
+            connectors.insert(index)
+        }
+        return (constrained, connectors)
+    }
+
+    private static func isStrengthUnitWord(_ word: String) -> Bool {
+        [
+            "%", "dl", "g", "gram", "grame", "iu", "kg", "l", "mcg", "meq",
+            "mg", "miligram", "miligrame", "ml", "mililitru", "mililitri", "mmol", "mol",
+            "mui", "ng", "u", "ui", "unit", "unitate", "unitati", "units",
+            "µg", "μg", "microgram", "micrograme", "µl", "μl", "ul", "µmol", "μmol", "umol"
+        ].contains(word)
+    }
+
+    private struct StructuredMatchContext: Sendable {
+        let formConstrainedTokenIndexes: Set<Int>
+        let formConnectorTokenIndexes: Set<Int>
+        let letterAttachedNumberIndexes: Set<Int>
+        let hasRecognizedStrength: Bool
+        let unsupportedStrengthNumberIndexes: Set<Int>
+    }
+
+    private struct StructuredQuery: Sendable {
+        let text: String
+        let tokens: [LexicalToken]
+        let requiresStrength: Bool
+        let letterAttachedNumberIndexes: Set<Int>
+        let hasRecognizedStrength: Bool
+        let unsupportedStrengthNumberIndexes: Set<Int>
+        let formConstrainedTokenIndexes: Set<Int>
+        let formConnectorTokenIndexes: Set<Int>
+    }
+
     private struct Entry: Sendable {
         let id: String
         let name: String
         let sortKey: String
         let text: [String]
+        let verifiedAliasMask: UInt64
         let codes: [String]
         let activeSubstance: String?
         let strength: String?
@@ -196,6 +422,214 @@ public struct CatalogueSearchIndex: Sendable {
             return true
         }
 
+        func matchStructured(tokens: [LexicalToken], requiresStrength: Bool,
+                             strengthTokens: [LexicalToken], formTokens: [LexicalToken],
+                             context: StructuredMatchContext)
+            -> (matched: Bool, strengthRange: Range<Int>?) {
+            var strengthRange: Range<Int>?
+            if requiresStrength {
+                // A typed strength is the complete ordered source token sequence;
+                // missing units, denominators, separators or components fail closed.
+                if !strengthTokens.isEmpty, strengthTokens.count <= tokens.count {
+                    for start in 0...(tokens.count - strengthTokens.count) {
+                        let end = start + strengthTokens.count
+                        guard tokens[start..<end].elementsEqual(strengthTokens) else { continue }
+                        if end < tokens.count {
+                            let next = tokens[end]
+                            if next.continuesStrength || next.word.map(CatalogueSearchIndex.isStrengthUnitWord) == true {
+                                continue
+                            }
+                        }
+                        strengthRange = start..<end
+                        break
+                    }
+                }
+                if strengthRange == nil,
+                   !unsupportedStrengthNumbersHaveProductNameContext(tokens: tokens, context: context) {
+                    return (false, nil)
+                }
+            }
+
+            for (index, token) in tokens.enumerated() where strengthRange?.contains(index) != true {
+                switch token {
+                case .slash:
+                    return (false, nil)
+                case .symbol(let value):
+                    if value == ".", index > 0,
+                       context.formConstrainedTokenIndexes.contains(index - 1) {
+                        continue
+                    }
+                    guard formTokens.contains(.symbol(value)) || textContains(value) else { return (false, nil) }
+                case .number(let value):
+                    let numberMatches: Bool
+                    if context.letterAttachedNumberIndexes.contains(index) {
+                        numberMatches = textContainsNumber(value, includeLetterAttached: true)
+                    } else {
+                        let before = index > 0 ? tokens[index - 1].word : nil
+                        let after = index + 1 < tokens.count ? tokens[index + 1].word : nil
+                        numberMatches = nameContainsStandaloneNumber(value, before: before, after: after)
+                    }
+                    guard numberMatches || formContainsExact(value, in: formTokens) else {
+                        return (false, nil)
+                    }
+                case .word(let value):
+                    if context.formConnectorTokenIndexes.contains(index) {
+                        guard formConnectorMatches(index, tokens: tokens, formTokens: formTokens,
+                                                   context: context) else { return (false, nil) }
+                    } else if CatalogueSearchIndex.isVerifiedFormWord(value) {
+                        guard formContainsVerifiedGroup(value, in: formTokens) else { return (false, nil) }
+                    } else if context.formConstrainedTokenIndexes.contains(index) {
+                        guard formContainsExact(value, in: formTokens) else { return (false, nil) }
+                    } else {
+                        // Unrecognized words never fall back to the form field: unsupported
+                        // descriptors fail closed instead of masquerading as verified forms.
+                        guard textContains(value) else { return (false, nil) }
+                    }
+                }
+            }
+            return (true, strengthRange)
+        }
+
+        private func formContainsExact(_ needle: String, in formTokens: [LexicalToken]) -> Bool {
+            formTokens.contains { $0.word == needle || $0.number == needle }
+        }
+
+        private func formContainsVerifiedGroup(_ needle: String, in formTokens: [LexicalToken]) -> Bool {
+            guard let group = CatalogueSearchIndex.verifiedFormGroup(for: needle) else { return false }
+            return formTokens.contains { token in
+                token.word.map { group.contains($0) } == true
+            }
+        }
+
+        private func formConnectorMatches(_ connectorIndex: Int, tokens: [LexicalToken],
+                                          formTokens: [LexicalToken], context: StructuredMatchContext) -> Bool {
+            var phraseIndexes = [connectorIndex]
+            var position = connectorIndex - 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position -= 1
+                    continue
+                }
+                guard context.formConstrainedTokenIndexes.contains(position),
+                      tokens[position].word != nil else { break }
+                phraseIndexes.insert(position, at: 0)
+                position -= 1
+            }
+            position = connectorIndex + 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position += 1
+                    continue
+                }
+                guard context.formConstrainedTokenIndexes.contains(position),
+                      tokens[position].word != nil else { break }
+                phraseIndexes.append(position)
+                position += 1
+            }
+            let phrase = phraseIndexes.compactMap { tokens[$0].word }
+            guard phrase.count == phraseIndexes.count,
+                  formContainsContiguousPhrase(phrase, in: formTokens) else { return false }
+            return true
+        }
+
+        private func formContainsContiguousPhrase(_ phrase: [String], in formTokens: [LexicalToken]) -> Bool {
+            guard !phrase.isEmpty else { return false }
+            var sequences: [[String]] = []
+            var current: [String] = []
+            func flushCurrent() {
+                if !current.isEmpty { sequences.append(current) }
+                current = []
+            }
+            for token in formTokens {
+                switch token {
+                case .word(let value), .number(let value):
+                    current.append(value)
+                case .symbol(let value) where value == ".":
+                    continue
+                default:
+                    flushCurrent()
+                }
+            }
+            flushCurrent()
+
+            func equivalent(_ queryWord: String, _ sourceWord: String) -> Bool {
+                if queryWord == sourceWord { return true }
+                guard let group = CatalogueSearchIndex.verifiedFormGroup(for: queryWord) else { return false }
+                return group.contains(sourceWord)
+            }
+
+            return sequences.contains { sequence in
+                guard sequence.count >= phrase.count else { return false }
+                for start in 0...(sequence.count - phrase.count) {
+                    let matches = phrase.enumerated().allSatisfy { offset, word in
+                        equivalent(word, sequence[start + offset])
+                    }
+                    if matches { return true }
+                }
+                return false
+            }
+        }
+
+        private func textContainsNumber(_ needle: String, includeLetterAttached: Bool) -> Bool {
+            text.contains { term in
+                let analysis = CatalogueSearchIndex.lexicalTokenAnalysis(term)
+                return analysis.tokens.enumerated().contains { index, token in
+                    token.number == needle
+                        && (includeLetterAttached || !analysis.letterAttachedNumberIndexes.contains(index))
+                }
+            }
+        }
+
+        private func unsupportedStrengthNumbersHaveProductNameContext(tokens: [LexicalToken],
+                                                                       context: StructuredMatchContext) -> Bool {
+            guard !context.hasRecognizedStrength, !context.unsupportedStrengthNumberIndexes.isEmpty else { return false }
+            return context.unsupportedStrengthNumberIndexes.allSatisfy { index in
+                guard let value = tokens[index].number else { return false }
+                let before = index > 0 ? tokens[index - 1].word : nil
+                let after = index + 1 < tokens.count ? tokens[index + 1].word : nil
+                return nameContainsStandaloneNumber(value, before: before, after: after,
+                                                    strictBeforeWhenPresent: true,
+                                                    includeLetterAttached: context.letterAttachedNumberIndexes.contains(index))
+            }
+        }
+
+        private func nameContainsStandaloneNumber(_ needle: String, before: String?, after: String?,
+                                                  strictBeforeWhenPresent: Bool = false,
+                                                  includeLetterAttached: Bool = false) -> Bool {
+            let analysis = CatalogueSearchIndex.lexicalTokenAnalysis(sortKey)
+            return analysis.tokens.enumerated().contains { position, token in
+                guard token.number == needle,
+                      includeLetterAttached || !analysis.letterAttachedNumberIndexes.contains(position) else { return false }
+
+                func neighborMatches(_ neighborPosition: Int, _ expected: String?) -> Bool {
+                    guard let expected,
+                          analysis.tokens.indices.contains(neighborPosition),
+                          let actual = analysis.tokens[neighborPosition].word else { return false }
+                    return actual.range(of: expected, options: .literal) != nil
+                }
+
+                if strictBeforeWhenPresent, before != nil {
+                    guard neighborMatches(position - 1, before) else { return false }
+                    return after == nil || neighborMatches(position + 1, after)
+                }
+                return neighborMatches(position - 1, before) || neighborMatches(position + 1, after)
+            }
+        }
+
+        private func textContains(_ needle: String) -> Bool {
+            guard !needle.isEmpty else { return false }
+            if let needleBit = CatalogueSearchIndex.verifiedSubstanceAliasBits[needle] {
+                guard verifiedAliasMask & needleBit != 0 else {
+                    guard let counterpart = CatalogueSearchIndex.verifiedSubstanceAliases[needle],
+                          let counterpartBit = CatalogueSearchIndex.verifiedSubstanceAliasBits[counterpart]
+                    else { return false }
+                    return verifiedAliasMask & counterpartBit != 0
+                }
+                return true
+            }
+            return text.contains(where: { $0.range(of: needle, options: .literal) != nil })
+        }
+
         func rank(for query: String) -> CatalogueMatchRank? {
             var rank: CatalogueMatchRank?
             for term in text {
@@ -207,6 +641,13 @@ public struct CatalogueSearchIndex: Sendable {
             for code in codes where code.utf16.starts(with: query.utf16) {
                 if code.utf16.elementsEqual(query.utf16) { return .exact }
                 rank = .prefix
+            }
+            if rank == nil,
+               let needleBit = CatalogueSearchIndex.verifiedSubstanceAliasBits[query],
+               let counterpart = CatalogueSearchIndex.verifiedSubstanceAliases[query],
+               let counterpartBit = CatalogueSearchIndex.verifiedSubstanceAliasBits[counterpart],
+               verifiedAliasMask & (needleBit | counterpartBit) != 0 {
+                return .partial
             }
             return rank
         }
@@ -220,6 +661,64 @@ public struct CatalogueSearchIndex: Sendable {
 
     public let filterFacets: CatalogueFilterFacets
     private let entries: [Entry]
+    private let strengthTokensByEntry: [[LexicalToken]]
+    private let formTokensByEntry: [[LexicalToken]]
+
+    private static func lexicalTokenAnalysis(_ normalized: String)
+        -> (tokens: [LexicalToken], letterAttachedNumberIndexes: Set<Int>) {
+        let scalars = Array(normalized.unicodeScalars)
+        var tokens: [LexicalToken] = []
+        var letterAttachedNumberIndexes = Set<Int>()
+        var index = 0
+
+        func isDigit(_ scalar: Unicode.Scalar) -> Bool {
+            (48...57).contains(scalar.value)
+        }
+
+        func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+            CharacterSet.letters.contains(scalar)
+        }
+
+        func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+            CharacterSet.letters.contains(scalar) || scalar.value == 0x00b5 || scalar.value == 0x03bc || scalar == "%"
+        }
+
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if isDigit(scalar) {
+                let start = index
+                var end = index + 1
+                while end < scalars.count, isDigit(scalars[end]) { end += 1 }
+                if end + 1 < scalars.count, [",", "."].contains(scalars[end]), isDigit(scalars[end + 1]) {
+                    end += 1
+                    while end < scalars.count, isDigit(scalars[end]) { end += 1 }
+                }
+                if (start > 0 && isLetter(scalars[start - 1])) || (end < scalars.count && isLetter(scalars[end])) {
+                    letterAttachedNumberIndexes.insert(tokens.count)
+                }
+                tokens.append(.number(String(String.UnicodeScalarView(scalars[start..<end]))))
+                index = end
+            } else if isWordScalar(scalar) {
+                var end = index + 1
+                while end < scalars.count, isWordScalar(scalars[end]) { end += 1 }
+                tokens.append(.word(String(String.UnicodeScalarView(scalars[index..<end]))))
+                index = end
+            } else if scalar == " " {
+                index += 1
+            } else if scalar == "/" {
+                tokens.append(.slash)
+                index += 1
+            } else {
+                tokens.append(.symbol(String(scalar)))
+                index += 1
+            }
+        }
+        return (tokens, letterAttachedNumberIndexes)
+    }
+
+    private static func lexicalTokens(_ normalized: String) -> [LexicalToken] {
+        lexicalTokenAnalysis(normalized).tokens
+    }
 
     public init(_ records: [CatalogueSearchRecord]) throws {
         filterFacets = CatalogueFilterFacets.prenormalized(
@@ -228,29 +727,53 @@ public struct CatalogueSearchIndex: Sendable {
             forms: Self.sortedUniqueFacetEntries(records.compactMap(\.form))
         )
         var ids = Set<CatalogueProductIdentity>()
+        var lexicalProfiles: [String: [LexicalToken]] = [:]
+        func lexicalProfile(for normalized: String) -> [LexicalToken] {
+            if let cached = lexicalProfiles[normalized] { return cached }
+            let tokens = Self.lexicalTokens(normalized)
+            lexicalProfiles[normalized] = tokens
+            return tokens
+        }
         let entriesInput = try records.map { record in
             guard !record.productID.isEmpty, !Self.normalize(record.commercialName).isEmpty else {
                 throw CatalogueSearchError.invalidIdentity
             }
             guard ids.insert(.init(record.productID)).inserted else { throw CatalogueSearchError.duplicateIdentity }
-            return Entry(
+            let strength = Self.usableFacetValue(record.strength)
+            let form = Self.usableFacetValue(record.form)
+            let strengthTokens = strength.map { lexicalProfile(for: Self.normalize($0)) } ?? []
+            let formTokens = form.map { lexicalProfile(for: Self.normalize($0)) } ?? []
+            let text = Self.uniqueTerms([record.commercialName] + record.searchText)
+            var verifiedAliasMask: UInt64 = 0
+            func includeSubstanceAlias(_ substance: String) {
+                guard let bit = Self.verifiedSubstanceAliasBits[Self.normalize(substance)] else { return }
+                verifiedAliasMask |= bit
+            }
+            for substance in record.substanceText { includeSubstanceAlias(substance) }
+            if let activeSubstance = record.activeSubstance { includeSubstanceAlias(activeSubstance) }
+            let entry = Entry(
                 id: record.productID,
                 name: record.commercialName,
                 sortKey: Self.normalize(record.commercialName),
-                text: Self.uniqueTerms([record.commercialName] + record.searchText),
+                text: text,
+                verifiedAliasMask: verifiedAliasMask,
                 codes: Self.uniqueTerms(record.searchCodes),
                 activeSubstance: Self.usableFacetValue(record.activeSubstance),
-                strength: Self.usableFacetValue(record.strength),
-                form: Self.usableFacetValue(record.form)
+                strength: strength,
+                form: form
             )
+            return (entry: entry, strengthTokens: strengthTokens, formTokens: formTokens)
         }
         // Match the web client's JavaScript lexicographic UTF-16 ordering.
-        entries = entriesInput.sorted {
-            if !$0.sortKey.utf16.elementsEqual($1.sortKey.utf16) {
-                return $0.sortKey.utf16.lexicographicallyPrecedes($1.sortKey.utf16)
+        let sortedEntries = entriesInput.sorted {
+            if !$0.entry.sortKey.utf16.elementsEqual($1.entry.sortKey.utf16) {
+                return $0.entry.sortKey.utf16.lexicographicallyPrecedes($1.entry.sortKey.utf16)
             }
-            return $0.id.utf16.lexicographicallyPrecedes($1.id.utf16)
+            return $0.entry.id.utf16.lexicographicallyPrecedes($1.entry.id.utf16)
         }
+        entries = sortedEntries.map(\.entry)
+        strengthTokensByEntry = sortedEntries.map(\.strengthTokens)
+        formTokensByEntry = sortedEntries.map(\.formTokens)
     }
 
     /// Keep a bounded visible list while counting every matching candidate.
@@ -259,6 +782,50 @@ public struct CatalogueSearchIndex: Sendable {
         let query = Self.normalize(query)
         guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
         let limit = min(50, max(0, limit))
+        let lexicalAnalysis = Self.lexicalTokenAnalysis(query)
+        let structuredTokens = lexicalAnalysis.tokens
+        let letterAttachedNumberIndexes = lexicalAnalysis.letterAttachedNumberIndexes
+        var hasRecognizedStrength = false
+        var unsupportedStrengthNumberIndexes = Set<Int>()
+        for index in structuredTokens.indices {
+            guard structuredTokens[index].number != nil,
+                  index + 1 < structuredTokens.count,
+                  let nextWord = structuredTokens[index + 1].word else { continue }
+            if Self.isStrengthUnitWord(nextWord) {
+                hasRecognizedStrength = true
+            } else if !Self.isPharmaceuticalFormWord(nextWord), !Self.formConnectorWords.contains(nextWord) {
+                unsupportedStrengthNumberIndexes.insert(index)
+            }
+        }
+        let requiresStrength = hasRecognizedStrength || !unsupportedStrengthNumberIndexes.isEmpty
+        let formTokenIndexes = Self.formTokenIndexes(tokens: structuredTokens)
+        let formConstrainedTokenIndexes = formTokenIndexes.constrained
+        let formConnectorTokenIndexes = formTokenIndexes.connectors
+        guard query.split(separator: " ").count > 1 else {
+            // Exact codes and established single-term text hits keep priority;
+            // otherwise a compact numeric+unit query is an exact strength query.
+            let legacy = searchSingleTerm(query, filters: filters, limit: limit)
+            guard legacy.total == 0, requiresStrength else { return legacy }
+            let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens, requiresStrength: true,
+                                                  letterAttachedNumberIndexes: letterAttachedNumberIndexes,
+                                                  hasRecognizedStrength: hasRecognizedStrength,
+                                                  unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
+                                                  formConstrainedTokenIndexes: formConstrainedTokenIndexes,
+                                                  formConnectorTokenIndexes: formConnectorTokenIndexes)
+            return searchStructured(structuredQuery, filters: filters, limit: limit)
+        }
+        let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens,
+                                              requiresStrength: requiresStrength,
+                                              letterAttachedNumberIndexes: letterAttachedNumberIndexes,
+                                              hasRecognizedStrength: hasRecognizedStrength,
+                                              unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
+                                              formConstrainedTokenIndexes: formConstrainedTokenIndexes,
+                                              formConnectorTokenIndexes: formConnectorTokenIndexes)
+        return searchStructured(structuredQuery, filters: filters, limit: limit)
+    }
+
+    private func searchSingleTerm(_ query: String, filters: CatalogueSearchFilters,
+                                  limit: Int) -> CatalogueSearchResults {
         var buckets: [[CatalogueSearchMatch]] = [[], [], []]
         var unrankedMatches: [CatalogueSearchMatch] = []
         var total = 0
@@ -284,6 +851,102 @@ public struct CatalogueSearchIndex: Sendable {
             return CatalogueSearchResults(matches: unrankedMatches, total: total)
         }
         return CatalogueSearchResults(matches: Array(buckets.joined().prefix(limit)), total: total)
+    }
+
+    private func searchStructured(_ structuredQuery: StructuredQuery,
+                                  filters: CatalogueSearchFilters, limit: Int) -> CatalogueSearchResults {
+        let query = structuredQuery.text
+        let tokens = structuredQuery.tokens
+        let requiresStrength = structuredQuery.requiresStrength
+        let matchContext = StructuredMatchContext(
+            formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+            formConnectorTokenIndexes: structuredQuery.formConnectorTokenIndexes,
+            letterAttachedNumberIndexes: structuredQuery.letterAttachedNumberIndexes,
+            hasRecognizedStrength: structuredQuery.hasRecognizedStrength,
+            unsupportedStrengthNumberIndexes: structuredQuery.unsupportedStrengthNumberIndexes
+        )
+        var buckets: [[CatalogueSearchMatch]] = [[], [], []]
+        var total = 0
+        let hasFormConstraint = !structuredQuery.formConstrainedTokenIndexes.isEmpty
+        var cachedRange: Range<Int>?
+        var cachedRangeResidual = ""
+        var cachedRangeNameResidual = ""
+        var noStrengthResidual: String?
+        for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled {
+                return CatalogueSearchResults(matches: [], total: 0)
+            }
+            guard entry.matches(filters) else { continue }
+            var matched = false
+            var rank: CatalogueMatchRank?
+            let structured = entry.matchStructured(tokens: tokens, requiresStrength: requiresStrength,
+                                                   strengthTokens: strengthTokensByEntry[index],
+                                                   formTokens: formTokensByEntry[index],
+                                                   context: matchContext)
+            if structured.matched {
+                matched = true
+                // After exact rows fill the visible cap, later entries cannot affect ordering.
+                if buckets[CatalogueMatchRank.exact.rawValue].count < limit {
+                    let residual: String
+                    if let strengthRange = structured.strengthRange {
+                        if cachedRange != strengthRange {
+                            cachedRange = strengthRange
+                            cachedRangeResidual = Self.residualQuery(tokens: tokens, strengthRange: strengthRange,
+                                                                     formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+                                                                     includeStrength: false)
+                            cachedRangeNameResidual = Self.residualQuery(tokens: tokens, strengthRange: strengthRange,
+                                                                         formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+                                                                         includeStrength: true)
+                        }
+                        residual = cachedRangeResidual
+                    } else if hasFormConstraint {
+                        if noStrengthResidual == nil {
+                            noStrengthResidual = Self.residualQuery(tokens: tokens, strengthRange: nil,
+                                                                    formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+                                                                    includeStrength: false)
+                        }
+                        residual = noStrengthResidual ?? ""
+                    } else {
+                        residual = query
+                    }
+                    var bestRank = residual.isEmpty ? .partial : entry.rank(for: residual) ?? .partial
+                    if structured.strengthRange != nil {
+                        let nameResidual = cachedRangeNameResidual
+                        if nameResidual != residual,
+                           let nameRank = entry.rank(for: nameResidual),
+                           nameRank.rawValue < bestRank.rawValue {
+                            bestRank = nameRank
+                        }
+                    }
+                    rank = bestRank
+                }
+            } else if !requiresStrength, !hasFormConstraint {
+                rank = entry.rank(for: query)
+                matched = rank != nil
+            }
+            guard matched else { continue }
+            total += 1
+            if let rank, buckets[rank.rawValue].count < limit {
+                buckets[rank.rawValue].append(.init(productID: entry.id, commercialName: entry.name, rank: rank))
+            }
+        }
+        return CatalogueSearchResults(matches: Array(buckets.joined().prefix(limit)), total: total)
+    }
+
+    private static func residualQuery(tokens: [LexicalToken], strengthRange: Range<Int>?,
+                                      formConstrainedTokenIndexes: Set<Int>, includeStrength: Bool) -> String {
+        var residual: [String] = []
+        for (index, token) in tokens.enumerated() {
+            if !includeStrength, strengthRange?.contains(index) == true { continue }
+            if formConstrainedTokenIndexes.contains(index) { continue }
+            if case .symbol(let value) = token,
+               value == ".", index > 0,
+               formConstrainedTokenIndexes.contains(index - 1) {
+                continue
+            }
+            residual.append(token.residualText)
+        }
+        return residual.joined(separator: " ")
     }
 
     /// Same Romanian folding as the web contract. Never use as display text.

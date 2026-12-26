@@ -341,6 +341,8 @@ final class NativeReferenceState {
             snapshot = NativeCatalogueSnapshot.testTwins
         } else if ProcessInfo.processInfo.environment["INTERMED_TEST_FILTER_SCALE_CATALOGUE"] == "1" {
             snapshot = NativeCatalogueSnapshot.filterScale
+        } else if ProcessInfo.processInfo.environment["INTERMED_TEST_PRESENTATION_CATALOGUE"] == "1" {
+            snapshot = NativeCatalogueSnapshot.presentationDemo
         } else {
             snapshot = NativeCatalogueSnapshot.demo
         }
@@ -609,6 +611,35 @@ struct NativeCatalogueSnapshot: Sendable {
                            manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS")
         ]
     )
+
+    static let presentationDemo: NativeCatalogueSnapshot? = {
+        func product(id: String, name: String = "Fictionalmos 500 mg", ingredient: String = "AMOXICILLINUM",
+                     strength: String, form: String, cim: String, pack: String) -> NativeMedicine {
+            var product = NativeMedicine(id: id, name: name, ingredient: ingredient,
+                                         strength: strength, form: form, cim: cim, atc: nil,
+                                         manufacturer: "Producător fictiv de prezentare")
+            product.fieldState = ["pack": .present(pack), "cim": .present(cim)]
+            return product
+        }
+        return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv prezentări", medicines: [
+            product(id: "demo-presentation-pack-10", strength: "500mg", form: "COMPR. FILM.",
+                    cim: "FICT-CIM-P010", pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            product(id: "demo-presentation-pack-20", strength: "500mg", form: "COMPR. FILM.",
+                    cim: "FICT-CIM-P020", pack: "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film."),
+            product(id: "demo-presentation-capsule", name: "Fictionalcilin ATB 500 mg",
+                    strength: "500mg", form: "CAPS.", cim: "FICT-CIM-P500",
+                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 12 caps."),
+            product(id: "demo-presentation-strength-250", name: "Fictionalmos 250 mg",
+                    strength: "250mg", form: "COMPR. FILM.", cim: "FICT-CIM-P250",
+                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            product(id: "demo-presentation-release-prolonged", name: "Eliberomos 500 mg",
+                    ingredient: "ELIBERINUM", strength: "500mg", form: "COMPR. CU ELIB. PREL.",
+                    cim: "FICT-CIM-PREL", pack: "Cutie fictivă x 10 compr. cu elib. prel."),
+            product(id: "demo-presentation-release-modified", name: "Eliberomos Modificat 500 mg",
+                    ingredient: "ELIBERINUM", strength: "500mg", form: "COMPR. CU ELIB. MODIF.",
+                    cim: "FICT-CIM-MODIF", pack: "Cutie fictivă x 10 compr. cu elib. modif.")
+        ])
+    }()
 
     static let demo = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines: [
         NativeMedicine(id: "demo-fictivol-50", name: "Fictivol 50", ingredient: "Fictivolină",
