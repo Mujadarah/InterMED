@@ -613,9 +613,9 @@ struct NativeCatalogueSnapshot: Sendable {
     )
 
     static let presentationDemo: NativeCatalogueSnapshot? = {
-        func product(id: String, name: String = "Fictionalmos 500 mg", strength: String,
-                     form: String, cim: String, pack: String) -> NativeMedicine {
-            var product = NativeMedicine(id: id, name: name, ingredient: "AMOXICILLINUM",
+        func product(id: String, name: String = "Fictionalmos 500 mg", ingredient: String = "AMOXICILLINUM",
+                     strength: String, form: String, cim: String, pack: String) -> NativeMedicine {
+            var product = NativeMedicine(id: id, name: name, ingredient: ingredient,
                                          strength: strength, form: form, cim: cim, atc: nil,
                                          manufacturer: "Producător fictiv de prezentare")
             product.fieldState = ["pack": .present(pack), "cim": .present(cim)]
@@ -631,7 +631,13 @@ struct NativeCatalogueSnapshot: Sendable {
                     pack: "Cutie fictivă cu 1 blist. PVC/Al x 12 caps."),
             product(id: "demo-presentation-strength-250", name: "Fictionalmos 250 mg",
                     strength: "250mg", form: "COMPR. FILM.", cim: "FICT-CIM-P250",
-                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film.")
+                    pack: "Cutie fictivă cu 1 blist. PVC/Al x 10 compr. film."),
+            product(id: "demo-presentation-release-prolonged", name: "Eliberomos 500 mg",
+                    ingredient: "ELIBERINUM", strength: "500mg", form: "COMPR. CU ELIB. PREL.",
+                    cim: "FICT-CIM-PREL", pack: "Cutie fictivă x 10 compr. cu elib. prel."),
+            product(id: "demo-presentation-release-modified", name: "Eliberomos Modificat 500 mg",
+                    ingredient: "ELIBERINUM", strength: "500mg", form: "COMPR. CU ELIB. MODIF.",
+                    cim: "FICT-CIM-MODIF", pack: "Cutie fictivă x 10 compr. cu elib. modif.")
         ])
     }()
 

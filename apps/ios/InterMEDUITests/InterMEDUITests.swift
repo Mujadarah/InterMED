@@ -452,6 +452,30 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompletePresentationSearchMatchesConnectorFormPhraseInMainField() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PRESENTATION_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("eliberinum 500mg comprimate cu elib prel")
+
+        XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
+        let prolonged = app.buttons["catalogue-product-demo-presentation-release-prolonged"]
+        XCTAssertTrue(prolonged.waitForExistence(timeout: 5))
+        XCTAssertTrue(prolonged.label.contains("COMPR. CU ELIB. PREL."), prolonged.label)
+        XCTAssertTrue(prolonged.label.contains("FICT-CIM-PREL"), prolonged.label)
+        XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-release-modified"].exists)
+    }
+
+    @MainActor
     func testCompletePresentationSearchBackPreservesContextAtAccessibilityXXXL() {
         continueAfterFailure = false
         let app = XCUIApplication()

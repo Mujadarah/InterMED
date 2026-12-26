@@ -423,6 +423,57 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("testina comprimate eliberare prelungita").total, 0)
     }
 
+    func testConnectorInsideAContiguousFormPhraseMustMatchTheActualFormPhrase() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "prolonged", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR. CU ELIB. PREL."),
+            presentation(id: "modified", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR. CU ELIB. MODIF."),
+            presentation(id: "plain", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR."),
+            presentation(id: "injectable-prep", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "CONC. PT. SOL. INJ."),
+            presentation(id: "inhalation", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "SOL. DE INHALAT PRIN NEBULIZ.")
+        ])
+
+        XCTAssertEqual(index.search("testina comprimate cu elib prel").matches.map(\.productID), ["prolonged"])
+        XCTAssertEqual(index.search("testina compr. cu elib. prel.").matches.map(\.productID), ["prolonged"])
+        XCTAssertEqual(index.search("testina comprimate cu elib modif").matches.map(\.productID), ["modified"])
+        XCTAssertEqual(index.search("testina comprimate de elib prel").total, 0)
+        XCTAssertEqual(index.search("testina comprimate cu prel").total, 0)
+        XCTAssertEqual(index.search("testina comprimate cu elib prel eliberare").total, 0)
+        XCTAssertEqual(index.search("testina comprimate elib prel").matches.map(\.productID), ["prolonged"])
+        XCTAssertEqual(index.search("testina conc pt sol inj").matches.map(\.productID), ["injectable-prep"])
+        XCTAssertEqual(index.search("testina conc in sol inj").total, 0)
+        XCTAssertEqual(index.search("testina conc pt inj").total, 0)
+        XCTAssertEqual(index.search("testina conc sol inj").matches.map(\.productID), ["injectable-prep"])
+        XCTAssertEqual(index.search("testina sol de inhalat").matches.map(\.productID), ["inhalation"])
+        XCTAssertEqual(index.search("testina sol de inhalat prin nebuliz").matches.map(\.productID), ["inhalation"])
+        XCTAssertEqual(index.search("testina sol cu inhalat prin nebuliz").total, 0)
+        XCTAssertEqual(index.search("testina sol de nebuliz").total, 0)
+
+        let unsupportedConnector = try CatalogueSearchIndex([
+            presentation(id: "unsupported-connector", name: "Fictiv", ingredient: "Testină",
+                         strength: nil, form: "COMPR. SUB ELIB. PREL.")
+        ])
+        XCTAssertEqual(unsupportedConnector.search("testina comprimate sub elib prel").total, 0)
+    }
+
+    func testStandaloneConnectorsInExactNamesDoNotBecomeFormConstraints() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "cu-name", name: "Produs cu test", ingredient: "Testină",
+                         strength: nil, form: "CAPS."),
+            presentation(id: "de-name", name: "Produs de test", ingredient: "Testină",
+                         strength: nil, form: "CAPS.")
+        ])
+
+        XCTAssertEqual(index.search("produs cu test").matches.map(\.productID), ["cu-name"])
+        XCTAssertEqual(index.search("produs cu test").matches.map(\.rank), [.exact])
+        XCTAssertEqual(index.search("produs de test").matches.map(\.productID), ["de-name"])
+        XCTAssertEqual(index.search("produs de test").matches.map(\.rank), [.exact])
+    }
+
     func testIdenticalOfficialShapedPresentationsKeepDistinctExactCIMs() throws {
         let index = try CatalogueSearchIndex([
             presentation(id: "pack-100", name: "Fictionalcilin ATB 500 mg", ingredient: "AMOXICILLINUM",

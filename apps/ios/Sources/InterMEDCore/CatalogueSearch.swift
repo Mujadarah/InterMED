@@ -239,7 +239,14 @@ public struct CatalogueSearchIndex: Sendable {
     }
 
     private static let formConnectorWords: Set<String> = [
-        "a", "al", "ale", "cu", "de", "din", "in", "la", "pe", "pentru", "pt", "si", "sau", "sub"
+        "a", "al", "ale", "cu", "de", "din", "in", "la", "pe", "pentru", "prin", "pt", "si", "sau", "sub"
+    ]
+
+    // Connector spellings attested inside the public ANMDMR Nomenclator's raw
+    // pharmaceutical-form values. They are contextual form tokens only when
+    // bounded by recognized form terms; elsewhere they remain ordinary text.
+    private static let attestedFormConnectorWords: Set<String> = [
+        "cu", "de", "in", "pentru", "prin", "pt", "sau", "si"
     ]
 
     // Bounded lexical semantics, not a catalogue-dependent vocabulary. Full terms are
@@ -304,7 +311,8 @@ public struct CatalogueSearchIndex: Sendable {
         isVerifiedFormWord(word) || pharmaceuticalFormWords.contains(word)
     }
 
-    private static func formConstrainedTokenIndexes(tokens: [LexicalToken]) -> Set<Int> {
+    private static func formTokenIndexes(tokens: [LexicalToken])
+        -> (constrained: Set<Int>, connectors: Set<Int>) {
         var constrained = Set<Int>()
         for (index, token) in tokens.enumerated() {
             if token.word.map(isPharmaceuticalFormWord) == true { constrained.insert(index) }
@@ -321,7 +329,48 @@ public struct CatalogueSearchIndex: Sendable {
                 }
             }
         }
-        return constrained
+
+        func adjacentFormWordIndex(before index: Int) -> Int? {
+            var position = index - 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position -= 1
+                    continue
+                }
+                guard tokens[position].word != nil else { return nil }
+                return position
+            }
+            return nil
+        }
+
+        func adjacentFormWordIndex(after index: Int) -> Int? {
+            var position = index + 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position += 1
+                    continue
+                }
+                guard tokens[position].word != nil else { return nil }
+                return position
+            }
+            return nil
+        }
+
+        var connectors = Set<Int>()
+        for (index, token) in tokens.enumerated() {
+            guard let word = token.word, attestedFormConnectorWords.contains(word) else { continue }
+            let boundedByFormWords: Bool
+            if let before = adjacentFormWordIndex(before: index),
+               let after = adjacentFormWordIndex(after: index) {
+                boundedByFormWords = constrained.contains(before) && constrained.contains(after)
+            } else {
+                boundedByFormWords = false
+            }
+            guard constrained.contains(index) || boundedByFormWords else { continue }
+            constrained.insert(index)
+            connectors.insert(index)
+        }
+        return (constrained, connectors)
     }
 
     private static func isStrengthUnitWord(_ word: String) -> Bool {
@@ -335,6 +384,7 @@ public struct CatalogueSearchIndex: Sendable {
 
     private struct StructuredMatchContext: Sendable {
         let formConstrainedTokenIndexes: Set<Int>
+        let formConnectorTokenIndexes: Set<Int>
         let letterAttachedNumberIndexes: Set<Int>
         let hasRecognizedStrength: Bool
         let unsupportedStrengthNumberIndexes: Set<Int>
@@ -348,6 +398,7 @@ public struct CatalogueSearchIndex: Sendable {
         let hasRecognizedStrength: Bool
         let unsupportedStrengthNumberIndexes: Set<Int>
         let formConstrainedTokenIndexes: Set<Int>
+        let formConnectorTokenIndexes: Set<Int>
     }
 
     private struct Entry: Sendable {
@@ -422,7 +473,10 @@ public struct CatalogueSearchIndex: Sendable {
                         return (false, nil)
                     }
                 case .word(let value):
-                    if CatalogueSearchIndex.isVerifiedFormWord(value) {
+                    if context.formConnectorTokenIndexes.contains(index) {
+                        guard formConnectorMatches(index, tokens: tokens, formTokens: formTokens,
+                                                   context: context) else { return (false, nil) }
+                    } else if CatalogueSearchIndex.isVerifiedFormWord(value) {
                         guard formContainsVerifiedGroup(value, in: formTokens) else { return (false, nil) }
                     } else if context.formConstrainedTokenIndexes.contains(index) {
                         guard formContainsExact(value, in: formTokens) else { return (false, nil) }
@@ -444,6 +498,75 @@ public struct CatalogueSearchIndex: Sendable {
             guard let group = CatalogueSearchIndex.verifiedFormGroup(for: needle) else { return false }
             return formTokens.contains { token in
                 token.word.map { group.contains($0) } == true
+            }
+        }
+
+        private func formConnectorMatches(_ connectorIndex: Int, tokens: [LexicalToken],
+                                          formTokens: [LexicalToken], context: StructuredMatchContext) -> Bool {
+            var phraseIndexes = [connectorIndex]
+            var position = connectorIndex - 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position -= 1
+                    continue
+                }
+                guard context.formConstrainedTokenIndexes.contains(position),
+                      tokens[position].word != nil else { break }
+                phraseIndexes.insert(position, at: 0)
+                position -= 1
+            }
+            position = connectorIndex + 1
+            while tokens.indices.contains(position) {
+                if case .symbol(let value) = tokens[position], value == "." {
+                    position += 1
+                    continue
+                }
+                guard context.formConstrainedTokenIndexes.contains(position),
+                      tokens[position].word != nil else { break }
+                phraseIndexes.append(position)
+                position += 1
+            }
+            let phrase = phraseIndexes.compactMap { tokens[$0].word }
+            guard phrase.count == phraseIndexes.count,
+                  formContainsContiguousPhrase(phrase, in: formTokens) else { return false }
+            return true
+        }
+
+        private func formContainsContiguousPhrase(_ phrase: [String], in formTokens: [LexicalToken]) -> Bool {
+            guard !phrase.isEmpty else { return false }
+            var sequences: [[String]] = []
+            var current: [String] = []
+            func flushCurrent() {
+                if !current.isEmpty { sequences.append(current) }
+                current = []
+            }
+            for token in formTokens {
+                switch token {
+                case .word(let value), .number(let value):
+                    current.append(value)
+                case .symbol(let value) where value == ".":
+                    continue
+                default:
+                    flushCurrent()
+                }
+            }
+            flushCurrent()
+
+            func equivalent(_ queryWord: String, _ sourceWord: String) -> Bool {
+                if queryWord == sourceWord { return true }
+                guard let group = CatalogueSearchIndex.verifiedFormGroup(for: queryWord) else { return false }
+                return group.contains(sourceWord)
+            }
+
+            return sequences.contains { sequence in
+                guard sequence.count >= phrase.count else { return false }
+                for start in 0...(sequence.count - phrase.count) {
+                    let matches = phrase.enumerated().allSatisfy { offset, word in
+                        equivalent(word, sequence[start + offset])
+                    }
+                    if matches { return true }
+                }
+                return false
             }
         }
 
@@ -675,7 +798,9 @@ public struct CatalogueSearchIndex: Sendable {
             }
         }
         let requiresStrength = hasRecognizedStrength || !unsupportedStrengthNumberIndexes.isEmpty
-        let formConstrainedTokenIndexes = Self.formConstrainedTokenIndexes(tokens: structuredTokens)
+        let formTokenIndexes = Self.formTokenIndexes(tokens: structuredTokens)
+        let formConstrainedTokenIndexes = formTokenIndexes.constrained
+        let formConnectorTokenIndexes = formTokenIndexes.connectors
         guard query.split(separator: " ").count > 1 else {
             // Exact codes and established single-term text hits keep priority;
             // otherwise a compact numeric+unit query is an exact strength query.
@@ -685,7 +810,8 @@ public struct CatalogueSearchIndex: Sendable {
                                                   letterAttachedNumberIndexes: letterAttachedNumberIndexes,
                                                   hasRecognizedStrength: hasRecognizedStrength,
                                                   unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                                  formConstrainedTokenIndexes: formConstrainedTokenIndexes)
+                                                  formConstrainedTokenIndexes: formConstrainedTokenIndexes,
+                                                  formConnectorTokenIndexes: formConnectorTokenIndexes)
             return searchStructured(structuredQuery, filters: filters, limit: limit)
         }
         let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens,
@@ -693,7 +819,8 @@ public struct CatalogueSearchIndex: Sendable {
                                               letterAttachedNumberIndexes: letterAttachedNumberIndexes,
                                               hasRecognizedStrength: hasRecognizedStrength,
                                               unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                              formConstrainedTokenIndexes: formConstrainedTokenIndexes)
+                                              formConstrainedTokenIndexes: formConstrainedTokenIndexes,
+                                              formConnectorTokenIndexes: formConnectorTokenIndexes)
         return searchStructured(structuredQuery, filters: filters, limit: limit)
     }
 
@@ -733,6 +860,7 @@ public struct CatalogueSearchIndex: Sendable {
         let requiresStrength = structuredQuery.requiresStrength
         let matchContext = StructuredMatchContext(
             formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+            formConnectorTokenIndexes: structuredQuery.formConnectorTokenIndexes,
             letterAttachedNumberIndexes: structuredQuery.letterAttachedNumberIndexes,
             hasRecognizedStrength: structuredQuery.hasRecognizedStrength,
             unsupportedStrengthNumberIndexes: structuredQuery.unsupportedStrengthNumberIndexes
