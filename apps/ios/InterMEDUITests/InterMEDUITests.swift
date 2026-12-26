@@ -1103,18 +1103,37 @@ final class InterMEDUITests: XCTestCase {
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
-        let count = app.staticTexts["Rezultate (1)"]
-        for _ in 0..<4 where !count.exists && !selected.isHittable { app.collectionViews.firstMatch.swipeUp() }
-        XCTAssertTrue(count.waitForExistence(timeout: 5))
-
-        func assertFilteredSelection() {
+        func assertFilteredSelection(checkCount: Bool) {
+            let catalog = app.tabBars.buttons["Catalog"]
+            XCTAssertTrue(catalog.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(search.waitForExistence(timeout: 5))
             XCTAssertEqual(search.value as? String, "sirex")
             let summary = app.staticTexts["catalogue-filter-summary"]
             XCTAssertTrue(summary.waitForExistence(timeout: 5))
             XCTAssertTrue(summary.label.contains("Concentrație: " + strength), summary.label)
             XCTAssertTrue(summary.label.contains("Formă farmaceutică: " + form), summary.label)
-            for _ in 0..<4 where !selected.isHittable { app.collectionViews.firstMatch.swipeUp() }
+
+            // At XXXL the full collection swipe switched to Favorite. Drag only
+            // through the exposed list between the fixed summary and tab bar.
+            func scrollTowardResults() {
+                let list = app.collectionViews.firstMatch.frame
+                let top = max(list.minY, summary.frame.maxY)
+                let bottom = min(list.maxY, app.tabBars.firstMatch.frame.minY)
+                guard bottom > top else { return XCTFail("No exposed catalogue list below the filters") }
+                let inset = (bottom - top) * 0.15
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                let start = origin.withOffset(CGVector(dx: list.midX, dy: bottom - inset))
+                let end = origin.withOffset(CGVector(dx: list.midX, dy: top + inset))
+                start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+                XCTAssertTrue(catalog.isSelected, "Scrolling the results left Catalog")
+            }
+
+            if checkCount {
+                let count = app.staticTexts["Rezultate (1)"]
+                for _ in 0..<6 where !count.exists { scrollTowardResults() }
+                XCTAssertTrue(count.waitForExistence(timeout: 5))
+            }
+            for _ in 0..<4 where !selected.exists || !selected.isHittable { scrollTowardResults() }
             XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
             XCTAssertFalse(sibling.exists)
             for field in ["Șirex 40", strength, form, "FICT-CIM-003"] {
@@ -1122,7 +1141,7 @@ final class InterMEDUITests: XCTestCase {
             }
         }
 
-        assertFilteredSelection()
+        assertFilteredSelection(checkCount: true)
         selected.tap()
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Șirex 40")
@@ -1138,7 +1157,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
         XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
         back.tap()
-        assertFilteredSelection()
+        assertFilteredSelection(checkCount: false)
 
         // The demo closes on relaunch. The exact saved ID must survive independently.
         app.terminate()
