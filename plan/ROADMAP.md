@@ -1,5 +1,22 @@
 # InterMED roadmap
 
+## Wave 1 priorities
+
+| Priority | Work |
+| --- | --- |
+| P0 | Address safety or identity errors, data corruption, security issues and reproducible failures first. |
+| P1 | Correct documentation, verify exact product and RCP lookup, trace source and evidence provenance, and verify offline behavior on device. |
+| P2 | Plan a versioned identity and evidence graph, change history, deterministic coverage, review queues, signed dataset distribution assessment and synthetic workflow evaluation. |
+| P3 | Expand only within explicitly approved scopes. |
+| P4 | Retain the longer-term capabilities below. |
+
+1. Romanian alias mapping and RCP extraction merged in #233. Preserve the [local evidence pilot and its gates](../docs/RCP_INTERACTION_EVIDENCE_PILOT.md). Clinical activation remains blocked.
+2. Align documentation with the merged implementation and the [six live Stitch objectives](STITCH.md) verified on 25 December.
+3. Seek separate approval for narrow Cockcroft–Gault wording and Swift/TypeScript parity checks, then targeted accessibility gaps. Preserve formula behavior.
+4. Only after explicit approval of the exact private build and scope, run [Wave 1 M1 signed iPhone acceptance](NATIVE_IOS_TESTING.md). M1 here is a device checkpoint within the existing roadmap.
+
+Mediately is the primary Romanian UX benchmark only. Do not copy protected content. Future international expansion needs jurisdiction-specific identity, language, rights and evidence review. Planned medication intelligence includes drug–drug, drug–food and drug–disease interactions, therapeutic duplication, renal and hepatic considerations, pregnancy and breastfeeding, pediatric and geriatric use, pharmacogenomics, medication reconciliation and perioperative monitoring. Preserve calculators and scores, clinical pathways, evidence-grounded AI, privacy-preserving patient workspaces and interoperability under the gates below.
+
 ## Ordering and release boundaries
 
 The medication/reference and interaction iOS app comes first. No patient notebook, OCR or AI prerequisite is allowed to delay that foundation. All phases remain subject to clinical safety, rights, privacy/security and intended-use review.
@@ -27,7 +44,7 @@ Milestones 1–10 build the medication/interaction core sequentially. Applicable
 
 Use SwiftUI, a local Swift package, XCTest, simulator checks and native accessibility. Verify offline startup and safe-area layout.
 
-Keep Appwrite environments and least-privilege Functions, database and Storage separate from the native client. Do not require an account.
+Keep Appwrite environments and least-privilege Functions, database and Storage separate from the native client. The local shell can open signed out. Private lookup requires an authorized account and a valid grant for the exact generation.
 
 ## Phase 1 — Romanian medication reference
 
@@ -47,9 +64,9 @@ Modular versioned framework; formula-specific validation for selected BMI/BSA/Cr
 
 ## MVP hardening and staged evaluation
 
-Test offline/install/update/eviction/rollback, real iPhone/iPad Safari, Windows Chrome/Edge, Android Chrome and desktop macOS/Linux, accessibility, secure headers/permissions/secrets, source rights, clinical provenance and incident/recovery procedures.
+Test native install, offline reopen, updates, eviction, rollback and accessibility on a signed physical iPhone. Check permissions, secrets, source rights, clinical provenance and incident recovery. Windows and Ubuntu checks cover data tooling.
 
-Use synthetic-data internal clinician evaluation first. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is an iOS pilot; real clinical use needs applicable validation/intended-use approval.
+Propose a controlled internal review with consenting clinicians using synthetic tasks only. Record wrong selections, missing information and workflow friction. No recruitment or patient information is authorized. Preserve the earlier staged pilot concept (approximately 5–10 internal then 20–30 external clinician testers if approved), with usability, false-alert/coverage feedback and clinical-content governance. This is an iOS pilot; real clinical use needs applicable validation/intended-use approval.
 
 ## Phase 4 — Clinician workspace
 

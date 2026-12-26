@@ -6,6 +6,10 @@ Drug-interaction checking is first-class MVP scope, but the provider is not sele
 
 A mock provider supports development, not clinical use. Without an approved source, show the feature unavailable or an explicitly nonclinical demo; do not describe that as a complete medication-and-interaction MVP. Offline checking is available only for licensed downloaded interaction records.
 
+Normal launches expose no interaction preview. Synthetic preview requires Debug with `INTERMED_TEST_ENABLE_FIXTURES=1`. Clinical evidence remains unapproved and disabled.
+
+For future provider-neutral review, distinguish product-specific RCP §4.5 evidence, candidate PIDB pair records and EMA identity references. Preserve each source version, scope, qualifications and rights decision independently. Queue ambiguous mappings, contradictions and superseded evidence for review. Identity resolution alone establishes no evaluated pair coverage. Even an explicit negative evaluation applies only within its documented scope and never establishes safety.
+
 ## Domain interface
 
 DrugInteractionProvider receives resolved canonical ingredient IDs and context supported by its contract. It returns source records plus evaluation metadata: provider/source version, evaluated ingredient/pair coverage, excluded/unresolved input, retrieval time, offline availability and status.

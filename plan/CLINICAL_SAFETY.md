@@ -123,6 +123,8 @@ Every released formula needs a named primary source, explicit version, units, in
 
 Rounding and classification rules are calculator-specific and must be documented and tested for each version. Apply classification thresholds to unrounded values unless the validated source methodology for that formula or classification explicitly requires otherwise; record any such exception per formula version. Never reuse display-rounded values in calculations. Any formula-prescribed intermediate rounding is a separate, explicitly sourced rule, not display rounding.
 
+In the Swift and TypeScript development implementations, Cockcroft–Gault uses the supplied weight after unit conversion. Actual, ideal and adjusted describe which weight the user entered. Changing only that selection yields the same result. Neither implementation derives an ideal or adjusted weight. Wording and parity review require separate scope. Passing vectors cannot confer clinical approval.
+
 ## Clinical content governance
 
 Owner directives (2026-10-12): clinical components are approved only through explicit approval by the owner (the project clinical reviewer) for each component and version, supported by documented references, reproducible tests and version tracking. Clinically relevant behaviour changes require a new version and revalidation; approval does not carry over from a previous version.
@@ -138,7 +140,7 @@ Each rule/content change should include:
 
 ## Data/privacy
 
-Medication MVP collects no patient data and works without identity or an account. Favorites/recent searches remain local; avoid identity-linked medication analytics and query logs.
+The medication MVP collects no patient data. Private catalogue authentication identifies the authorized tester and grants no patient workspace or sync access. Favorites/recent searches remain local; avoid identity-linked medication analytics and query logs.
 
 When identifiers are entered, treat them as highly sensitive. Avoid sending raw identifiable data to cloud AI services by default.
 

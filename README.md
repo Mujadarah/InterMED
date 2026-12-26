@@ -2,7 +2,9 @@
 
 InterMED is an offline-first Romanian medication reference for clinicians. The sole application is native iOS, built with Swift and SwiftUI. Open [the Xcode project](apps/ios/InterMED.xcodeproj) and follow the [build instructions](apps/ios/README.md).
 
-**Development only.** The app offers a fictional catalogue. A valid grant is required before accessing a real catalogue. Development calculators and interaction previews have separate clinical approval gates and are excluded from Release.
+**Private evaluation only.** Normal launches offer neither a fictional catalogue nor an interaction preview. Both require Debug with `INTERMED_TEST_ENABLE_FIXTURES=1`. Development calculators are Debug-only. Clinical use remains unapproved.
+
+The private Shell Test requires email-code sign-in and a separate grant for one exact identity-only catalogue generation. A verified download supports local lookup while authorization remains valid. External RCP links require connectivity.
 
 ## Project map
 
