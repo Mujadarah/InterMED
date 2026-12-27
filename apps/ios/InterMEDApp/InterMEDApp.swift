@@ -1025,12 +1025,12 @@ private struct InterMEDHome: View {
         reference: CatalogueRowReferences.Label?,
         availability: NativeFavoriteAvailability
     ) -> String {
-        if favorite.commercialName.isEmpty {
-            let fallback = favorite.productID.split(separator: "\u{1f}").last.map(String.init)
-            return "Elimină medicamentul din backup, identitate de backup "
-                + (fallback ?? "indisponibilă")
-        }
         guard availability == .available, let medicine else {
+            if favorite.commercialName.isEmpty {
+                let fallback = favorite.productID.split(separator: "\u{1f}").last.map(String.init)
+                return "Elimină medicamentul din backup, identitate de backup "
+                    + (fallback ?? "indisponibilă")
+            }
             let state: String
             switch availability {
             case .removed: state = "marcat ca eliminat în catalogul local"
@@ -1048,10 +1048,13 @@ private struct InterMEDHome: View {
         if let cim = nonEmpty(medicine.cim) { parts.append("CIM " + cim) }
         if let source = reference?.source {
             parts.append("Referință sursă " + source)
-        } else if let exact = reference?.exact {
+        }
+        if let exact = reference?.exact {
             parts.append("ID produs " + exact)
-        } else if medicine.fieldState["pack"]?.value == nil, medicine.cim == nil,
-                  let record = nonEmpty(medicine.sourceRecord) {
+        }
+        if reference?.source == nil, reference?.exact == nil,
+           medicine.fieldState["pack"]?.value == nil, medicine.cim == nil,
+           let record = nonEmpty(medicine.sourceRecord) {
             parts.append("Referință sursă " + record)
         }
         return "Elimină din Favorite: " + parts.joined(separator: ", ")

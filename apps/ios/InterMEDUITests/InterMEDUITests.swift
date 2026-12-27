@@ -1476,18 +1476,22 @@ final class InterMEDUITests: XCTestCase {
         continueAfterFailure = false
         let date = "2026-01-02T12:00:00.000Z"
         let productID = "mp\u{1f}fictional\u{1f}backup-favorite"
+        let recoveryProductID = "mp\u{1f}fictional\u{1f}cache-recovery"
         let row: [String: Any] = [
             "productId": productID, "createdAt": date,
             "lastKnownDisplayName": "Do not import this display name",
             "lastKnownDatasetVersionId": NSNull(), "status": "available"
         ]
+        var recoveryRow = row
+        recoveryRow["productId"] = recoveryProductID
         let data = try JSONSerialization.data(withJSONObject: [
             "format": "intermed-preferences", "version": 1, "exportedAt": date,
-            "favorites": [row, row], "recentSearches": [["query": "Do not import this search"]]
+            "favorites": [row, row, recoveryRow], "recentSearches": [["query": "Do not import this search"]]
         ])
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = data.base64EncodedString()
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]
@@ -1498,6 +1502,9 @@ final class InterMEDUITests: XCTestCase {
         let confirm = app.buttons["confirm-favorites-restore"]
         let empty = app.staticTexts["Niciun favorit"]
         let restored = app.descendants(matching: .any)["favorite-" + productID].firstMatch
+        let restoredRecovery = app.descendants(matching: .any)["favorite-" + recoveryProductID].firstMatch
+        let catalogueSearch = app.textFields["catalogue-search"]
+        XCTAssertTrue(catalogueSearch.wait(for: \.isHittable, toEqual: true, timeout: 10))
         for shouldConfirm in [false, true] {
             settings.tap()
             for _ in 0..<4 where !open.isHittable { app.swipeUp() }
@@ -1525,7 +1532,7 @@ final class InterMEDUITests: XCTestCase {
                 let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
                 for _ in 0..<3 where !result.isHittable { app.swipeUp() }
                 XCTAssertTrue(result.exists)
-                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 2"), result.label)
             }
             XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
                           "Favorites must be tappable after dismissing the restore sheet.")
@@ -1539,6 +1546,16 @@ final class InterMEDUITests: XCTestCase {
                 XCTAssertTrue(removeBackup.label.contains("Elimină medicamentul din backup"), removeBackup.label)
                 XCTAssertTrue(removeBackup.label.contains("backup-favorite"), removeBackup.label)
                 XCTAssertFalse(removeBackup.label.contains("Do not import this display name"), removeBackup.label)
+
+                XCTAssertTrue(restoredRecovery.waitForExistence(timeout: 5))
+                XCTAssertTrue(restoredRecovery.label.contains("Fictivol Recovery"), restoredRecovery.label)
+                XCTAssertFalse(restoredRecovery.label.contains("Medicament din backup"), restoredRecovery.label)
+                let removeRecovery = app.buttons["remove-favorite-" + recoveryProductID]
+                XCTAssertTrue(removeRecovery.waitForExistence(timeout: 5))
+                for expected in ["Fictivol Recovery", "10 mg/5 ml", "Sirop fictiv de recuperare"] {
+                    XCTAssertTrue(removeRecovery.label.contains(expected), removeRecovery.label)
+                }
+                XCTAssertFalse(removeRecovery.label.contains("medicamentul din backup"), removeRecovery.label)
             } else {
                 XCTAssertTrue(empty.waitForExistence(timeout: 5))
                 XCTAssertFalse(restored.exists)
