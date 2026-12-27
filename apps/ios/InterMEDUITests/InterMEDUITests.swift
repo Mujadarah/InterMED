@@ -389,13 +389,14 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
         search.tap()
         let query = "amoxicilina 500mg comprimate"
-        search.typeText(query)
+        search.typeText(query + "\n")
 
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
         let pack10 = app.buttons["catalogue-product-demo-presentation-pack-10"]
         let pack20 = app.buttons["catalogue-product-demo-presentation-pack-20"]
         XCTAssertTrue(pack10.waitForExistence(timeout: 5))
         XCTAssertTrue(pack20.waitForExistence(timeout: 5))
+        attachRecoveryScreenshot(app, name: "presentation-search-results-standard")
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-strength-250"].exists)
         for (row, cim, pack) in [
@@ -411,9 +412,19 @@ final class InterMEDUITests: XCTestCase {
         let title = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Fictionalmos 500 mg")
+        attachRecoveryScreenshot(app, name: "presentation-detail-identity-standard")
+        let detailStrength = app.descendants(matching: .any)["medication-detail-strength"].firstMatch
+        let detailForm = app.descendants(matching: .any)["medication-detail-form"].firstMatch
+        XCTAssertTrue(detailStrength.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailStrength.label.contains("500mg"), detailStrength.label)
+        XCTAssertTrue(detailForm.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailForm.label.contains("COMPR. FILM."), detailForm.label)
         let copyCIM = app.buttons["copy-medication-cim"]
-        for _ in 0..<6 where !copyCIM.exists { app.swipeUp() }
+        for _ in 0..<6 where !copyCIM.isHittable { app.swipeUp() }
         XCTAssertTrue(copyCIM.waitForExistence(timeout: 5))
+        XCTAssertTrue(copyCIM.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        attachRecoveryScreenshot(app, name: "presentation-detail-documents-standard")
+        XCTAssertGreaterThanOrEqual(copyCIM.frame.height, 44)
         XCTAssertTrue(copyCIM.label.contains("FICT-CIM-P020"), copyCIM.label)
         let packDetail = app.staticTexts.containing(
             NSPredicate(format: "label CONTAINS %@", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.")
@@ -442,6 +453,13 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(saved20.waitForExistence(timeout: 5))
         XCTAssertTrue(saved20.label.contains("FICT-CIM-P020"), saved20.label)
         XCTAssertFalse(app.descendants(matching: .any)["favorite-demo-presentation-pack-10"].firstMatch.exists)
+        let remove20 = app.buttons["remove-favorite-demo-presentation-pack-20"]
+        XCTAssertTrue(remove20.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThanOrEqual(remove20.frame.height, 44)
+        for expected in ["500mg", "COMPR. FILM.", "Cutie fictivă cu 1 blist. PVC/Al x 20 compr. film.", "FICT-CIM-P020"] {
+            XCTAssertTrue(remove20.label.contains(expected), remove20.label)
+        }
+        XCTAssertFalse(remove20.label.contains("FICT-CIM-P010"), remove20.label)
 
         app.terminate()
         app.launch()
@@ -476,6 +494,28 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompletePresentationSearchIsDiscoverableInEmptyCatalogueState() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PRESENTATION_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        attachRecoveryScreenshot(app, name: "presentation-search-empty-help-standard")
+        XCTAssertEqual(search.placeholderValue as? String, "Denumire, DCI, concentrație, formă, CIM")
+        let help = app.descendants(matching: .any)["catalogue-search-help"].firstMatch
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        XCTAssertTrue(help.label.contains("Exemplu: Amoxicilină 500 mg comprimate"), help.label)
+        XCTAssertTrue(help.label.contains("rezultatele depind de catalogul local"), help.label)
+        XCTAssertFalse(help.label.contains("garant"), help.label)
+    }
+
+    @MainActor
     func testCompletePresentationSearchBackPreservesContextAtAccessibilityXXXL() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -497,9 +537,21 @@ final class InterMEDUITests: XCTestCase {
         let selected = app.buttons["catalogue-product-demo-presentation-pack-10"]
         for _ in 0..<5 where !selected.isHittable { app.swipeUp() }
         XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        attachRecoveryScreenshot(app, name: "presentation-search-results-xxxl")
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
+        for expected in ["500mg", "COMPR. FILM.", "FICT-CIM-P010"] {
+            XCTAssertTrue(selected.label.contains(expected), selected.label)
+        }
         selected.tap()
         XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        attachRecoveryScreenshot(app, name: "presentation-detail-identity-xxxl")
+        let detailStrength = app.descendants(matching: .any)["medication-detail-strength"].firstMatch
+        let detailForm = app.descendants(matching: .any)["medication-detail-form"].firstMatch
+        XCTAssertTrue(detailStrength.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailStrength.label.contains("500mg"), detailStrength.label)
+        for _ in 0..<3 where !detailForm.exists { app.swipeUp() }
+        XCTAssertTrue(detailForm.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailForm.label.contains("COMPR. FILM."), detailForm.label)
 
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -575,11 +627,14 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(directSearch.label.contains("Nomenclatorul ANMDMR"), directSearch.label)
         XCTAssertFalse(app.staticTexts["anmdmr-nomenclator-url"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
-        for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
 
@@ -624,12 +679,16 @@ final class InterMEDUITests: XCTestCase {
         let fallback = app.descendants(matching: .any)["generic-anmdmr-reference"].firstMatch
         let notDirect = app.staticTexts["anmdmr-reference-not-product-document"]
         for _ in 0..<5 where !document.exists { app.swipeUp() }
+        attachRecoveryScreenshot(app, name: "medication-documents-states-standard")
         XCTAssertTrue(rcp.exists)
         XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
+        XCTAssertTrue(rcp.label.contains("Indisponibil în catalogul local"), rcp.label)
         XCTAssertTrue(rcp.label.contains("nu oferă"), rcp.label)
         XCTAssertTrue(pil.exists)
         XCTAssertTrue(pil.label.contains("Prospect"), pil.label)
         XCTAssertTrue(document.exists)
+        XCTAssertTrue(document.label.contains("Referință verificată în catalog"), document.label)
+        XCTAssertTrue(document.label.contains("link valid, neactivat"), document.label)
         XCTAssertTrue(document.label.contains("Prospect fictiv"), document.label)
         XCTAssertTrue(document.label.contains("fictiv-2026-01"), document.label)
         XCTAssertTrue(document.label.contains("2026-01-01"), document.label)
@@ -648,6 +707,10 @@ final class InterMEDUITests: XCTestCase {
         let unavailableCIM = app.staticTexts["copy-medication-cim-unavailable"]
         for _ in 0..<4 where !unavailableCIM.exists { app.swipeUp() }
         XCTAssertTrue(unavailableCIM.exists)
+        let offlineDisclaimer = app.staticTexts["official-documents-offline-disclaimer"]
+        for _ in 0..<4 where !offlineDisclaimer.exists { app.swipeUp() }
+        XCTAssertTrue(offlineDisclaimer.exists)
+        XCTAssertEqual(offlineDisclaimer.label, "Documentele oficiale externe nu sunt descărcate pentru utilizare offline.")
 
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -685,6 +748,8 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
         XCTAssertFalse(rcp.label.contains("nu oferă"), rcp.label)
         XCTAssertTrue(rcpDocument.exists)
+        XCTAssertTrue(rcpDocument.label.contains("Referință verificată în catalog"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("link valid, neactivat"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("RCP fictiv"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("fictiv-rcp-2026-01"), rcpDocument.label)
         for _ in 0..<4 where !pil.exists { app.swipeUp() }
@@ -715,7 +780,9 @@ final class InterMEDUITests: XCTestCase {
         let identity = app.staticTexts["anmdmr-reference-product-identity"]
         let invalid = app.staticTexts["anmdmr-reference-cim-invalid"]
         let copy = app.buttons["copy-medication-cim"]
-        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
         XCTAssertTrue(identity.exists)
         XCTAssertTrue(identity.label.contains("FICT+CIM+004"), identity.label)
         XCTAssertTrue(invalid.exists)
@@ -727,6 +794,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertEqual(copy.label, "Copiază CIM FICT+CIM+004")
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
     }
@@ -748,6 +816,63 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         openDemoCatalogueFromSettings(app)
+    }
+
+    @MainActor
+    private func dragContent(up: Bool, points: CGFloat, app: XCUIApplication) {
+        let distance = points / app.frame.height
+        let startY = 0.55
+        let endY = up ? startY - distance : startY + distance
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end,
+                    withVelocity: XCUIGestureVelocity(80), thenHoldForDuration: 0.05)
+    }
+
+    @MainActor
+    private func contentAreaVerticalBounds(app: XCUIApplication) -> (top: CGFloat, bottom: CGFloat) {
+        var topLimit: CGFloat = 0
+        let navigationBar = app.navigationBars.firstMatch
+        if navigationBar.exists {
+            let frame = navigationBar.frame
+            if !frame.isNull, !frame.isEmpty { topLimit = frame.maxY }
+        }
+        var bottomLimit = app.windows.firstMatch.frame.maxY
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists { bottomLimit = min(bottomLimit, tabBar.frame.minY) }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottomLimit = min(bottomLimit, keyboard.frame.minY) }
+        return (topLimit, bottomLimit)
+    }
+
+    @MainActor
+    private func isFullyVisibleInContentArea(_ element: XCUIElement, app: XCUIApplication) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else { return false }
+        let bounds = contentAreaVerticalBounds(app: app)
+        return frame.minY >= bounds.top && frame.maxY <= bounds.bottom
+    }
+
+    @MainActor
+    private func nudgeContentTowardFullVisibility(_ element: XCUIElement, app: XCUIApplication) {
+        guard element.exists else {
+            app.swipeUp()
+            return
+        }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else {
+            app.swipeUp()
+            return
+        }
+        let bounds = contentAreaVerticalBounds(app: app)
+        if frame.maxY > bounds.bottom {
+            dragContent(up: true, points: 40, app: app)
+        } else if frame.minY < bounds.top {
+            dragContent(up: false, points: 40, app: app)
+        } else {
+            app.swipeUp()
+        }
     }
 
     @MainActor
@@ -1392,11 +1517,69 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
                       "Favorites must be reachable after opening both search results.")
         favorites.tap()
+        var removalLabels: [String: String] = [:]
         for suffix in ["A", "B"] {
             let row = app.descendants(matching: .any)["favorite-test-twin-" + suffix].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             XCTAssertTrue(row.label.contains("FICT-" + suffix), row.label)
+            let remove = app.buttons["remove-favorite-test-twin-" + suffix]
+            XCTAssertTrue(remove.waitForExistence(timeout: 5))
+            for expected in ["Dublivol", "10 unități fictive", "Comprimat demonstrativ", "FICT-" + suffix] {
+                XCTAssertTrue(remove.label.contains(expected), remove.label)
+            }
+            removalLabels[suffix] = remove.label
         }
+        XCTAssertNotEqual(removalLabels["A"], removalLabels["B"])
+        XCTAssertFalse(removalLabels["A"]?.contains("FICT-B") ?? true, removalLabels["A"] ?? "")
+        XCTAssertFalse(removalLabels["B"]?.contains("FICT-A") ?? true, removalLabels["B"] ?? "")
+    }
+
+    @MainActor
+    func testFavoriteRemovalLabelsDistinguishIdenticalPresentationsByOriginalDCI() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("colizivol")
+        let toggle = app.buttons["toggle-medication-favorite"]
+        for suffix in ["A", "B"] {
+            let row = app.buttons["catalogue-product-test-dci-twin-" + suffix]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.tap()
+            let back = app.navigationBars.buttons.matching(
+                NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+            ).firstMatch
+            XCTAssertTrue(back.exists)
+            back.tap()
+        }
+
+        app.tabBars.buttons["Favorite"].tap()
+        var removalLabels: [String: String] = [:]
+        for suffix in ["A", "B"] {
+            let remove = app.buttons["remove-favorite-test-dci-twin-" + suffix]
+            XCTAssertTrue(remove.waitForExistence(timeout: 5))
+            removalLabels[suffix] = remove.label
+        }
+        XCTAssertNotEqual(removalLabels["A"], removalLabels["B"])
+        for (suffix, ingredient) in ["A": "Alfabolina", "B": "Betabolina"] {
+            let label = removalLabels[suffix] ?? ""
+            for expected in ["Colizivol", ingredient, "5 unități fictive", "Comprimat demonstrativ", "FICT-DCI"] {
+                XCTAssertTrue(label.contains(expected), label)
+            }
+        }
+        XCTAssertFalse(removalLabels["A"]?.contains("Betabolina") ?? true, removalLabels["A"] ?? "")
+        XCTAssertFalse(removalLabels["B"]?.contains("Alfabolina") ?? true, removalLabels["B"] ?? "")
     }
 
     @MainActor
@@ -1404,18 +1587,22 @@ final class InterMEDUITests: XCTestCase {
         continueAfterFailure = false
         let date = "2026-01-02T12:00:00.000Z"
         let productID = "mp\u{1f}fictional\u{1f}backup-favorite"
+        let recoveryProductID = "mp\u{1f}fictional\u{1f}cache-recovery"
         let row: [String: Any] = [
             "productId": productID, "createdAt": date,
             "lastKnownDisplayName": "Do not import this display name",
             "lastKnownDatasetVersionId": NSNull(), "status": "available"
         ]
+        var recoveryRow = row
+        recoveryRow["productId"] = recoveryProductID
         let data = try JSONSerialization.data(withJSONObject: [
             "format": "intermed-preferences", "version": 1, "exportedAt": date,
-            "favorites": [row, row], "recentSearches": [["query": "Do not import this search"]]
+            "favorites": [row, row, recoveryRow], "recentSearches": [["query": "Do not import this search"]]
         ])
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_BACKUP"] = data.base64EncodedString()
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
         app.launch()
 
         let settings = app.tabBars.buttons["Stare și setări"]
@@ -1426,6 +1613,9 @@ final class InterMEDUITests: XCTestCase {
         let confirm = app.buttons["confirm-favorites-restore"]
         let empty = app.staticTexts["Niciun favorit"]
         let restored = app.descendants(matching: .any)["favorite-" + productID].firstMatch
+        let restoredRecovery = app.descendants(matching: .any)["favorite-" + recoveryProductID].firstMatch
+        let catalogueSearch = app.textFields["catalogue-search"]
+        XCTAssertTrue(catalogueSearch.wait(for: \.isHittable, toEqual: true, timeout: 10))
         for shouldConfirm in [false, true] {
             settings.tap()
             for _ in 0..<4 where !open.isHittable { app.swipeUp() }
@@ -1453,7 +1643,7 @@ final class InterMEDUITests: XCTestCase {
                 let result = app.descendants(matching: .any)["favorites-restore-result"].firstMatch
                 for _ in 0..<3 where !result.isHittable { app.swipeUp() }
                 XCTAssertTrue(result.exists)
-                XCTAssertTrue(result.label.contains("Favorite adăugate: 1"), result.label)
+                XCTAssertTrue(result.label.contains("Favorite adăugate: 2"), result.label)
             }
             XCTAssertTrue(favorites.wait(for: \.isHittable, toEqual: true, timeout: 10),
                           "Favorites must be tappable after dismissing the restore sheet.")
@@ -1462,6 +1652,21 @@ final class InterMEDUITests: XCTestCase {
                 XCTAssertTrue(restored.waitForExistence(timeout: 5))
                 XCTAssertTrue(restored.label.contains("Medicament din backup"), restored.label)
                 XCTAssertFalse(restored.label.contains("Do not import this display name"))
+                let removeBackup = app.buttons["remove-favorite-" + productID]
+                XCTAssertTrue(removeBackup.waitForExistence(timeout: 5))
+                XCTAssertTrue(removeBackup.label.contains("Elimină medicamentul din backup"), removeBackup.label)
+                XCTAssertTrue(removeBackup.label.contains("backup-favorite"), removeBackup.label)
+                XCTAssertFalse(removeBackup.label.contains("Do not import this display name"), removeBackup.label)
+
+                XCTAssertTrue(restoredRecovery.waitForExistence(timeout: 5))
+                XCTAssertTrue(restoredRecovery.label.contains("Fictivol Recovery"), restoredRecovery.label)
+                XCTAssertFalse(restoredRecovery.label.contains("Medicament din backup"), restoredRecovery.label)
+                let removeRecovery = app.buttons["remove-favorite-" + recoveryProductID]
+                XCTAssertTrue(removeRecovery.waitForExistence(timeout: 5))
+                for expected in ["Fictivol Recovery", "10 mg/5 ml", "Sirop fictiv de recuperare"] {
+                    XCTAssertTrue(removeRecovery.label.contains(expected), removeRecovery.label)
+                }
+                XCTAssertFalse(removeRecovery.label.contains("medicamentul din backup"), removeRecovery.label)
             } else {
                 XCTAssertTrue(empty.waitForExistence(timeout: 5))
                 XCTAssertFalse(restored.exists)
