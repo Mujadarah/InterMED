@@ -53,6 +53,16 @@ const stringField = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('present'), value: text }),
 ]);
 
+const meaningfulText = text.refine(
+  (value) => value.trim().length > 0,
+  'A non-blank string is required.',
+);
+const meaningfulStringField = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('missing') }),
+  z.strictObject({ status: z.literal('unknown'), reason: unknownReason }),
+  z.strictObject({ status: z.literal('present'), value: meaningfulText }),
+]);
+
 const sourceUse = z.enum(SOURCE_USES);
 
 const provenance = {
@@ -187,22 +197,27 @@ const rawDirectLink = z.strictObject({
   matcherVersion: text,
   targetKind: z.enum(REGULATORY_DOCUMENT_TARGET_KINDS),
   productScope: z.enum(REGULATORY_DOCUMENT_PRODUCT_SCOPES),
-  documentType: stringField,
-  language: stringField,
-  documentVersion: stringField,
-  url: stringField,
-  cim: stringField,
-  authorizationNumber: stringField,
-  commercialName: stringField,
-  strength: stringField,
-  dosageForm: stringField,
-  route: stringField,
-  approvalReference: stringField,
-  approvalScope: stringField,
-  approvedAt: stringField,
-  approvalExpiresAt: stringField,
-  verifiedAt: stringField,
-  freshnessExpiresAt: stringField,
+  documentType: meaningfulStringField,
+  language: meaningfulStringField,
+  documentVersion: meaningfulStringField,
+  url: meaningfulStringField,
+  documentId: meaningfulStringField,
+  documentSourceId: meaningfulStringField,
+  documentSourceRecordKey: meaningfulStringField,
+  documentSourceVersion: meaningfulStringField,
+  subdocumentReference: stringField,
+  cim: meaningfulStringField,
+  authorizationNumber: meaningfulStringField,
+  commercialName: meaningfulStringField,
+  strength: meaningfulStringField,
+  dosageForm: meaningfulStringField,
+  route: meaningfulStringField,
+  approvalReference: meaningfulStringField,
+  approvalScope: meaningfulStringField,
+  approvedAt: meaningfulStringField,
+  approvalExpiresAt: meaningfulStringField,
+  verifiedAt: meaningfulStringField,
+  freshnessExpiresAt: meaningfulStringField,
 });
 
 const rawDocument = z.strictObject({
@@ -294,6 +309,11 @@ function mapDirectLink(link: RawDirectLink) {
     language: asField(link.language),
     documentVersion: asField(link.documentVersion),
     url: asField(link.url),
+    documentId: asField(link.documentId),
+    documentSourceId: asField(link.documentSourceId),
+    documentSourceRecordKey: asField(link.documentSourceRecordKey),
+    documentSourceVersion: asField(link.documentSourceVersion),
+    subdocumentReference: asField(link.subdocumentReference),
     cim: asField(link.cim),
     authorizationNumber: asField(link.authorizationNumber),
     commercialName: asField(link.commercialName),

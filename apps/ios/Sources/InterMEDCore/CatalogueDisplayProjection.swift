@@ -61,7 +61,8 @@ public enum DocumentLinkUnavailableReason: String, Equatable, Sendable {
 }
 
 public enum CatalogueDocumentDirectLinkResolution: Equatable, Sendable {
-    case verifiedAuthorized(url: URL, approvalReference: String, approvalScope: String)
+    case verifiedAuthorized(url: URL, approvalReference: String, approvalScope: String,
+                            approvalExpiresAt: Date, freshnessExpiresAt: Date)
     case unavailable(reason: DocumentLinkUnavailableReason)
 }
 
@@ -136,6 +137,16 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     public let datasetVersionID: String
     public let status: String
 
+    func replacingRegulatoryDocuments(_ documents: [CatalogueRegulatoryDocumentDetail]) -> Self {
+        .init(id: id, name: name, originalDCI: originalDCI, strength: strength, form: form,
+              cim: cim, route: route, pack: pack, authorizationNumber: authorizationNumber,
+              authorizationDate: authorizationDate, authorizationStatus: authorizationStatus,
+              authorizationHolder: authorizationHolder, ingredientNames: ingredientNames,
+              linkedIngredients: linkedIngredients, atcCodes: atcCodes, manufacturers: manufacturers,
+              regulatoryDocuments: documents, sourceName: sourceName, sourceVersion: sourceVersion,
+              sourceRecordKey: sourceRecordKey, datasetVersionID: datasetVersionID, status: status)
+    }
+
     var searchRecord: CatalogueSearchRecord {
         .init(productID: id, commercialName: name,
               searchText: [originalDCI.value].compactMap { $0 } + ingredientNames + manufacturers,
@@ -148,16 +159,48 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
 /// Projection requires the same checked shape and relationships used in the
 /// downloader. It does not grant stored or shown use of the catalogue.
 struct CatalogueDisplayProjection: Sendable {
-    private struct ProjectedDocument {
+    private struct ProjectedDocument: @unchecked Sendable {
         let owner: Data
         let detail: CatalogueRegulatoryDocumentDetail
         let record: [String: Any]
     }
 
+    private struct ProjectedProductInput: @unchecked Sendable {
+        let record: [String: Any]
+        let form: CatalogueDisplayField
+        let documents: [ProjectedDocument]
+    }
+
+    private struct ExactProductIdentityKey: Hashable {
+        let cim: Data
+        let authorization: Data
+    }
+
+    private struct DestinationKey: Hashable {
+        let url: Data
+    }
+
+    private struct DestinationUse {
+        var productKeys: Set<ExactProductIdentityKey> = []
+        var productScopes: Set<String> = []
+        var incompleteParticipantKeys: Set<ExactProductIdentityKey> = []
+    }
+
+    private struct DirectLinkResolutionContext {
+        let duplicateProductIdentityKeys: Set<ExactProductIdentityKey>
+        let destinationUses: [DestinationKey: DestinationUse]
+        let now: Date
+    }
+
     let catalogueIndex: CatalogueSearchIndex
     private let recordsByID: [Data: CatalogueDisplayRecord]
+    private let projectionInputs: [Data: ProjectedProductInput]
+    private let duplicateProductIdentityKeys: Set<ExactProductIdentityKey>
+    private let destinationUses: [DestinationKey: DestinationUse]
+    private let initialNow: Date
 
     init(validatedSnapshot snapshot: [String: [[String: Any]]], now: Date = Date()) throws {
+        initialNow = now
         var rows: [CatalogueDisplayRecord] = []
         let sources = Self.keyed(snapshot["dataSources", default: []], "name")
         let forms = Self.keyed(snapshot["dosageForms", default: []], "originalSourceText")
@@ -165,13 +208,15 @@ struct CatalogueDisplayProjection: Sendable {
         let manufacturers = Self.keyed(snapshot["manufacturers", default: []], "name")
         let holders = Self.keyed(snapshot["marketingAuthorizationHolders", default: []], "name")
         let ingredients = Self.keyed(snapshot["activeIngredients", default: []], "preferredName")
-        var exactProductIdentityCounts: [String: Int] = [:]
+        var exactProductIdentityCounts: [ExactProductIdentityKey: Int] = [:]
         for product in snapshot["products", default: []] {
-            if let cim = try Self.field(product["cim"]).value,
-               let authorization = try Self.field(product["authorizationNumber"]).value {
-                exactProductIdentityCounts[cim + "\u{1f}" + authorization, default: 0] += 1
+            if let key = Self.exactProductIdentityKey(for: product) {
+                exactProductIdentityCounts[key, default: 0] += 1
             }
         }
+        let duplicateKeys = Set(exactProductIdentityCounts.compactMap { key, count in
+            count > 1 ? key : nil
+        })
         var ingredientDCI: [Data: CatalogueDisplayField] = [:]
         for ingredient in snapshot["activeIngredients", default: []] {
             if let id = ingredient["id"] as? String {
@@ -238,6 +283,28 @@ struct CatalogueDisplayProjection: Sendable {
                 throw CatalogueSnapshotReferences.Failure.duplicateIdentity
             }
         }
+        var computedDestinationUses: [DestinationKey: DestinationUse] = [:]
+        for documentRow in snapshot["regulatoryDocuments", default: []] {
+            guard let documentID = documentRow["id"] as? String,
+                  let ownerID = documentRow["productId"] as? String,
+                  let projected = documents[Data(documentID.utf8)],
+                  let owner = snapshot["products", default: []].first(where: {
+                      ($0["id"] as? String)?.utf8.elementsEqual(ownerID.utf8) == true
+                  }),
+                  let destination = Self.destinationKey(for: projected),
+                  let productKey = Self.exactProductIdentityKey(for: owner) else { continue }
+            let ownerForm = try Self.referenceLabel(owner["dosageFormId"], in: forms)
+            let scope = (documentRow["directLink"] as? [String: Any])?["productScope"] as? String ?? ""
+            computedDestinationUses[destination, default: DestinationUse()].productKeys.insert(productKey)
+            computedDestinationUses[destination, default: DestinationUse()].productScopes.insert(scope)
+            guard case .valid = Self.analyzeExactBinding(product: owner, form: ownerForm, document: projected) else {
+                computedDestinationUses[destination, default: DestinationUse()].incompleteParticipantKeys.insert(productKey)
+                continue
+            }
+        }
+
+
+        var inputs: [Data: ProjectedProductInput] = [:]
         for record in snapshot["products", default: []] {
             guard let id = record["id"] as? String,
                   let name = record["commercialName"] as? String,
@@ -264,17 +331,18 @@ struct CatalogueDisplayProjection: Sendable {
                 }
                 return document
             }
-            let exactIdentityKey = try Self.field(record["cim"]).value.flatMap { cim in
-                Self.fieldNoThrow(record["authorizationNumber"]).map { cim + "\u{1f}" + $0 }
-            }
-            let duplicateIdentity = exactIdentityKey.map { (exactProductIdentityCounts[$0] ?? 0) > 1 } ?? false
             let directResolutions = Self.resolveDirectLinkResolutions(
                 product: record, form: form, documents: entries,
-                duplicateProductIdentity: duplicateIdentity, now: now
+                context: DirectLinkResolutionContext(
+                    duplicateProductIdentityKeys: duplicateKeys,
+                    destinationUses: computedDestinationUses,
+                    now: now
+                )
             )
+            inputs[Data(id.utf8)] = ProjectedProductInput(record: record, form: form, documents: entries)
             let productDocuments = entries.map { entry in
                 entry.detail.resolvingDirectLink(
-                    directResolutions[entry.detail.id] ?? .unavailable(reason: .missingEvidence)
+                    directResolutions[Data(entry.detail.id.utf8)] ?? .unavailable(reason: .missingEvidence)
                 )
             }
             let result = try CatalogueDisplayRecord(
@@ -302,10 +370,48 @@ struct CatalogueDisplayProjection: Sendable {
             }
         }
         recordsByID = byID
+        projectionInputs = inputs
+        duplicateProductIdentityKeys = duplicateKeys
+        destinationUses = computedDestinationUses
     }
 
     /// Return the verbatim record and status; status is not inferred from search.
-    func record(id: String) -> CatalogueDisplayRecord? { recordsByID[Data(id.utf8)] }
+    func record(id: String) -> CatalogueDisplayRecord? {
+        record(id: id, now: initialNow)
+    }
+
+    /// Return the same sealed record with time-limited document authorization evaluated at the supplied instant.
+    func record(id: String, now: Date) -> CatalogueDisplayRecord? {
+        guard let staticRecord = recordsByID[Data(id.utf8)],
+              let input = projectionInputs[Data(id.utf8)] else { return nil }
+        let resolutions = Self.resolveDirectLinkResolutions(
+            product: input.record, form: input.form, documents: input.documents,
+            context: DirectLinkResolutionContext(
+                duplicateProductIdentityKeys: duplicateProductIdentityKeys,
+                destinationUses: destinationUses,
+                now: now
+            )
+        )
+        return staticRecord.replacingRegulatoryDocuments(input.documents.map { entry in
+            entry.detail.resolvingDirectLink(
+                resolutions[Data(entry.detail.id.utf8)] ?? .unavailable(reason: .missingEvidence)
+            )
+        })
+    }
+
+    /// Reauthorize a deliberate open against the current clock and every candidate for the product.
+    func directLinkResolution(productID: String, documentID: String, now: Date) -> CatalogueDocumentDirectLinkResolution {
+        guard let input = projectionInputs[Data(productID.utf8)] else { return .unavailable(reason: .missingEvidence) }
+        let resolutions = Self.resolveDirectLinkResolutions(
+            product: input.record, form: input.form, documents: input.documents,
+            context: DirectLinkResolutionContext(
+                duplicateProductIdentityKeys: duplicateProductIdentityKeys,
+                destinationUses: destinationUses,
+                now: now
+            )
+        )
+        return resolutions[Data(documentID.utf8)] ?? .unavailable(reason: .missingEvidence)
+    }
 
     private static func keyed(_ rows: [[String: Any]], _ label: String) -> [Data: String] {
         var result: [Data: String] = [:]
@@ -344,122 +450,219 @@ struct CatalogueDisplayProjection: Sendable {
         return .notEnabled // Syntax cannot establish rights; never hand a URL to the UI.
     }
 
+    private struct ExactBinding {
+        let productKey: ExactProductIdentityKey
+        let productScope: String
+        let expectedURL: String
+        let approvalReference: String
+        let approvalScope: String
+        let approvedAtText: String
+        let approvalExpiresAtText: String
+        let verifiedAtText: String
+        let freshnessExpiresAtText: String
+    }
+
+    private enum BindingAnalysis {
+        case valid(ExactBinding)
+        case invalid(DocumentLinkUnavailableReason)
+    }
+
+    private static func exactProductIdentityKey(for product: [String: Any]) -> ExactProductIdentityKey? {
+        guard let cim = meaningfulFieldValue(product["cim"]),
+              let authorization = meaningfulFieldValue(product["authorizationNumber"]) else { return nil }
+        return ExactProductIdentityKey(cim: Data(cim.utf8), authorization: Data(authorization.utf8))
+    }
+
+    private static func destinationKey(for document: ProjectedDocument) -> DestinationKey? {
+        guard let url = document.record["url"] as? String else { return nil }
+        return DestinationKey(url: Data(url.utf8))
+    }
+
     private static func resolveDirectLinkResolutions(
         product: [String: Any],
         form: CatalogueDisplayField,
         documents: [ProjectedDocument],
-        duplicateProductIdentity: Bool,
-        now: Date
-    ) -> [String: CatalogueDocumentDirectLinkResolution] {
-        var resolutions: [String: CatalogueDocumentDirectLinkResolution] = [:]
+        context: DirectLinkResolutionContext
+    ) -> [Data: CatalogueDocumentDirectLinkResolution] {
+        var resolutions: [Data: CatalogueDocumentDirectLinkResolution] = [:]
         var verifiedTypes: [String: Int] = [:]
         for document in documents {
             let resolution = resolveOneDirectLink(
-                product: product, form: form, document: document,
-                duplicateProductIdentity: duplicateProductIdentity, now: now
+                product: product, form: form, document: document, context: context
             )
-            resolutions[document.detail.id] = resolution
+            resolutions[Data(document.detail.id.utf8)] = resolution
             if case .verifiedAuthorized = resolution {
                 verifiedTypes[document.detail.type, default: 0] += 1
             }
         }
         for document in documents {
-            if case .verifiedAuthorized = resolutions[document.detail.id],
+            let key = Data(document.detail.id.utf8)
+            if case .verifiedAuthorized = resolutions[key],
                (verifiedTypes[document.detail.type] ?? 0) > 1 {
-                resolutions[document.detail.id] = .unavailable(reason: .ambiguousDocument)
+                resolutions[key] = .unavailable(reason: .ambiguousDocument)
             }
         }
         return resolutions
+    }
+
+    private static func analyzeExactBinding(
+        product: [String: Any],
+        form: CatalogueDisplayField,
+        document: ProjectedDocument
+    ) -> BindingAnalysis {
+        func invalid(_ reason: DocumentLinkUnavailableReason) -> BindingAnalysis { .invalid(reason) }
+        guard let link = document.record["directLink"] as? [String: Any] else { return invalid(.missingEvidence) }
+        guard link["matcherVersion"] as? String == "product-document-link-resolver-1" else { return invalid(.unsupportedVersion) }
+        guard link["targetKind"] as? String == "direct-document" else { return invalid(.unsupportedTarget) }
+        guard let productScope = link["productScope"] as? String else { return invalid(.missingEvidence) }
+        guard let expectedType = evidenceValue(link["documentType"]),
+              let expectedLanguage = evidenceValue(link["language"]),
+              let expectedVersion = evidenceValue(link["documentVersion"]),
+              let expectedURL = evidenceValue(link["url"]),
+              let expectedDocumentID = evidenceValue(link["documentId"]),
+              let expectedDocumentSourceID = evidenceValue(link["documentSourceId"]),
+              let expectedDocumentRecord = evidenceValue(link["documentSourceRecordKey"]),
+              let expectedDocumentVersion = evidenceValue(link["documentSourceVersion"]),
+              let expectedCIM = evidenceValue(link["cim"]),
+              let expectedAuthorization = evidenceValue(link["authorizationNumber"]),
+              let expectedName = evidenceValue(link["commercialName"]),
+              let expectedStrength = evidenceValue(link["strength"]),
+              let expectedForm = evidenceValue(link["dosageForm"]),
+              let expectedRoute = evidenceValue(link["route"]) else { return invalid(.missingEvidence) }
+        if productScope == "explicit-multi-product-subdocument",
+           evidenceValue(link["subdocumentReference"]) == nil {
+            return invalid(.missingEvidence)
+        }
+
+        switch classifyOfficialDocumentURL(expectedURL, documentType: document.detail.type, productScope: productScope) {
+        case .malformed: return invalid(.malformedURL)
+        case .unsafe: return invalid(.unsafeURL)
+        case .ok: break
+        }
+        guard utf8Equal(document.record["url"] as? String, expectedURL),
+              utf8Equal(document.detail.type, expectedType),
+              utf8Equal(document.detail.language.value, expectedLanguage),
+              utf8Equal(document.detail.version.value, expectedVersion),
+              utf8Equal(document.detail.id, expectedDocumentID),
+              utf8Equal(document.record["sourceId"] as? String, expectedDocumentSourceID),
+              utf8Equal(document.record["sourceRecordKey"] as? String, expectedDocumentRecord),
+              utf8Equal(document.record["sourceVersion"] as? String, expectedDocumentVersion),
+              utf8Equal(document.record["productId"] as? String, product["id"] as? String)
+        else { return invalid(.documentMismatch) }
+
+        guard let actualCIM = meaningfulFieldValue(product["cim"]),
+              let actualAuthorization = meaningfulFieldValue(product["authorizationNumber"]),
+              let actualName = (product["commercialName"] as? String).flatMap(meaningfulText),
+              let actualStrength = meaningfulFieldValue(product["strengthText"]),
+              let actualForm = form.value.flatMap(meaningfulText),
+              let actualRoute = meaningfulFieldValue(product["route"])
+        else { return invalid(.missingProductIdentity) }
+        guard utf8Equal(actualCIM, expectedCIM),
+              utf8Equal(actualAuthorization, expectedAuthorization),
+              utf8Equal(actualName, expectedName),
+              utf8Equal(actualStrength, expectedStrength),
+              utf8Equal(actualForm, expectedForm),
+              utf8Equal(actualRoute, expectedRoute)
+        else { return invalid(.productIdentityMismatch) }
+        guard let productKey = exactProductIdentityKey(for: product) else { return invalid(.missingProductIdentity) }
+
+        return .valid(ExactBinding(
+            productKey: productKey,
+            productScope: productScope,
+            expectedURL: expectedURL,
+            approvalReference: evidenceValue(link["approvalReference"]) ?? "",
+            approvalScope: evidenceValue(link["approvalScope"]) ?? "",
+            approvedAtText: evidenceValue(link["approvedAt"]) ?? "",
+            approvalExpiresAtText: evidenceValue(link["approvalExpiresAt"]) ?? "",
+            verifiedAtText: evidenceValue(link["verifiedAt"]) ?? "",
+            freshnessExpiresAtText: evidenceValue(link["freshnessExpiresAt"]) ?? ""
+        ))
     }
 
     private static func resolveOneDirectLink(
         product: [String: Any],
         form: CatalogueDisplayField,
         document: ProjectedDocument,
-        duplicateProductIdentity: Bool,
-        now: Date
+        context: DirectLinkResolutionContext
     ) -> CatalogueDocumentDirectLinkResolution {
         func unavailable(_ reason: DocumentLinkUnavailableReason) -> CatalogueDocumentDirectLinkResolution {
             .unavailable(reason: reason)
         }
-        guard let link = document.record["directLink"] as? [String: Any] else { return unavailable(.missingEvidence) }
-        guard link["matcherVersion"] as? String == "product-document-link-resolver-1" else { return unavailable(.unsupportedVersion) }
-        guard link["targetKind"] as? String == "direct-document" else { return unavailable(.unsupportedTarget) }
-        let evidenceKeys = [
-            "documentType", "language", "documentVersion", "url", "cim", "authorizationNumber", "commercialName",
-            "strength", "dosageForm", "route"
-        ]
-        let evidence = evidenceKeys.map { evidenceValue(link[$0]) }
-        guard evidence.allSatisfy({ $0 != nil }) else { return unavailable(.missingEvidence) }
-        let expectedType = evidence[0]!
-        let expectedLanguage = evidence[1]!
-        let expectedVersion = evidence[2]!
-        let expectedURL = evidence[3]!
-        let expectedCIM = evidence[4]!
-        let expectedAuthorization = evidence[5]!
-        let expectedName = evidence[6]!
-        let expectedStrength = evidence[7]!
-        let expectedForm = evidence[8]!
-        let expectedRoute = evidence[9]!
-
-        switch classifyOfficialDocumentURL(expectedURL) {
-        case .malformed: return unavailable(.malformedURL)
-        case .unsafe: return unavailable(.unsafeURL)
-        case .ok: break
+        let analysis = analyzeExactBinding(product: product, form: form, document: document)
+        guard case .valid(let binding) = analysis else {
+            if case .invalid(let reason) = analysis { return unavailable(reason) }
+            return unavailable(.missingEvidence)
         }
-        guard document.record["url"] as? String == expectedURL,
-              document.detail.type == expectedType,
-              document.detail.language.value == expectedLanguage,
-              document.detail.version.value == expectedVersion else { return unavailable(.documentMismatch) }
+        guard !context.duplicateProductIdentityKeys.contains(binding.productKey) else { return unavailable(.duplicateProductIdentity) }
 
-        let actual: [String?] = [
-            fieldNoThrow(product["cim"]),
-            fieldNoThrow(product["authorizationNumber"]),
-            product["commercialName"] as? String,
-            fieldNoThrow(product["strengthText"]),
-            form.value,
-            fieldNoThrow(product["route"])
-        ]
-        guard actual.allSatisfy({ $0 != nil }) else { return unavailable(.missingProductIdentity) }
-        let expected = [expectedCIM, expectedAuthorization, expectedName, expectedStrength, expectedForm, expectedRoute]
-        guard zip(actual, expected).allSatisfy({ $0.0 == $0.1 }) else { return unavailable(.productIdentityMismatch) }
-        guard !duplicateProductIdentity else { return unavailable(.duplicateProductIdentity) }
-
-        let instant = now.timeIntervalSince1970
+        let instant = context.now.timeIntervalSince1970
         guard instant.isFinite else { return unavailable(.invalidClock) }
 
-        guard let approvalReference = evidenceValue(link["approvalReference"]),
-              let approvalScope = evidenceValue(link["approvalScope"]),
-              let approvedAtText = evidenceValue(link["approvedAt"]),
-              let approvalExpiresAtText = evidenceValue(link["approvalExpiresAt"]) else {
+        guard !binding.approvalReference.isEmpty, !binding.approvalScope.isEmpty,
+              !binding.approvedAtText.isEmpty, !binding.approvalExpiresAtText.isEmpty else {
             return unavailable(.approvalMissing)
         }
-        guard let approvedAt = utcMillis(approvedAtText),
-              let approvalExpiresAt = utcMillis(approvalExpiresAtText),
+        guard let approvedAt = utcMillis(binding.approvedAtText),
+              let approvalExpiresAt = utcMillis(binding.approvalExpiresAtText),
               approvedAt < approvalExpiresAt else { return unavailable(.approvalMalformed) }
-        guard approvalScope == expectedApprovalScope(link["productScope"] as? String) else {
+        guard utf8Equal(binding.approvalScope, expectedApprovalScope(binding.productScope)) else {
+            return unavailable(.approvalScopeMismatch)
+        }
+        guard sharedScopeIsValid(document: document, binding: binding, destinationUses: context.destinationUses) else {
             return unavailable(.approvalScopeMismatch)
         }
         guard instant >= approvedAt else { return unavailable(.approvalNotActive) }
         guard instant < approvalExpiresAt else { return unavailable(.approvalExpired) }
 
-        guard let verifiedAtText = evidenceValue(link["verifiedAt"]),
-              let freshnessExpiresAtText = evidenceValue(link["freshnessExpiresAt"]) else {
+        guard !binding.verifiedAtText.isEmpty, !binding.freshnessExpiresAtText.isEmpty else {
             return unavailable(.verificationMissing)
         }
-        guard let verifiedAt = utcMillis(verifiedAtText),
-              let freshnessExpiresAt = utcMillis(freshnessExpiresAtText),
+        guard let verifiedAt = utcMillis(binding.verifiedAtText),
+              let freshnessExpiresAt = utcMillis(binding.freshnessExpiresAtText),
               verifiedAt < freshnessExpiresAt,
               verifiedAt <= instant else { return unavailable(.verificationMalformed) }
         guard instant < freshnessExpiresAt else { return unavailable(.verificationStale) }
-        guard let url = URL(string: expectedURL) else { return unavailable(.malformedURL) }
-        return .verifiedAuthorized(url: url, approvalReference: approvalReference, approvalScope: approvalScope)
+        guard let url = URL(string: binding.expectedURL) else { return unavailable(.malformedURL) }
+        return .verifiedAuthorized(
+            url: url,
+            approvalReference: binding.approvalReference,
+            approvalScope: binding.approvalScope,
+            approvalExpiresAt: Date(timeIntervalSince1970: approvalExpiresAt),
+            freshnessExpiresAt: Date(timeIntervalSince1970: freshnessExpiresAt)
+        )
+    }
+
+    private static func sharedScopeIsValid(
+        document: ProjectedDocument,
+        binding: ExactBinding,
+        destinationUses: [DestinationKey: DestinationUse]
+    ) -> Bool {
+        guard let destination = destinationKey(for: document),
+              let use = destinationUses[destination], use.productKeys.count > 1 else { return true }
+        guard case .parts(let parts) = parseStrictURL(document.record["url"] as? String ?? "") else { return false }
+        let required = parts.host == "www.ema.europa.eu" ?
+            "explicit-multi-product-subdocument" : "explicit-shared-authorizations"
+        return use.incompleteParticipantKeys.isEmpty &&
+            use.productScopes.count == 1 && use.productScopes.contains(required) && binding.productScope == required
+    }
+
+    private static func meaningfulText(_ value: String) -> String? {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : value
+    }
+
+    private static func meaningfulFieldValue(_ object: Any?) -> String? {
+        fieldNoThrow(object).flatMap(meaningfulText)
+    }
+
+    private static func utf8Equal(_ left: String?, _ right: String?) -> Bool {
+        guard let left, let right else { return false }
+        return left.utf8.elementsEqual(right.utf8)
     }
 
     private static func evidenceValue(_ object: Any?) -> String? {
         guard let row = object as? [String: Any], row["status"] as? String == "present",
-              let value = row["value"] as? String, !value.isEmpty else { return nil }
-        return value
+              let value = row["value"] as? String else { return nil }
+        return meaningfulText(value)
     }
 
     private static func fieldNoThrow(_ object: Any?) -> String? {
@@ -476,41 +679,79 @@ struct CatalogueDisplayProjection: Sendable {
     }
 
     private enum OfficialDocumentURLClass { case ok, malformed, unsafe }
+    private struct StrictURLParts {
+        let host: String
+        let path: String
+    }
 
-    private static func classifyOfficialDocumentURL(_ raw: String) -> OfficialDocumentURLClass {
+    private enum StrictURLParse {
+        case parts(StrictURLParts)
+        case malformed
+        case unsafe
+    }
+
+    private static func parseStrictURL(_ raw: String) -> StrictURLParse {
         guard !raw.isEmpty, raw.trimmingCharacters(in: .whitespacesAndNewlines) == raw,
               !raw.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains)
         else { return .malformed }
+        if raw.unicodeScalars.contains(where: { $0.value > 126 }) { return .unsafe }
         guard !raw.contains("?"), !raw.contains("#") else { return .unsafe }
         guard let separator = raw.range(of: "://") else { return .malformed }
         let scheme = String(raw[..<separator.lowerBound])
         guard isValidURLScheme(scheme) else { return .malformed }
+        guard scheme == "https" else { return .unsafe }
         let rest = String(raw[separator.upperBound...])
         let slash = rest.firstIndex(of: "/")
         let authority = slash.map { String(rest[..<$0]) } ?? rest
         let path = slash.map { String(rest[$0...]) } ?? ""
-        guard !authority.isEmpty, path.count > 1, !hasInvalidPercentEncoding(raw) else { return .malformed }
-        let officialHosts: Set<String> = ["www.anm.ro", "nomenclator.anm.ro", "www.ema.europa.eu"]
-        guard scheme == "https", !authority.contains("@"), !authority.contains(":"),
-              officialHosts.contains(authority.lowercased()) else { return .unsafe }
-        return .ok
+        guard !authority.isEmpty, path.count > 1 else { return .malformed }
+        guard !authority.contains("@"), !authority.contains(":"), authority == authority.lowercased(),
+              !raw.contains("%"), !raw.contains("\\"), !path.contains("//") else { return .unsafe }
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard !segments.contains(where: { $0 == "." || $0 == ".." }) else { return .unsafe }
+        return .parts(StrictURLParts(host: authority, path: path))
+    }
+
+    private static func classifyOfficialDocumentURL(
+        _ raw: String,
+        documentType: String,
+        productScope: String
+    ) -> OfficialDocumentURLClass {
+        guard case .parts(let parts) = parseStrictURL(raw) else {
+            if case .malformed = parseStrictURL(raw) { return .malformed }
+            return .unsafe
+        }
+        if parts.host == "www.anm.ro" {
+            if documentType == "RCP" && approvedDocumentFilename(parts.path, prefix: "/_/_RCP/") { return .ok }
+            if documentType == "PIL" && approvedDocumentFilename(parts.path, prefix: "/_/_PRO/") { return .ok }
+            return .unsafe
+        }
+        if parts.host == "www.ema.europa.eu" {
+            if productScope == "explicit-multi-product-subdocument",
+               ["RCP", "SmPC", "PIL"].contains(documentType),
+               approvedDocumentFilename(parts.path, prefix: "/en/documents/product-information/") { return .ok }
+            return .unsafe
+        }
+        return .unsafe
+    }
+
+    private static func approvedDocumentFilename(_ path: String, prefix: String) -> Bool {
+        guard path.hasPrefix(prefix) else { return false }
+        let filename = String(path.dropFirst(prefix.count))
+        guard filename.hasSuffix(".pdf"), !filename.contains(".."), filename.count > 4,
+              let first = filename.utf8.first,
+              (48...57).contains(first) || (65...90).contains(first) || (97...122).contains(first)
+        else { return false }
+        return filename.utf8.allSatisfy { byte in
+            (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) ||
+                byte == 45 || byte == 46 || byte == 95
+        }
     }
 
     private static func isValidURLScheme(_ scheme: String) -> Bool {
         guard let first = scheme.unicodeScalars.first, CharacterSet.letters.contains(first) else { return false }
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "+-."))
         return scheme.unicodeScalars.allSatisfy(allowed.contains)
-    }
-
-    private static func hasInvalidPercentEncoding(_ raw: String) -> Bool {
-        let bytes = Array(raw.utf8)
-        func hex(_ byte: UInt8) -> Bool {
-            (48...57).contains(byte) || (65...70).contains(byte) || (97...102).contains(byte)
-        }
-        for index in bytes.indices where bytes[index] == 37 {
-            guard index + 2 < bytes.count, hex(bytes[index + 1]), hex(bytes[index + 2]) else { return true }
-        }
-        return false
     }
 
     private static func utcMillis(_ raw: String) -> TimeInterval? {

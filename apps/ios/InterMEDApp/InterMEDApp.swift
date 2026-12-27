@@ -18,6 +18,42 @@ private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
     private static let anmdmrNomenclatorURL = OfficialCatalogueSearch.anmdmrNomenclatorURL
 
+    private enum OfficialDocumentKind {
+        case professional, patient, other
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .professional: return "RCP / SmPC"
+            case .patient: return "Prospect (PIL)"
+            case .other: return "Alte documente de reglementare"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .professional: return "doc.text"
+            case .patient: return "person"
+            case .other: return "doc"
+            }
+        }
+
+        var missing: LocalizedStringKey {
+            switch self {
+            case .professional: return "Catalogul nu oferă un RCP verificat pentru produsul selectat."
+            case .patient: return "Catalogul nu oferă un prospect verificat pentru produsul selectat."
+            case .other: return "Catalogul nu oferă alte documente verificate pentru produsul selectat."
+            }
+        }
+
+        var identifier: String {
+            switch self {
+            case .professional: return "official-document-rcp"
+            case .patient: return "official-document-pil"
+            case .other: return "official-document-other"
+            }
+        }
+    }
+
     private struct PendingBackupRestore {
         let filename: String
         let preview: NativeFavoritesRestorePreview
@@ -43,6 +79,7 @@ private struct InterMEDHome: View {
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
     @State private var copiedCIMProductID: String?
     @State private var capturedDocumentOpen: String?
+    @State private var documentLinkClockRevision = 0
     @State private var catalogueEmail = ""
     @State private var catalogueCode = ""
     @State private var showsCatalogueFilters = false
@@ -554,7 +591,8 @@ private struct InterMEDHome: View {
     }
 
     private func detail(_ medicine: NativeMedicine) -> some View {
-        List {
+        let documentDeadline = nextDirectLinkDeadline(for: medicine)
+        return List {
             Section("Identitate") {
                 Text(verbatim: medicine.name)
                     .font(.title2.bold())
@@ -622,6 +660,25 @@ private struct InterMEDHome: View {
         .onDisappear {
             copiedCIMProductID = nil
         }
+        .task(id: documentDeadline) {
+            guard let documentDeadline else { return }
+            let delay = max(0, documentDeadline.timeIntervalSinceNow) + 0.1
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            documentLinkClockRevision += 1
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { documentLinkClockRevision += 1 }
+        }
+        .id(documentLinkClockRevision)
+    }
+
+    private func nextDirectLinkDeadline(for medicine: NativeMedicine) -> Date? {
+        let now = Date()
+        return medicine.regulatoryDocuments.flatMap { document -> [Date] in
+            guard case .verifiedAuthorized(_, _, _, let approvalExpiresAt, let freshnessExpiresAt) =
+                    document.directLinkResolution else { return [] }
+            return [approvalExpiresAt, freshnessExpiresAt].filter { $0 > now }
+        }.min()
     }
 
     private func officialDocumentsSection(_ medicine: NativeMedicine) -> some View {
@@ -629,28 +686,10 @@ private struct InterMEDHome: View {
         let patientDocuments = medicine.regulatoryDocuments.filter { $0.type == "PIL" }
         let otherDocuments = medicine.regulatoryDocuments.filter { !["RCP", "SmPC", "PIL"].contains($0.type) }
         return Section {
-            officialDocumentTypeRows(
-                title: "RCP / SmPC",
-                systemImage: "doc.text",
-                documents: professionalDocuments,
-                missing: "Catalogul nu oferă un RCP verificat pentru produsul selectat.",
-                identifier: "official-document-rcp"
-            )
-            officialDocumentTypeRows(
-                title: "Prospect (PIL)",
-                systemImage: "person",
-                documents: patientDocuments,
-                missing: "Catalogul nu oferă un prospect verificat pentru produsul selectat.",
-                identifier: "official-document-pil"
-            )
+            officialDocumentTypeRows(kind: .professional, medicine: medicine, documents: professionalDocuments)
+            officialDocumentTypeRows(kind: .patient, medicine: medicine, documents: patientDocuments)
             if !otherDocuments.isEmpty {
-                officialDocumentTypeRows(
-                    title: "Alte documente de reglementare",
-                    systemImage: "doc",
-                    documents: otherDocuments,
-                    missing: "Catalogul nu oferă alte documente verificate pentru produsul selectat.",
-                    identifier: "official-document-other"
-                )
+                officialDocumentTypeRows(kind: .other, medicine: medicine, documents: otherDocuments)
             }
             genericNomenclatorReference(for: medicine)
             copyCIMReferenceAction(for: medicine)
@@ -665,35 +704,33 @@ private struct InterMEDHome: View {
 
     @ViewBuilder
     private func officialDocumentTypeRows(
-        title: LocalizedStringKey,
-        systemImage: String,
-        documents: [CatalogueRegulatoryDocumentDetail],
-        missing: LocalizedStringKey,
-        identifier: String
+        kind: OfficialDocumentKind,
+        medicine: NativeMedicine,
+        documents: [CatalogueRegulatoryDocumentDetail]
     ) -> some View {
         if documents.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                officialDocumentHeading(title: title, systemImage: systemImage)
+                officialDocumentHeading(title: kind.title, systemImage: kind.systemImage)
                 Text("Indisponibil în catalogul local")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                Text(missing)
+                Text(kind.missing)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(identifier)
+            .accessibilityIdentifier(kind.identifier)
         } else {
-            officialDocumentHeading(title: title, systemImage: systemImage)
-                .accessibilityIdentifier(identifier)
+            officialDocumentHeading(title: kind.title, systemImage: kind.systemImage)
+                .accessibilityIdentifier(kind.identifier)
             if documents.count > 1 {
                 Text("Sursa listează mai multe documente de acest tip. Niciunul nu este selectat automat.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             ForEach(documents, id: \.identity) { document in
-                regulatoryDocumentRow(document)
+                regulatoryDocumentRow(document, productID: medicine.id)
             }
         }
     }
@@ -829,11 +866,17 @@ private struct InterMEDHome: View {
     }
 
     @ViewBuilder
-    private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if case .verifiedAuthorized(let url, _, _) = document.directLinkResolution {
+    private func regulatoryDocumentRow(
+        _ document: CatalogueRegulatoryDocumentDetail,
+        productID: String
+    ) -> some View {
+        let directLinkResolution = catalogue.snapshot?.regulatoryDocumentResolution(
+            productID: productID, documentID: document.id
+        ) ?? document.directLinkResolution
+        return VStack(alignment: .leading, spacing: 8) {
+            if case .verifiedAuthorized(let url, _, _, _, _) = directLinkResolution {
                 Button {
-                    openVerifiedDocument(url)
+                    openVerifiedDocument(productID: productID, documentID: document.id)
                 } label: {
                     Label(directDocumentActionTitle(document.type), systemImage: "safari")
                 }
@@ -855,7 +898,7 @@ private struct InterMEDHome: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: regulatoryDocumentStatus(document))
+                Text(verbatim: regulatoryDocumentStatus(document, resolution: directLinkResolution))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -876,8 +919,8 @@ private struct InterMEDHome: View {
                 if document.hasCachedReference {
                     Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
                 }
-                switch document.directLinkResolution {
-                case .verifiedAuthorized(_, let approvalReference, let approvalScope):
+                switch directLinkResolution {
+                case .verifiedAuthorized(_, let approvalReference, let approvalScope, _, _):
                     Text("Link direct verificat pentru produsul selectat. Deschiderea este externă și deliberată; documentul nu este descărcat.")
                         .font(.footnote)
                     Text(verbatim: "Aprobare link: \(approvalReference) · \(approvalScope)")
@@ -900,7 +943,10 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func openVerifiedDocument(_ url: URL) {
+    private func openVerifiedDocument(productID: String, documentID: String) {
+        guard let url = catalogue.snapshot?.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID) else {
+            return
+        }
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] == "1" {
             capturedDocumentOpen = url.absoluteString
@@ -962,8 +1008,11 @@ private struct InterMEDHome: View {
         }
     }
 
-    private func regulatoryDocumentStatus(_ document: CatalogueRegulatoryDocumentDetail) -> String {
-        if case .verifiedAuthorized = document.directLinkResolution {
+    private func regulatoryDocumentStatus(
+        _ document: CatalogueRegulatoryDocumentDetail,
+        resolution: CatalogueDocumentDirectLinkResolution
+    ) -> String {
+        if case .verifiedAuthorized = resolution {
             return "Referință directă verificată în catalog · autorizată pentru deschidere"
         }
         let linkStatus: String

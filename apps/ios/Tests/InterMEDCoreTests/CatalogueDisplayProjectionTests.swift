@@ -183,11 +183,7 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
         let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
         let document = try XCTUnwrap(projection.record(id: productID)?.regulatoryDocuments.first)
-        XCTAssertEqual(document.directLinkResolution, .verifiedAuthorized(
-            url: try XCTUnwrap(URL(string: directLinkURL)),
-            approvalReference: directLinkApprovalReference,
-            approvalScope: "exact-product-direct-link"
-        ))
+        XCTAssertEqual(document.directLinkResolution, try XCTUnwrap(verifiedDirectLinkResolution()))
     }
 
     func testDirectLinkRejectsMalformedUnsafeAndMismatchedEvidence() throws {
@@ -204,6 +200,12 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
             .init(name: "host", override: ["url": presentFieldValue("https://example.invalid/fictional.pdf")], reason: .unsafeURL),
             .init(name: "userinfo", override: ["url": presentFieldValue("https://user@www.anm.ro/_/_RCP/FICT-PRODUCT.pdf")], reason: .unsafeURL),
             .init(name: "query", override: ["url": presentFieldValue(directLinkURL + "?download=1")], reason: .unsafeURL),
+            .init(name: "generic register", override: ["url": presentFieldValue("https://nomenclator.anm.ro/medicamente")], reason: .unsafeURL),
+            .init(name: "dot segment", override: ["url": presentFieldValue("https://www.anm.ro/_/_RCP/a/../FICT.pdf")], reason: .unsafeURL),
+            .init(name: "encoded dot segment", override: ["url": presentFieldValue("https://www.anm.ro/_/_RCP/%2E%2E/FICT.pdf")], reason: .unsafeURL),
+            .init(name: "backslash", override: ["url": presentFieldValue("https://www.anm.ro/_/_RCP/a\\FICT.pdf")], reason: .unsafeURL),
+            .init(name: "encoded control", override: ["url": presentFieldValue("https://www.anm.ro/_/_RCP/a%00FICT.pdf")], reason: .unsafeURL),
+            .init(name: "EMA family single scope", override: ["url": presentFieldValue("https://www.ema.europa.eu/en/documents/product-information/fictional-product-information-ro.pdf")], reason: .unsafeURL),
             .init(name: "document URL", override: ["url": presentFieldValue("https://www.anm.ro/_/_RCP/FICT-OTHER.pdf")], reason: .documentMismatch),
             .init(name: "type", override: ["documentType": presentFieldValue("PIL")], reason: .documentMismatch),
             .init(name: "language", override: ["language": presentFieldValue("en")], reason: .documentMismatch),
@@ -283,18 +285,20 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         var root = try readCatalogueFixture()
         try makeFirstDocumentDirectLinked(&root, directOverride: [
             "productScope": "explicit-multi-product-subdocument",
+            "subdocumentReference": presentFieldValue("synthetic exact 500 mg fictional tablet section"),
             "approvalScope": presentFieldValue("explicit-multi-product-subdocument-direct-link")
         ])
         let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
         let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
         XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
-                       .verifiedAuthorized(url: try XCTUnwrap(URL(string: directLinkURL)),
-                                           approvalReference: directLinkApprovalReference,
-                                           approvalScope: "explicit-multi-product-subdocument-direct-link"))
+                       try XCTUnwrap(verifiedDirectLinkResolution(
+                        approvalScope: "explicit-multi-product-subdocument-direct-link"
+                       )))
 
         root = try readCatalogueFixture()
         try makeFirstDocumentDirectLinked(&root, directOverride: [
             "productScope": "explicit-multi-product-subdocument",
+            "subdocumentReference": presentFieldValue("synthetic exact 500 mg fictional tablet section"),
             "approvalScope": presentFieldValue("exact-product-direct-link")
         ])
         let wrongScope = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
@@ -324,6 +328,10 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         let duplicateID = "rd\u{1f}source.synthetic\u{1f}RD-FICT-DUPLICATE"
         duplicate["id"] = duplicateID
         duplicate["sourceRecordKey"] = "RD-FICT-DUPLICATE"
+        var duplicateDirect = try XCTUnwrap(duplicate["directLink"] as? [String: Any])
+        duplicateDirect["documentId"] = presentFieldValue(duplicateID)
+        duplicateDirect["documentSourceRecordKey"] = presentFieldValue("RD-FICT-DUPLICATE")
+        duplicate["directLink"] = duplicateDirect
         documents.insert(duplicate, at: 1)
         root["regulatoryDocuments"] = documents
         root["products"]?[0]["regulatoryDocumentIds"] = [firstID, duplicateID]
@@ -349,6 +357,8 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         second["sourceRecordKey"] = "RD-FICT-SHARED-SECOND"
         second["productId"] = try XCTUnwrap(root["products"]?[1]["id"] as? String)
         var direct = try XCTUnwrap(second["directLink"] as? [String: Any])
+        direct["documentId"] = presentFieldValue(secondID)
+        direct["documentSourceRecordKey"] = presentFieldValue("RD-FICT-SHARED-SECOND")
         direct["cim"] = presentFieldValue("FICT-CIM-0002")
         direct["authorizationNumber"] = presentFieldValue("AUTH-SYN-SP-PLACEBEX")
         direct["commercialName"] = presentFieldValue("Placebex iOS-Fixture-1")
@@ -363,9 +373,9 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         for index in [0, 1] {
             let productID = try XCTUnwrap(root["products"]?[index]["id"] as? String)
             XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
-                           .verifiedAuthorized(url: try XCTUnwrap(URL(string: directLinkURL)),
-                                               approvalReference: directLinkApprovalReference,
-                                               approvalScope: "explicit-shared-authorization-direct-link"))
+                           try XCTUnwrap(verifiedDirectLinkResolution(
+                            approvalScope: "explicit-shared-authorization-direct-link"
+                           )))
         }
     }
 
@@ -379,6 +389,235 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
         XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
                        .unavailable(reason: .productIdentityMismatch))
+    }
+
+    func testDirectLinkReevaluatesApprovalAndFreshnessAtCurrentClock() throws {
+        var root = try readCatalogueFixture()
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "approvedAt": presentFieldValue("2026-06-01T00:00:00Z"),
+            "approvalExpiresAt": presentFieldValue("2026-06-01T00:00:10Z"),
+            "verifiedAt": presentFieldValue("2026-06-01T00:00:00Z"),
+            "freshnessExpiresAt": presentFieldValue("2026-06-01T00:00:30Z")
+        ])
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let documentID = try XCTUnwrap(root["regulatoryDocuments"]?[0]["id"] as? String)
+        guard case .verifiedAuthorized = projection.record(id: productID)?.regulatoryDocuments
+            .first(where: { $0.id == documentID })?.directLinkResolution else {
+            return XCTFail("Initial controlled instant must be verified")
+        }
+        for second in [9] {
+            guard case .verifiedAuthorized = projection.directLinkResolution(
+                productID: productID, documentID: documentID,
+                now: directLinkNow.addingTimeInterval(TimeInterval(second))
+            ) else { return XCTFail("T+9 must remain inside the approval interval") }
+        }
+        for second in [10, 11] {
+            XCTAssertEqual(projection.directLinkResolution(
+                productID: productID, documentID: documentID,
+                now: directLinkNow.addingTimeInterval(TimeInterval(second))
+            ), .unavailable(reason: .approvalExpired), "T+\(second) is outside approval")
+            XCTAssertEqual(projection.record(id: productID, now: directLinkNow.addingTimeInterval(TimeInterval(second)))?
+                .regulatoryDocuments.first?.directLinkResolution,
+                .unavailable(reason: .approvalExpired), "The refreshed row must not retain the stale verified state")
+        }
+
+        root = try readCatalogueFixture()
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "approvedAt": presentFieldValue("2026-06-01T00:00:00Z"),
+            "approvalExpiresAt": presentFieldValue("2026-06-01T00:00:30Z"),
+            "verifiedAt": presentFieldValue("2026-06-01T00:00:00Z"),
+            "freshnessExpiresAt": presentFieldValue("2026-06-01T00:00:10Z")
+        ])
+        let freshnessFirst = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        XCTAssertEqual(freshnessFirst.directLinkResolution(
+            productID: productID, documentID: documentID, now: directLinkNow.addingTimeInterval(10)
+        ), .unavailable(reason: .verificationStale))
+    }
+
+    func testDirectLinkUsesOriginalFormByIDAndRejectsDisplayLabelGuessing() throws {
+        var root = try readCatalogueFixture()
+        root["dosageForms"]?[0]["displayName"] = "Etichetă afișată diferită"
+        try makeFirstDocumentDirectLinked(&root)
+        var projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        guard case .verifiedAuthorized = projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution else {
+            return XCTFail("The exact original form text resolved by ID must remain authoritative")
+        }
+
+        root = try readCatalogueFixture()
+        root["dosageForms"]?[0]["displayName"] = "Etichetă afișată diferită"
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "dosageForm": presentFieldValue("Etichetă afișată diferită")
+        ])
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .productIdentityMismatch))
+    }
+
+    func testDirectLinkRejectsChangedDocumentProvenance() throws {
+        let cases: [(String, [String: Any])] = [
+            ("document id", ["documentId": presentFieldValue("rd\u{1f}source.synthetic\u{1f}RD-OTHER")]),
+            ("source id", ["documentSourceId": presentFieldValue("ds\u{1f}intermed\u{1f}source.other")]),
+            ("source record", ["documentSourceRecordKey": presentFieldValue("RD-OTHER")]),
+            ("source version", ["documentSourceVersion": presentFieldValue("synthetic-2")])
+        ]
+        for (name, override) in cases {
+            var root = try readCatalogueFixture()
+            try makeFirstDocumentDirectLinked(&root, directOverride: override)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .documentMismatch), name)
+        }
+    }
+
+    func testDirectLinkRejectsUnicodeCanonicalEquivalenceAsMismatch() throws {
+        let composed = "Fictivă iOS-Fixture-1"
+        let decomposed = "Fictiva\u{0306} iOS-Fixture-1"
+        var root = try readCatalogueFixture()
+        root["products"]?[0]["commercialName"] = composed
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "commercialName": presentFieldValue(composed)
+        ])
+        var projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        guard case .verifiedAuthorized = projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution else {
+            return XCTFail("Byte-identical composed evidence must be accepted")
+        }
+
+        root = try readCatalogueFixture()
+        root["products"]?[0]["commercialName"] = composed
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "commercialName": presentFieldValue(decomposed)
+        ])
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .productIdentityMismatch))
+
+        root = try readCatalogueFixture()
+        root["products"]?[0]["commercialName"] = decomposed
+        try makeFirstDocumentDirectLinked(&root, directOverride: [
+            "commercialName": presentFieldValue(composed)
+        ])
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .productIdentityMismatch))
+    }
+
+    func testDirectLinkDocumentIDsUseUTF8BytesInBothOrders() throws {
+        for reversed in [false, true] {
+            var root = try readCatalogueFixture()
+            let composedID = "rd\u{1f}source.synthetic\u{1f}RD-Fictivă"
+            let decomposedID = "rd\u{1f}source.synthetic\u{1f}RD-Fictiva\u{0306}"
+            let firstID = reversed ? decomposedID : composedID
+            let secondID = reversed ? composedID : decomposedID
+            try makeFirstDocumentDirectLinked(&root)
+            root["regulatoryDocuments"]?[0]["id"] = firstID
+            root["regulatoryDocuments"]?[0]["sourceRecordKey"] = firstID
+            var firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+            firstDirect["documentId"] = presentFieldValue(firstID)
+            firstDirect["documentSourceRecordKey"] = presentFieldValue(firstID)
+            root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+            var second = try XCTUnwrap(root["regulatoryDocuments"]?[0])
+            second["id"] = secondID
+            second["sourceRecordKey"] = secondID
+            second.removeValue(forKey: "directLink")
+            root["regulatoryDocuments"]?.append(second)
+            root["products"]?[0]["regulatoryDocumentIds"] = [firstID, secondID]
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            let rows = try XCTUnwrap(projection.record(id: productID)?.regulatoryDocuments)
+            guard case .verifiedAuthorized = rows[0].directLinkResolution else {
+                return XCTFail("The byte-exact composed/decomposed reference must not be overwritten")
+            }
+            XCTAssertEqual(rows[1].directLinkResolution, .unavailable(reason: .missingEvidence))
+        }
+    }
+
+    func testDirectLinkRejectsBlankEvidenceAndBlankProductAuthorization() throws {
+        var root = try readCatalogueFixture()
+        try makeFirstDocumentDirectLinked(&root)
+        var blankDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+        blankDirect["approvalReference"] = presentFieldValue("  \t  ")
+        root["regulatoryDocuments"]?[0]["directLink"] = blankDirect
+        XCTAssertThrowsError(try CatalogueSnapshotShape.verify(root))
+
+        root = try readCatalogueFixture()
+        root["products"]?[0]["authorizationNumber"] = presentFieldValue("   ")
+        try makeFirstDocumentDirectLinked(&root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .missingProductIdentity))
+    }
+
+    func testSharedDocumentRejectsSingleMixedAndIncompleteParticipantScopes() throws {
+        var root = try makeSharedDirectLinkFixture(count: 6)
+        var projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        for product in root["products", default: []].prefix(6) {
+            let productID = try XCTUnwrap(product["id"] as? String)
+            guard case .verifiedAuthorized = projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution else {
+                return XCTFail("All six explicitly evidenced shared authorizations must remain available")
+            }
+        }
+
+        root = try makeSharedDirectLinkFixture(count: 6)
+        for index in 0..<6 {
+            var direct = try XCTUnwrap(root["regulatoryDocuments"]?[index]["directLink"] as? [String: Any])
+            direct["productScope"] = "single-product"
+            direct["approvalScope"] = presentFieldValue("exact-product-direct-link")
+            root["regulatoryDocuments"]?[index]["directLink"] = direct
+        }
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        for product in root["products", default: []].prefix(6) {
+            let productID = try XCTUnwrap(product["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch), "single-product participants must not share")
+        }
+
+        root = try makeSharedDirectLinkFixture(count: 6)
+        var firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+        firstDirect["authorizationNumber"] = presentFieldValue("COPIED-OR-MISSING")
+        root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let secondID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+        XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .productIdentityMismatch))
+        XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalScopeMismatch), "an incomplete participant taints the shared destination")
+
+        root = try makeSharedDirectLinkFixture(count: 6)
+        firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+        firstDirect["authorizationNumber"] = ["status": "missing"]
+        root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+        projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .missingEvidence))
+        XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalScopeMismatch), "a missing-evidence participant taints the shared destination")
+    }
+
+    func testSharedDocumentIndexesCanonicalURLRegardlessMetadata() throws {
+        var root = try makeSharedDirectLinkFixture(count: 2)
+        for index in 0..<2 {
+            let version = "shared-metadata-v\(index + 1)"
+            root["regulatoryDocuments"]?[index]["documentVersion"] = presentFieldValue(version)
+            var direct = try XCTUnwrap(root["regulatoryDocuments"]?[index]["directLink"] as? [String: Any])
+            direct["documentVersion"] = presentFieldValue(version)
+            direct["productScope"] = "single-product"
+            direct["approvalScope"] = presentFieldValue("exact-product-direct-link")
+            root["regulatoryDocuments"]?[index]["directLink"] = direct
+        }
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        for product in root["products", default: []].prefix(2) {
+            let productID = try XCTUnwrap(product["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch))
+        }
     }
 
     func testDirectLinkShapeRejectsUnknownAndMissingEvidenceKeys() throws {
@@ -402,6 +641,20 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     private let directLinkApprovalReference = "synthetic-ios-link-approval-001"
     private var directLinkNow: Date { directLinkDate("2026-06-01T00:00:00Z") }
 
+    private func verifiedDirectLinkResolution(
+        url: String? = nil,
+        approvalScope: String = "exact-product-direct-link"
+    ) -> CatalogueDocumentDirectLinkResolution? {
+        guard let linkURL = URL(string: url ?? directLinkURL) else { return nil }
+        return .verifiedAuthorized(
+            url: linkURL,
+            approvalReference: directLinkApprovalReference,
+            approvalScope: approvalScope,
+            approvalExpiresAt: directLinkDate("2027-01-01T00:00:00Z"),
+            freshnessExpiresAt: directLinkDate("2026-12-01T00:00:00Z")
+        )
+    }
+
     private func directLinkDate(_ raw: String) -> Date {
         let formatter = ISO8601DateFormatter()
         return formatter.date(from: raw) ?? Date(timeIntervalSince1970: 0)
@@ -420,6 +673,11 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
             "language": presentFieldValue("ro"),
             "documentVersion": presentFieldValue(directLinkDocumentVersion),
             "url": presentFieldValue(directLinkURL),
+            "documentId": presentFieldValue("rd\u{1f}source.synthetic\u{1f}RD-SP-FICTIVOL"),
+            "documentSourceId": presentFieldValue("ds\u{1f}intermed\u{1f}source.synthetic"),
+            "documentSourceRecordKey": presentFieldValue("RD-SP-FICTIVOL"),
+            "documentSourceVersion": presentFieldValue("synthetic-1"),
+            "subdocumentReference": ["status": "missing"],
             "cim": presentFieldValue("FICT-CIM-0001"),
             "authorizationNumber": presentFieldValue("AUTH-SYN-SP-FICTIVOL"),
             "commercialName": presentFieldValue("Fictivol iOS-Fixture-1"),
@@ -448,6 +706,70 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         root["regulatoryDocuments"]?[0]["directLink"] = direct
         try CatalogueSnapshotShape.verify(root)
         try CatalogueSnapshotReferences.verify(root)
+    }
+
+    private func exactDirectEvidence(
+        product: [String: Any],
+        document: [String: Any],
+        productScope: String = "explicit-shared-authorizations"
+    ) throws -> [String: Any] {
+        var direct = directLinkEvidence()
+        direct["productScope"] = productScope
+        direct["approvalScope"] = presentFieldValue(
+            productScope == "explicit-shared-authorizations" ?
+                "explicit-shared-authorization-direct-link" : "exact-product-direct-link"
+        )
+        direct["documentId"] = presentFieldValue(try XCTUnwrap(document["id"] as? String))
+        direct["documentSourceId"] = presentFieldValue(try XCTUnwrap(document["sourceId"] as? String))
+        direct["documentSourceRecordKey"] = presentFieldValue(try XCTUnwrap(document["sourceRecordKey"] as? String))
+        direct["documentSourceVersion"] = presentFieldValue(try XCTUnwrap(document["sourceVersion"] as? String))
+        direct["cim"] = presentFieldValue(try XCTUnwrap((product["cim"] as? [String: Any])?["value"] as? String))
+        direct["authorizationNumber"] = presentFieldValue(
+            try XCTUnwrap((product["authorizationNumber"] as? [String: Any])?["value"] as? String)
+        )
+        direct["commercialName"] = presentFieldValue(try XCTUnwrap(product["commercialName"] as? String))
+        direct["strength"] = presentFieldValue(try XCTUnwrap((product["strengthText"] as? [String: Any])?["value"] as? String))
+        direct["route"] = presentFieldValue(try XCTUnwrap((product["route"] as? [String: Any])?["value"] as? String))
+        return direct
+    }
+
+    private func makeSharedDirectLinkFixture(count: Int) throws -> [String: [[String: Any]]] {
+        var root = try readCatalogueFixture()
+        var products = try XCTUnwrap(root["products"])
+        var documents = try XCTUnwrap(root["regulatoryDocuments"])
+        let productTemplate = products[0]
+        let documentTemplate = documents[0]
+        for index in 0..<count {
+            let suffix = String(format: "%02d", index + 1)
+            var product = index < products.count ? products[index] : productTemplate
+            if index >= products.count {
+                product["id"] = "mp\u{1f}source.synthetic\u{1f}SP-SHARED-\(suffix)"
+                product["sourceProductId"] = "SP-SHARED-\(suffix)"
+            }
+            product["commercialName"] = "Fictivol Shared \(suffix)"
+            product["cim"] = presentFieldValue("FICT-CIM-SHARED-\(suffix)")
+            product["authorizationNumber"] = presentFieldValue("AUTH-SHARED-\(suffix)")
+            let documentID = index < documents.count ?
+                try XCTUnwrap(documents[index]["id"] as? String) :
+                "rd\u{1f}source.synthetic\u{1f}RD-SHARED-\(suffix)"
+            var document = index < documents.count ? documents[index] : documentTemplate
+            document["id"] = documentID
+            document["sourceRecordKey"] = "RD-SHARED-\(suffix)"
+            document["productId"] = try XCTUnwrap(product["id"] as? String)
+            document["type"] = "RCP"
+            document["url"] = directLinkURL
+            document["language"] = presentFieldValue("ro")
+            document["documentVersion"] = presentFieldValue(directLinkDocumentVersion)
+            product["regulatoryDocumentIds"] = [documentID]
+            document["directLink"] = try exactDirectEvidence(product: product, document: document)
+            if index < products.count { products[index] = product } else { products.append(product) }
+            if index < documents.count { documents[index] = document } else { documents.append(document) }
+        }
+        root["products"] = products
+        root["regulatoryDocuments"] = documents
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        return root
     }
 
     private func readCatalogueFixture() throws -> [String: [[String: Any]]] {

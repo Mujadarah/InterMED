@@ -751,18 +751,20 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
         XCTAssertFalse(rcp.label.contains("nu oferă"), rcp.label)
         XCTAssertTrue(rcpDocument.exists)
-        XCTAssertTrue(rcpDocument.label.contains("Referință directă verificată în catalog"), rcpDocument.label)
-        XCTAssertTrue(rcpDocument.label.contains("autorizată pentru deschidere"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("Referință verificată în catalog"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("link valid, neactivat"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("RCP fictiv"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("fictiv-rcp-2026-01"), rcpDocument.label)
-        XCTAssertTrue(rcpDocument.label.contains("Aprobare link: synthetic-ui-link-approval-001"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("Nu există o dovadă exactă"), rcpDocument.label)
+        let directOpenButtons = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "open-regulatory-document-")
+        )
+        XCTAssertEqual(directOpenButtons.count, 0)
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
         for _ in 0..<4 where !pil.exists { app.swipeUp() }
         XCTAssertTrue(pil.exists)
-        XCTAssertFalse(pil.label.contains("nu oferă"), pil.label)
-        let pilDocument = app.descendants(matching: .any)["regulatory-document-test-document-pil-direct"].firstMatch
-        XCTAssertTrue(pilDocument.exists)
-        XCTAssertTrue(pilDocument.label.contains("Prospect fictiv direct"), pilDocument.label)
-        XCTAssertTrue(pilDocument.label.contains("autorizată pentru deschidere"), pilDocument.label)
+        XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
+        XCTAssertFalse(app.descendants(matching: .any)["regulatory-document-test-document-pil-direct"].exists)
     }
 
     @MainActor
@@ -770,27 +772,27 @@ final class InterMEDUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
-        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
-        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
         app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
         app.launch()
 
-        openDemoCatalogue(app)
         app.tabBars.buttons["Catalog"].tap()
         let search = app.textFields["catalogue-search"]
-        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
         search.tap()
-        search.typeText("rcpfictiv")
-        let rcpOnly = app.buttons["catalogue-product-test-rcp-only"]
-        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.typeText("directlinkin")
+        let rcpOnly = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}direct-link-ui"]
+        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 10))
         rcpOnly.tap()
         let name = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertTrue(name.label.contains("RCPFictiv"), name.label)
+        XCTAssertTrue(name.label.contains("Directlinkin UI"), name.label)
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
 
-        let rcpURL = "https://www.anm.ro/_/_RCP/FICT-RCP-ONLY.pdf"
-        let openRCP = app.buttons["open-regulatory-document-test-document-rcp-only"]
-        let rcpURLText = app.staticTexts["regulatory-document-url-test-document-rcp-only"]
+        let rcpURL = "https://www.anm.ro/_/_RCP/FICT-UI-RCP.pdf"
+        let openRCP = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
+        let rcpURLText = app.staticTexts["regulatory-document-url-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
         for _ in 0..<20 where !isFullyVisibleInContentArea(openRCP, app: app) {
             nudgeContentTowardFullVisibility(openRCP, app: app)
         }
@@ -806,9 +808,9 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(rcpConfirmation.waitForExistence(timeout: 2))
         XCTAssertEqual(rcpConfirmation.label, "Deschidere externă pregătită: \(rcpURL)")
 
-        let pilURL = "https://www.anm.ro/_/_PRO/FICT-PIL-DIRECT.pdf"
-        let openPIL = app.buttons["open-regulatory-document-test-document-pil-direct"]
-        let pilURLText = app.staticTexts["regulatory-document-url-test-document-pil-direct"]
+        let pilURL = "https://www.anm.ro/_/_PRO/FICT-UI-PIL.pdf"
+        let openPIL = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-pil"]
+        let pilURLText = app.staticTexts["regulatory-document-url-rd\u{1f}fictional\u{1f}direct-link-ui-pil"]
         for _ in 0..<20 where !isFullyVisibleInContentArea(openPIL, app: app) {
             nudgeContentTowardFullVisibility(openPIL, app: app)
         }

@@ -116,6 +116,14 @@ function readString(value: unknown, path: string): Result<string> {
   return { ok: true, value };
 }
 
+function readMeaningfulString(value: unknown, path: string): Result<string> {
+  const parsed = readString(value, path);
+  if (!parsed.ok) return parsed;
+  if (parsed.value.trim().length === 0)
+    return problem(path, 'A non-blank string is required.');
+  return parsed;
+}
+
 function readEnum<T extends string>(allowed: readonly T[]): Read<T> {
   return (value, path) => {
     if (typeof value === 'string' && allowed.some((item) => item === value))
@@ -214,6 +222,7 @@ function readUnit(value: unknown, path: string): Result<UnitField> {
 }
 
 const readStringField = readField(readString);
+const readMeaningfulStringField = readField(readMeaningfulString);
 const readProductStatus = readEnum<ProductStatus>(PRODUCT_STATUSES);
 const readMappingStatus = readEnum<MappingStatus>(MAPPING_STATUSES);
 const readReviewStatus = readEnum<MappingReviewStatus>(MAPPING_REVIEW_STATUSES);
@@ -364,22 +373,27 @@ function readDirectLink(
     matcherVersion: readString,
     targetKind: readDocumentTargetKind,
     productScope: readDocumentProductScope,
-    documentType: readStringField,
-    language: readStringField,
-    documentVersion: readStringField,
-    url: readStringField,
-    cim: readStringField,
-    authorizationNumber: readStringField,
-    commercialName: readStringField,
-    strength: readStringField,
-    dosageForm: readStringField,
-    route: readStringField,
-    approvalReference: readStringField,
-    approvalScope: readStringField,
-    approvedAt: readStringField,
-    approvalExpiresAt: readStringField,
-    verifiedAt: readStringField,
-    freshnessExpiresAt: readStringField,
+    documentType: readMeaningfulStringField,
+    language: readMeaningfulStringField,
+    documentVersion: readMeaningfulStringField,
+    url: readMeaningfulStringField,
+    documentId: readMeaningfulStringField,
+    documentSourceId: readMeaningfulStringField,
+    documentSourceRecordKey: readMeaningfulStringField,
+    documentSourceVersion: readMeaningfulStringField,
+    subdocumentReference: readStringField,
+    cim: readMeaningfulStringField,
+    authorizationNumber: readMeaningfulStringField,
+    commercialName: readMeaningfulStringField,
+    strength: readMeaningfulStringField,
+    dosageForm: readMeaningfulStringField,
+    route: readMeaningfulStringField,
+    approvalReference: readMeaningfulStringField,
+    approvalScope: readMeaningfulStringField,
+    approvedAt: readMeaningfulStringField,
+    approvalExpiresAt: readMeaningfulStringField,
+    verifiedAt: readMeaningfulStringField,
+    freshnessExpiresAt: readMeaningfulStringField,
   });
 }
 

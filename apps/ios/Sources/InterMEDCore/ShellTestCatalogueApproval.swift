@@ -12,6 +12,20 @@ struct ShellTestCatalogueApproval: Sendable {
     let rightsReference: String
     let clinicalReviewReference: String
     let validUntil: Date
+    /// Synthetic direct-document rows remain out of scope unless the independent
+    /// approval explicitly includes them. Real records are not activated by this flag.
+    let permitsRegulatoryDocumentDirectLinks: Bool
+
+    init(generationID: String, checksum: String, rightsReference: String,
+         clinicalReviewReference: String, validUntil: Date,
+         permitsRegulatoryDocumentDirectLinks: Bool = false) {
+        self.generationID = generationID
+        self.checksum = checksum
+        self.rightsReference = rightsReference
+        self.clinicalReviewReference = clinicalReviewReference
+        self.validUntil = validUntil
+        self.permitsRegulatoryDocumentDirectLinks = permitsRegulatoryDocumentDirectLinks
+    }
 
     /// The caller must pass a snapshot that has already passed the envelope,
     /// exact shape and reference checks. Failures do not alter the local store.
@@ -50,19 +64,30 @@ struct ShellTestCatalogueApproval: Sendable {
               let prohibited = source["prohibitedUses"] as? [String],
               needs.isSubset(of: allowed),
               needs.isDisjoint(with: prohibited),
-              !allowed.contains("automated-test"),
-              ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
-               "marketingAuthorizationHolders", "regulatoryDocuments"]
-                .allSatisfy({ snapshot[$0]?.isEmpty == true })
+              !allowed.contains("automated-test")
         else { throw Failure.unsupportedScope }
 
+        guard ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
+               "marketingAuthorizationHolders"]
+            .allSatisfy({ snapshot[$0]?.isEmpty == true })
+        else { throw Failure.unsupportedScope }
         for product in snapshot["products", default: []] {
             for field in [
-                "route", "marketingAuthorizationHolderId", "authorizationNumber",
-                "authorizationDate", "authorizationStatus", "presentationOrPackDescription"
+                "marketingAuthorizationHolderId", "authorizationDate",
+                "authorizationStatus", "presentationOrPackDescription"
             ] {
                 guard (product[field] as? [String: Any])?["status"] as? String == "missing" else {
                     throw Failure.unsupportedScope
+                }
+            }
+        }
+        if !permitsRegulatoryDocumentDirectLinks {
+            guard snapshot["regulatoryDocuments"]?.isEmpty == true else { throw Failure.unsupportedScope }
+            for product in snapshot["products", default: []] {
+                for field in ["route", "authorizationNumber"] {
+                    guard (product[field] as? [String: Any])?["status"] as? String == "missing" else {
+                        throw Failure.unsupportedScope
+                    }
                 }
             }
         }

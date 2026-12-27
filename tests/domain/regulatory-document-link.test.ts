@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createRegulatoryDocumentLinkContext,
   deserializeCatalogue,
   PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
   presentField,
@@ -11,7 +12,12 @@ import {
   type RegulatoryDocument,
   type RegulatoryDocumentDirectLink,
 } from '@intermed/domain';
-import { document, dosageForm, emptyCatalogue, product } from './builders';
+import {
+  document as buildDocument,
+  dosageForm,
+  emptyCatalogue,
+  product,
+} from './builders';
 
 const NOW = '2026-06-01T00:00:00.000Z';
 const RCP_URL = 'https://www.anm.ro/_/_RCP/FICT-PRODUCT.pdf';
@@ -27,6 +33,7 @@ function exactProductFixture(
     commercialName: string;
     strength: string;
     form: string;
+    formDisplay: string;
     route: string;
   }> = {},
 ) {
@@ -36,10 +43,14 @@ function exactProductFixture(
     commercialName: 'Fictivol',
     strength: '500 mg',
     form: 'fictional tablet',
+    formDisplay: 'fictional tablet',
     route: 'oral',
     ...identity,
   };
-  const form = dosageForm(`DF-${sourceProductId}`, values.form);
+  const form = {
+    ...dosageForm(`DF-${sourceProductId}`, values.formDisplay),
+    originalSourceText: values.form,
+  };
   const row = product(sourceProductId, values.commercialName, {
     cim: presentField(values.cim),
     strengthText: presentField(values.strength),
@@ -51,6 +62,7 @@ function exactProductFixture(
 }
 
 function directLinkEvidence(
+  regulatoryDocument: RegulatoryDocument,
   overrides: Partial<RegulatoryDocumentDirectLink> = {},
 ): RegulatoryDocumentDirectLink {
   return {
@@ -61,6 +73,11 @@ function directLinkEvidence(
     language: presentField('ro'),
     documentVersion: presentField(DOCUMENT_VERSION),
     url: presentField(RCP_URL),
+    documentId: presentField(regulatoryDocument.id),
+    documentSourceId: presentField(regulatoryDocument.sourceId),
+    documentSourceRecordKey: presentField(regulatoryDocument.sourceRecordKey),
+    documentSourceVersion: presentField(regulatoryDocument.sourceVersion),
+    subdocumentReference: { status: 'missing' },
     cim: presentField('W00000001'),
     authorizationNumber: presentField('12345/2026/01'),
     commercialName: presentField('Fictivol'),
@@ -79,55 +96,114 @@ function directLinkEvidence(
 
 function linkedDocument(
   row: MedicationProduct,
-  directLink: RegulatoryDocumentDirectLink | undefined,
+  directOverrides: Partial<RegulatoryDocumentDirectLink> = {},
   overrides: Partial<RegulatoryDocument> = {},
 ): RegulatoryDocument {
-  const base = document(`RD-${row.sourceProductId}`, row.id);
-  return {
-    ...base,
-    type: 'RCP',
+  const base = {
+    ...buildDocument(`RD-${row.sourceProductId}`, row.id),
+    type: 'RCP' as const,
     url: RCP_URL,
     language: presentField('ro'),
     documentVersion: presentField(DOCUMENT_VERSION),
-    ...(directLink ? { directLink } : {}),
+  };
+  return {
+    ...base,
+    directLink: directLinkEvidence(base, directOverrides),
     ...overrides,
   };
 }
 
+function contextFor(
+  products: readonly MedicationProduct[],
+  forms: readonly ReturnType<typeof dosageForm>[],
+  documents: readonly RegulatoryDocument[],
+) {
+  return createRegulatoryDocumentLinkContext({
+    products,
+    dosageForms: forms,
+    regulatoryDocuments: documents,
+  });
+}
+
 function resolve(
   row: MedicationProduct,
-  formName: string,
-  doc: RegulatoryDocument,
+  form: ReturnType<typeof dosageForm>,
+  regulatoryDocument: RegulatoryDocument,
   overrides: Partial<Parameters<typeof resolveRegulatoryDocumentLink>[0]> = {},
 ) {
   return resolveRegulatoryDocumentLink({
     product: row,
-    dosageForm: formName,
-    regulatoryDocument: doc,
-    duplicateProductIdentity: false,
+    regulatoryDocument,
+    context: contextFor([row], [form], [regulatoryDocument]),
     now: NOW,
     ...overrides,
   });
 }
 
+function verifiedFields(url = RCP_URL, approvalScope = APPROVAL_SCOPE) {
+  return {
+    status: 'verified-authorized' as const,
+    resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
+    url,
+    approvalReference: APPROVAL_REFERENCE,
+    approvalScope,
+    approvalExpiresAt: '2027-01-01T00:00:00.000Z',
+    freshnessExpiresAt: '2026-12-01T00:00:00.000Z',
+  };
+}
+
 describe('regulatory document direct-link resolver', () => {
   it('verifies an exact synthetic RCP product authorization link', () => {
     const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence());
-    expect(resolve(row, form.displayName, doc)).toEqual({
-      status: 'verified-authorized',
-      resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
-      url: RCP_URL,
-      approvalReference: APPROVAL_REFERENCE,
-      approvalScope: APPROVAL_SCOPE,
+    const regulatoryDocument = linkedDocument(row);
+    expect(resolve(row, form, regulatoryDocument)).toEqual(verifiedFields());
+  });
+
+  it('rejects a document owned by a different product ID', () => {
+    const owner = exactProductFixture('SP-OWNER-01');
+    const other = exactProductFixture('SP-OWNER-02', {
+      cim: 'W00000002',
+      authorizationNumber: '12345/2026/02',
+    });
+    const regulatoryDocument = linkedDocument(owner.row);
+    const context = contextFor(
+      [owner.row, other.row],
+      [owner.form, other.form],
+      [regulatoryDocument],
+    );
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: other.row,
+        regulatoryDocument,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'document-mismatch' });
+  });
+
+  it('uses the original dosage form resolved by exact ID, never a display label', () => {
+    const { row, form } = exactProductFixture('SP-FORM-ORIGINAL', {
+      form: 'COMPR. FICT. ORIGINAL',
+      formDisplay: 'Comprimat fictiv elegant',
+    });
+    const positive = linkedDocument(row, {
+      dosageForm: presentField('COMPR. FICT. ORIGINAL'),
+    });
+    expect(resolve(row, form, positive)).toEqual(verifiedFields());
+    const displayLabelEvidence = linkedDocument(row, {
+      dosageForm: presentField('Comprimat fictiv elegant'),
+    });
+    expect(resolve(row, form, displayLabelEvidence)).toMatchObject({
+      status: 'unavailable',
+      reason: 'product-identity-mismatch',
     });
   });
 
   it('keeps a document without direct-link evidence missing rather than guessing', () => {
     const { row, form } = exactProductFixture();
-    expect(
-      resolve(row, form.displayName, linkedDocument(row, undefined)),
-    ).toEqual({
+    const legacy = { ...linkedDocument(row) };
+    delete legacy.directLink;
+    expect(resolve(row, form, legacy)).toEqual({
       status: 'unavailable',
       reason: 'missing-evidence',
       resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
@@ -164,6 +240,42 @@ describe('regulatory document direct-link resolver', () => {
       'unsafe-url',
     ],
     [
+      'generic Nomenclator destination',
+      { url: presentField('https://nomenclator.anm.ro/medicamente') },
+      'unsafe-url',
+      'https://nomenclator.anm.ro/medicamente',
+    ],
+    [
+      'unnormalized dot path',
+      { url: presentField('https://www.anm.ro/_/_RCP/a/..') },
+      'unsafe-url',
+      'https://www.anm.ro/_/_RCP/a/..',
+    ],
+    [
+      'encoded dot traversal',
+      { url: presentField('https://www.anm.ro/_/_RCP/%2E%2E/x.pdf') },
+      'unsafe-url',
+      'https://www.anm.ro/_/_RCP/%2E%2E/x.pdf',
+    ],
+    [
+      'backslash path',
+      { url: presentField('https://www.anm.ro/_/_RCP/a\\b.pdf') },
+      'unsafe-url',
+      'https://www.anm.ro/_/_RCP/a\\b.pdf',
+    ],
+    [
+      'encoded NUL',
+      { url: presentField('https://www.anm.ro/_/_RCP/a%00.pdf') },
+      'unsafe-url',
+      'https://www.anm.ro/_/_RCP/a%00.pdf',
+    ],
+    [
+      'arbitrary official-host path',
+      { url: presentField('https://www.anm.ro/medicamente/FICT.pdf') },
+      'unsafe-url',
+      'https://www.anm.ro/medicamente/FICT.pdf',
+    ],
+    [
       'wrong evidence type',
       { documentType: presentField('PIL') },
       'document-mismatch',
@@ -184,6 +296,26 @@ describe('regulatory document direct-link resolver', () => {
       'missing-evidence',
     ],
     [
+      'wrong document id evidence',
+      { documentId: presentField('rd\u001fsource.synthetic\u001fOTHER') },
+      'document-mismatch',
+    ],
+    [
+      'wrong document source id evidence',
+      { documentSourceId: presentField('ds\u001fintermed\u001fother.source') },
+      'document-mismatch',
+    ],
+    [
+      'wrong document source record evidence',
+      { documentSourceRecordKey: presentField('OTHER-RECORD') },
+      'document-mismatch',
+    ],
+    [
+      'changed document source version',
+      { documentSourceVersion: presentField('synthetic-2') },
+      'document-mismatch',
+    ],
+    [
       'wrong CIM',
       { cim: presentField('W00000002') },
       'product-identity-mismatch',
@@ -192,6 +324,11 @@ describe('regulatory document direct-link resolver', () => {
       'wrong full authorization',
       { authorizationNumber: presentField('12345/2026/02') },
       'product-identity-mismatch',
+    ],
+    [
+      'blank full authorization evidence',
+      { authorizationNumber: presentField('   ') },
+      'missing-evidence',
     ],
     [
       'wrong strength',
@@ -214,8 +351,18 @@ describe('regulatory document direct-link resolver', () => {
       'product-identity-mismatch',
     ],
     [
+      'canonically equivalent commercial name',
+      { commercialName: presentField('Fictiva\u0306') },
+      'product-identity-mismatch',
+    ],
+    [
       'missing approval',
       { approvalReference: { status: 'missing' as const } },
+      'approval-missing',
+    ],
+    [
+      'blank approval reference',
+      { approvalReference: presentField(' \t ') },
       'approval-missing',
     ],
     [
@@ -238,20 +385,120 @@ describe('regulatory document direct-link resolver', () => {
       { verifiedAt: presentField('not-a-date') },
       'verification-malformed',
     ],
-  ])('fails closed for %s', (_name, directOverride, reason) => {
+  ] as [
+    string,
+    Partial<RegulatoryDocumentDirectLink>,
+    string,
+    (string | undefined)?,
+  ][])('fails closed for %s', (_name, directOverride, reason, documentUrl) => {
     const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence(directOverride));
-    expect(resolve(row, form.displayName, doc)).toEqual({
+    const overrides =
+      typeof documentUrl === 'string' ? { url: documentUrl } : {};
+    const regulatoryDocument = linkedDocument(row, directOverride, overrides);
+    expect(resolve(row, form, regulatoryDocument)).toEqual({
       status: 'unavailable',
       reason,
       resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
     });
   });
 
+  it('rejects a combined EMA product-information family without exact subdocument scope', () => {
+    const emaUrl =
+      'https://www.ema.europa.eu/en/documents/product-information/fictional-product-information_ro.pdf';
+    const { row, form } = exactProductFixture();
+    const singleScope = linkedDocument(
+      row,
+      { url: presentField(emaUrl) },
+      { url: emaUrl },
+    );
+    expect(resolve(row, form, singleScope)).toMatchObject({
+      status: 'unavailable',
+      reason: 'unsafe-url',
+    });
+
+    const multiWithoutSection = linkedDocument(
+      row,
+      {
+        url: presentField(emaUrl),
+        documentType: presentField('SmPC'),
+        productScope: 'explicit-multi-product-subdocument',
+        approvalScope: presentField(
+          'explicit-multi-product-subdocument-direct-link',
+        ),
+      },
+      { url: emaUrl, type: 'SmPC' },
+    );
+    expect(resolve(row, form, multiWithoutSection)).toMatchObject({
+      status: 'unavailable',
+      reason: 'missing-evidence',
+    });
+
+    const exactSubdocument = linkedDocument(
+      row,
+      {
+        url: presentField(emaUrl),
+        documentType: presentField('SmPC'),
+        productScope: 'explicit-multi-product-subdocument',
+        subdocumentReference: presentField(
+          'synthetic exact 500 mg fictional tablet presentation section',
+        ),
+        approvalScope: presentField(
+          'explicit-multi-product-subdocument-direct-link',
+        ),
+      },
+      { url: emaUrl, type: 'SmPC' },
+    );
+    expect(resolve(row, form, exactSubdocument)).toEqual(
+      verifiedFields(emaUrl, 'explicit-multi-product-subdocument-direct-link'),
+    );
+  });
+
+  it('rejects a document owned by another product even when identity evidence matches the caller', () => {
+    const first = exactProductFixture('SP-OWNER-001');
+    const second = exactProductFixture('SP-OWNER-002', {
+      cim: 'W00000002',
+      authorizationNumber: '12345/2026/02',
+    });
+    const foreign = linkedDocument(first.row);
+    const context = contextFor(
+      [first.row, second.row],
+      [first.form, second.form],
+      [foreign],
+    );
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: second.row,
+        regulatoryDocument: foreign,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'document-mismatch',
+    });
+  });
+
+  it('ignores stale caller objects and resolves against the exact sealed catalogue records', () => {
+    const { row, form } = exactProductFixture();
+    const regulatoryDocument = linkedDocument(row);
+    const context = contextFor([row], [form], [regulatoryDocument]);
+    const staleProduct = { ...row, commercialName: 'Stale wrong name' };
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: staleProduct,
+        regulatoryDocument,
+        context,
+        now: NOW,
+      }),
+    ).toEqual(verifiedFields());
+  });
+
   it('fails closed when the caller clock is not a canonical UTC instant', () => {
     const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence());
-    expect(resolve(row, form.displayName, doc, { now: 'not-a-date' })).toEqual({
+    const regulatoryDocument = linkedDocument(row);
+    expect(
+      resolve(row, form, regulatoryDocument, { now: 'not-a-date' }),
+    ).toEqual({
       status: 'unavailable',
       reason: 'invalid-clock',
       resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
@@ -261,8 +508,16 @@ describe('regulatory document direct-link resolver', () => {
   it('fails closed when exact product identity is unavailable', () => {
     const { row, form } = exactProductFixture();
     const incomplete = { ...row, strengthText: { status: 'missing' as const } };
-    const doc = linkedDocument(row, directLinkEvidence());
-    expect(resolve(incomplete, form.displayName, doc)).toEqual({
+    const regulatoryDocument = linkedDocument(row);
+    const context = contextFor([incomplete], [form], [regulatoryDocument]);
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: incomplete,
+        regulatoryDocument,
+        context,
+        now: NOW,
+      }),
+    ).toEqual({
       status: 'unavailable',
       reason: 'missing-product-identity',
       resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
@@ -270,10 +525,21 @@ describe('regulatory document direct-link resolver', () => {
   });
 
   it('fails closed when exact CIM and authorization identity are duplicated across products', () => {
-    const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence());
+    const first = exactProductFixture('SP-DUP-001');
+    const second = exactProductFixture('SP-DUP-002');
+    const regulatoryDocument = linkedDocument(first.row);
+    const context = contextFor(
+      [first.row, second.row],
+      [first.form, second.form],
+      [regulatoryDocument],
+    );
     expect(
-      resolve(row, form.displayName, doc, { duplicateProductIdentity: true }),
+      resolveRegulatoryDocumentLink({
+        product: first.row,
+        regulatoryDocument,
+        context,
+        now: NOW,
+      }),
     ).toEqual({
       status: 'unavailable',
       reason: 'duplicate-product-identity',
@@ -281,50 +547,74 @@ describe('regulatory document direct-link resolver', () => {
     });
   });
 
+  it('enforces approval and freshness deadlines at exact current-clock boundaries', () => {
+    const { row, form } = exactProductFixture();
+    const approvalFirst = linkedDocument(row, {
+      approvedAt: presentField('2026-01-01T00:00:00.000Z'),
+      approvalExpiresAt: presentField('2026-06-01T00:00:10.000Z'),
+      verifiedAt: presentField('2026-05-01T00:00:00.000Z'),
+      freshnessExpiresAt: presentField('2026-06-01T00:00:30.000Z'),
+    });
+    expect(
+      resolve(row, form, approvalFirst, { now: '2026-06-01T00:00:09.999Z' }),
+    ).toMatchObject({ status: 'verified-authorized' });
+    expect(
+      resolve(row, form, approvalFirst, { now: '2026-06-01T00:00:10.000Z' }),
+    ).toMatchObject({ status: 'unavailable', reason: 'approval-expired' });
+    expect(
+      resolve(row, form, approvalFirst, { now: '2026-06-01T00:00:11.000Z' }),
+    ).toMatchObject({ status: 'unavailable', reason: 'approval-expired' });
+
+    const freshnessFirst = linkedDocument(row, {
+      approvedAt: presentField('2026-01-01T00:00:00.000Z'),
+      approvalExpiresAt: presentField('2026-06-01T00:00:30.000Z'),
+      verifiedAt: presentField('2026-05-01T00:00:00.000Z'),
+      freshnessExpiresAt: presentField('2026-06-01T00:00:10.000Z'),
+    });
+    expect(
+      resolve(row, form, freshnessFirst, { now: '2026-06-01T00:00:09.999Z' }),
+    ).toMatchObject({ status: 'verified-authorized' });
+    expect(
+      resolve(row, form, freshnessFirst, { now: '2026-06-01T00:00:10.000Z' }),
+    ).toMatchObject({ status: 'unavailable', reason: 'verification-stale' });
+  });
+
   it('does not allow a direct link before approval or after approval expiry', () => {
     const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence());
+    const regulatoryDocument = linkedDocument(row);
     expect(
-      resolve(row, form.displayName, doc, { now: '2025-12-31T23:59:59.999Z' }),
+      resolve(row, form, regulatoryDocument, {
+        now: '2025-12-31T23:59:59.999Z',
+      }),
     ).toMatchObject({
       status: 'unavailable',
       reason: 'approval-not-active',
     });
     expect(
-      resolve(row, form.displayName, doc, { now: '2027-01-01T00:00:00.000Z' }),
+      resolve(row, form, regulatoryDocument, {
+        now: '2027-01-01T00:00:00.000Z',
+      }),
     ).toMatchObject({
       status: 'unavailable',
       reason: 'approval-expired',
     });
   });
 
-  it('does not allow a stale verification', () => {
-    const { row, form } = exactProductFixture();
-    const doc = linkedDocument(row, directLinkEvidence());
-    expect(
-      resolve(row, form.displayName, doc, { now: '2026-12-01T00:00:00.000Z' }),
-    ).toMatchObject({
-      status: 'unavailable',
-      reason: 'verification-stale',
-    });
-  });
-
   it('marks two verified same-type candidates ambiguous instead of choosing one', () => {
     const { row, form } = exactProductFixture();
-    const first = linkedDocument(row, directLinkEvidence());
+    const first = linkedDocument(row);
     const second = {
-      ...linkedDocument(row, directLinkEvidence()),
-      id: document('RD-LINK-SECOND', row.id).id,
+      ...linkedDocument(row),
+      id: buildDocument('RD-LINK-SECOND', row.id).id,
       sourceRecordKey: 'RD-LINK-SECOND',
     };
+    second.directLink = directLinkEvidence(second);
+    const context = contextFor([row], [form], [first, second]);
     const resolutions = resolveRegulatoryDocumentLinks(
       row,
-      form.displayName,
       [first, second],
-      {
-        duplicateProductIdentity: false,
-        now: NOW,
-      },
+      context,
+      NOW,
     );
     expect(Object.fromEntries(resolutions)).toEqual({
       [first.id]: {
@@ -340,59 +630,294 @@ describe('regulatory document direct-link resolver', () => {
     });
   });
 
-  it('allows one shared synthetic document URL only when each authorization is explicitly evidenced', () => {
-    const first = exactProductFixture('SP-LINK-001');
-    const second = exactProductFixture('SP-LINK-002', {
-      cim: 'W00000002',
-      authorizationNumber: '12345/2026/02',
-    });
-    const sharedScope = {
-      productScope: 'explicit-shared-authorizations' as const,
-      approvalScope: presentField('explicit-shared-authorization-direct-link'),
+  function sharedFixture(scope: 'correct' | 'single' | 'mixed') {
+    const form = dosageForm('DF-SHARED', 'fictional tablet');
+    const products: MedicationProduct[] = [];
+    const documents: RegulatoryDocument[] = [];
+    for (const suffix of ['01', '02', '03', '04', '05', '06']) {
+      const fixture = exactProductFixture(`SP-SHARED-${suffix}`, {
+        cim: `W434510${suffix}`,
+        authorizationNumber: `7321/2015/${suffix}`,
+      });
+      products.push(fixture.row);
+      const productScope =
+        scope === 'single' || (scope === 'mixed' && suffix === '02')
+          ? 'single-product'
+          : 'explicit-shared-authorizations';
+      const approvalScope =
+        productScope === 'single-product'
+          ? 'exact-product-direct-link'
+          : 'explicit-shared-authorization-direct-link';
+      documents.push(
+        linkedDocument(fixture.row, {
+          productScope,
+          approvalScope: presentField(approvalScope),
+          cim: presentField(`W434510${suffix}`),
+          authorizationNumber: presentField(`7321/2015/${suffix}`),
+        }),
+      );
+    }
+    return {
+      products,
+      forms: [
+        form,
+        ...products.map((row) => ({
+          ...form,
+          id:
+            row.dosageFormId.status === 'present'
+              ? row.dosageFormId.value
+              : form.id,
+        })),
+      ],
+      documents,
     };
-    const firstDoc = linkedDocument(first.row, directLinkEvidence(sharedScope));
-    const secondDoc = linkedDocument(
-      second.row,
-      directLinkEvidence({
-        ...sharedScope,
-        cim: presentField('W00000002'),
-        authorizationNumber: presentField('12345/2026/02'),
-      }),
+  }
+
+  it('retains six exact shared-authorization links only with explicit evidence for every participant', () => {
+    const fixture = sharedFixture('correct');
+    const context = contextFor(
+      fixture.products,
+      fixture.forms,
+      fixture.documents,
     );
-    expect(resolve(first.row, first.form.displayName, firstDoc)).toMatchObject({
-      status: 'verified-authorized',
-      url: RCP_URL,
-    });
-    expect(
-      resolve(second.row, second.form.displayName, secondDoc),
-    ).toMatchObject({
-      status: 'verified-authorized',
-      url: RCP_URL,
-    });
+    for (const [index, row] of fixture.products.entries()) {
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: row,
+          regulatoryDocument: fixture.documents[index]!,
+          context,
+          now: NOW,
+        }),
+      ).toEqual(
+        verifiedFields(RCP_URL, 'explicit-shared-authorization-direct-link'),
+      );
+    }
   });
 
-  it('requires the matching approval scope for a verified multi-product subdocument', () => {
-    const { row, form } = exactProductFixture();
-    const evidence = directLinkEvidence({
-      productScope: 'explicit-multi-product-subdocument',
-      approvalScope: presentField(
-        'explicit-multi-product-subdocument-direct-link',
-      ),
-    });
-    expect(
-      resolve(row, form.displayName, linkedDocument(row, evidence)),
-    ).toMatchObject({
-      status: 'verified-authorized',
-    });
-    const wrongScope = {
-      ...evidence,
-      approvalScope: presentField('exact-product-direct-link'),
+  it.each(['single', 'mixed'] as const)(
+    'rejects a shared destination with %s product scope evidence',
+    (scope) => {
+      const fixture = sharedFixture(scope);
+      const context = contextFor(
+        fixture.products,
+        fixture.forms,
+        fixture.documents,
+      );
+      for (const [index, row] of fixture.products.entries()) {
+        expect(
+          resolveRegulatoryDocumentLink({
+            product: row,
+            regulatoryDocument: fixture.documents[index]!,
+            context,
+            now: NOW,
+          }),
+        ).toMatchObject({
+          status: 'unavailable',
+          reason: 'approval-scope-mismatch',
+        });
+      }
+    },
+  );
+
+  it('does not trust a shared destination when one participant is missing full authorization evidence', () => {
+    const fixture = sharedFixture('correct');
+    const incomplete = {
+      ...fixture.documents[0]!,
+      directLink: {
+        ...fixture.documents[0]!.directLink!,
+        authorizationNumber: { status: 'missing' as const },
+      },
     };
+    const documents = [incomplete, ...fixture.documents.slice(1)];
+    const context = contextFor(fixture.products, fixture.forms, documents);
     expect(
-      resolve(row, form.displayName, linkedDocument(row, wrongScope)),
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[0]!,
+        regulatoryDocument: incomplete,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'missing-evidence' });
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[1]!,
+        regulatoryDocument: fixture.documents[1]!,
+        context,
+        now: NOW,
+      }),
     ).toMatchObject({
       status: 'unavailable',
       reason: 'approval-scope-mismatch',
+    });
+  });
+
+  it('indexes the canonical URL destination even when document metadata differs', () => {
+    const first = exactProductFixture('SP-URL-SHARE-01', {
+      cim: 'W43452001',
+      authorizationNumber: '7322/2015/01',
+    });
+    const second = exactProductFixture('SP-URL-SHARE-02', {
+      cim: 'W43452002',
+      authorizationNumber: '7322/2015/02',
+    });
+    const firstDocument = linkedDocument(
+      first.row,
+      {
+        documentVersion: presentField('synthetic-shared-v1'),
+        cim: presentField('W43452001'),
+        authorizationNumber: presentField('7322/2015/01'),
+      },
+      { documentVersion: presentField('synthetic-shared-v1') },
+    );
+    const secondDocument = linkedDocument(
+      second.row,
+      {
+        documentVersion: presentField('synthetic-shared-v2'),
+        cim: presentField('W43452002'),
+        authorizationNumber: presentField('7322/2015/02'),
+      },
+      { documentVersion: presentField('synthetic-shared-v2') },
+    );
+    const context = contextFor(
+      [first.row, second.row],
+      [first.form, second.form],
+      [firstDocument, secondDocument],
+    );
+    for (const [row, regulatoryDocument] of [
+      [first.row, firstDocument],
+      [second.row, secondDocument],
+    ] as const) {
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: row,
+          regulatoryDocument,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'approval-scope-mismatch',
+      });
+    }
+  });
+
+  it('does not let another same-presentation product inherit copied shared evidence', () => {
+    const fixture = sharedFixture('correct');
+    const other = exactProductFixture('SP-SHARED-07', {
+      cim: 'W43451007',
+      authorizationNumber: '7321/2015/07',
+    });
+    const copied = linkedDocument(other.row, {
+      productScope: 'explicit-shared-authorizations',
+      approvalScope: presentField('explicit-shared-authorization-direct-link'),
+      cim: presentField('W43451001'),
+      authorizationNumber: presentField('7321/2015/01'),
+    });
+    const products = [...fixture.products, other.row];
+    const forms = [...fixture.forms, other.form];
+    const documents = [...fixture.documents, copied];
+    const context = contextFor(products, forms, documents);
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: other.row,
+        regulatoryDocument: copied,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'product-identity-mismatch',
+    });
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[0]!,
+        regulatoryDocument: fixture.documents[0]!,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'approval-scope-mismatch',
+    });
+  });
+
+  it('keeps canonically distinct document IDs and versions byte-exact in both orders', () => {
+    const composedName = 'Fictivol\u0103';
+    const decomposedName = 'Fictivol\u0061\u0306';
+    const first = exactProductFixture('SP-UNICODE-COMPOSED', {
+      commercialName: composedName,
+    });
+    const second = exactProductFixture('SP-UNICODE-DECOMPOSED', {
+      commercialName: decomposedName,
+      cim: 'W00000002',
+      authorizationNumber: '12345/2026/02',
+    });
+    const composedDocument = linkedDocument(
+      first.row,
+      {
+        commercialName: presentField(composedName),
+        documentVersion: presentField('versiune\u0103'),
+        url: presentField('https://www.anm.ro/_/_RCP/FICT-COMPOSED.pdf'),
+      },
+      {
+        documentVersion: presentField('versiune\u0103'),
+        url: 'https://www.anm.ro/_/_RCP/FICT-COMPOSED.pdf',
+      },
+    );
+    const decomposedDocument = linkedDocument(
+      second.row,
+      {
+        commercialName: presentField(decomposedName),
+        documentVersion: presentField('versiunea\u0306'),
+        cim: presentField('W00000002'),
+        authorizationNumber: presentField('12345/2026/02'),
+        url: presentField('https://www.anm.ro/_/_RCP/FICT-DECOMPOSED.pdf'),
+      },
+      {
+        documentVersion: presentField('versiunea\u0306'),
+        url: 'https://www.anm.ro/_/_RCP/FICT-DECOMPOSED.pdf',
+      },
+    );
+    const context = contextFor(
+      [first.row, second.row],
+      [first.form, second.form],
+      [composedDocument, decomposedDocument],
+    );
+    for (const [row, regulatoryDocument] of [
+      [first.row, composedDocument],
+      [second.row, decomposedDocument],
+    ] as const) {
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: row,
+          regulatoryDocument,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({ status: 'verified-authorized' });
+    }
+    const mismatchedDocument = {
+      ...composedDocument,
+      directLink: {
+        ...composedDocument.directLink!,
+        commercialName: presentField(decomposedName),
+      },
+    };
+    const mismatchedContext = contextFor(
+      [first.row, second.row],
+      [first.form, second.form],
+      [mismatchedDocument, decomposedDocument],
+    );
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: first.row,
+        regulatoryDocument: mismatchedDocument,
+        context: mismatchedContext,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'product-identity-mismatch',
     });
   });
 });
@@ -400,8 +925,8 @@ describe('regulatory document direct-link resolver', () => {
 describe('regulatory document direct-link serialization', () => {
   it('round-trips optional evidence and accepts legacy documents without it', () => {
     const { row } = exactProductFixture();
-    const withEvidence = linkedDocument(row, directLinkEvidence());
-    const legacy = document('RD-LEGACY', row.id);
+    const withEvidence = linkedDocument(row);
+    const legacy = buildDocument('RD-LEGACY', row.id);
     const linked = {
       ...row,
       regulatoryDocumentIds: [withEvidence.id, legacy.id],
@@ -421,27 +946,36 @@ describe('regulatory document direct-link serialization', () => {
     expect(parsed.snapshot.regulatoryDocuments[1]?.directLink).toBeUndefined();
   });
 
-  it('rejects unknown and incomplete direct-link evidence keys', () => {
+  it('rejects unknown, incomplete, and blank direct-link evidence keys', () => {
     const { row } = exactProductFixture();
+    const linkedDocumentValue = linkedDocument(row);
     const linked = {
       ...row,
-      regulatoryDocumentIds: [linkedDocument(row, directLinkEvidence()).id],
+      regulatoryDocumentIds: [linkedDocumentValue.id],
     };
     const snapshot = sealCatalogue(
       emptyCatalogue({
         products: [linked],
-        regulatoryDocuments: [linkedDocument(row, directLinkEvidence())],
+        regulatoryDocuments: [linkedDocumentValue],
       }),
     );
     const payload = JSON.parse(serializeCatalogue(snapshot)) as {
       regulatoryDocuments: Record<string, unknown>[];
     };
-    const doc = payload.regulatoryDocuments[0]!;
-    const direct = doc.directLink as Record<string, unknown>;
+    const regulatoryDocument = payload.regulatoryDocuments[0]!;
+    const direct = regulatoryDocument.directLink as Record<string, unknown>;
     direct.unexpected = true;
     expect(deserializeCatalogue(JSON.stringify(payload)).ok).toBe(false);
     delete direct.unexpected;
     delete direct.matcherVersion;
     expect(deserializeCatalogue(JSON.stringify(payload)).ok).toBe(false);
+
+    const blankPayload = JSON.parse(serializeCatalogue(snapshot)) as {
+      regulatoryDocuments: Record<string, unknown>[];
+    };
+    const blankDirect = blankPayload.regulatoryDocuments[0]!
+      .directLink as Record<string, unknown>;
+    blankDirect.approvalReference = { status: 'present', value: '   ' };
+    expect(deserializeCatalogue(JSON.stringify(blankPayload)).ok).toBe(false);
   });
 });

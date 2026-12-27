@@ -10,13 +10,17 @@ struct CatalogueSnapshotShape {
     }
 
     private indirect enum Rule: Sendable {
-        case text, searchableProductName, utc, count, trueOnly, unit
+        case text, nonblankText, searchableProductName, utc, count, trueOnly, unit
         case id(String), oneOf(Set<String>), list(Rule), field(Rule), object([String: Rule])
         case objectWithOptional([String: Rule], [String: Rule])
 
         func accepts(_ value: Any) -> Bool {
             switch self {
             case .text: return (value as? String).map { !$0.isEmpty } == true
+            case .nonblankText:
+                return (value as? String).map {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                } == true
             case .searchableProductName:
                 return (value as? String).map { !CatalogueSearchIndex.normalize($0).isEmpty } == true
             case .utc:
@@ -109,6 +113,7 @@ struct CatalogueSnapshotShape {
     }
 
     private static let textField = Rule.field(.text)
+    private static let nonblankTextField = Rule.field(.nonblankText)
     private static let sourceUse = Rule.oneOf([
         "retrieval", "server-storage", "transformation", "display", "redistribution",
         "offline-cache", "commercial-use", "automated-test"
@@ -121,12 +126,17 @@ struct CatalogueSnapshotShape {
         "matcherVersion": .text,
         "targetKind": .oneOf(["direct-document", "register-search", "other-destination"]),
         "productScope": .oneOf(["single-product", "explicit-shared-authorizations", "explicit-multi-product-subdocument"]),
-        "documentType": textField, "language": textField, "documentVersion": textField, "url": textField,
-        "cim": textField, "authorizationNumber": textField, "commercialName": textField,
-        "strength": textField, "dosageForm": textField, "route": textField,
-        "approvalReference": textField, "approvalScope": textField,
-        "approvedAt": textField, "approvalExpiresAt": textField,
-        "verifiedAt": textField, "freshnessExpiresAt": textField
+        "documentType": nonblankTextField, "language": nonblankTextField,
+        "documentVersion": nonblankTextField, "url": nonblankTextField,
+        "documentId": nonblankTextField, "documentSourceId": nonblankTextField,
+        "documentSourceRecordKey": nonblankTextField, "documentSourceVersion": nonblankTextField,
+        "subdocumentReference": textField,
+        "cim": nonblankTextField, "authorizationNumber": nonblankTextField,
+        "commercialName": nonblankTextField, "strength": nonblankTextField,
+        "dosageForm": nonblankTextField, "route": nonblankTextField,
+        "approvalReference": nonblankTextField, "approvalScope": nonblankTextField,
+        "approvedAt": nonblankTextField, "approvalExpiresAt": nonblankTextField,
+        "verifiedAt": nonblankTextField, "freshnessExpiresAt": nonblankTextField
     ])
 
     private static func party(_ prefix: String) -> Rule {

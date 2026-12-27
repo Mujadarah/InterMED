@@ -76,6 +76,12 @@ export interface RegulatoryDocumentDirectLink {
   readonly language: FieldState<string>;
   readonly documentVersion: FieldState<string>;
   readonly url: FieldState<string>;
+  readonly documentId: FieldState<string>;
+  readonly documentSourceId: FieldState<string>;
+  readonly documentSourceRecordKey: FieldState<string>;
+  readonly documentSourceVersion: FieldState<string>;
+  /** Exact section/presentation evidence inside an explicitly multi-product document; missing otherwise. */
+  readonly subdocumentReference: FieldState<string>;
   readonly cim: FieldState<string>;
   readonly authorizationNumber: FieldState<string>;
   readonly commercialName: FieldState<string>;

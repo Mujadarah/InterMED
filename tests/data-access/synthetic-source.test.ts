@@ -5,6 +5,7 @@ import type {
 } from '@intermed/domain';
 import {
   CACHE_RIGHTS_STATUSES,
+  createRegulatoryDocumentLinkContext,
   DATASET_STATUSES,
   deserializeCatalogue,
   expandProductIngredients,
@@ -229,9 +230,8 @@ it('preserves explicit synthetic exact-link evidence through validation', () => 
   expect(
     resolveRegulatoryDocumentLink({
       product: fictivol,
-      dosageForm: form.displayName,
       regulatoryDocument: positive,
-      duplicateProductIdentity: false,
+      context: createRegulatoryDocumentLinkContext(snapshot),
       now: '2026-12-27T00:00:00Z',
     }),
   ).toMatchObject({

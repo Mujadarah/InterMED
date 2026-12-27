@@ -117,11 +117,14 @@ export { MedicationDetailIntegrityError } from './medication-detail';
 export type { DeserializeCatalogueResult } from './serialize';
 export { deserializeCatalogue, serializeCatalogue } from './serialize';
 export type {
+  RegulatoryDocumentLinkCatalogue,
+  RegulatoryDocumentLinkContext,
   RegulatoryDocumentLinkInput,
   RegulatoryDocumentLinkResolution,
   RegulatoryDocumentLinkUnavailableReason,
 } from './regulatory-document-link';
 export {
+  createRegulatoryDocumentLinkContext,
   PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
   resolveRegulatoryDocumentLink,
   resolveRegulatoryDocumentLinks,

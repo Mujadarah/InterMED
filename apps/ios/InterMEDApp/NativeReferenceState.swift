@@ -76,9 +76,12 @@ final class NativeReferenceState {
             if mode == "cold-damage" { try? Data("corrupt".utf8).write(to: slot, options: .atomic) }
             if mode == "warm-damage" { damageFixtureSlotOnRefresh = slot }
             let validUntil = mode == "expiring" ? Date().addingTimeInterval(18) : .distantFuture
-            runtime = try? NativeCatalogueRuntime.recoveryFixture(directory: directory,
-                                                                  failFirstDownload: mode != "online" && mode != "expiring",
-                                                                  validUntil: validUntil)
+            runtime = try? NativeCatalogueRuntime.recoveryFixture(
+                directory: directory,
+                failFirstDownload: mode != "online" && mode != "expiring",
+                validUntil: validUntil,
+                includeDirectLinkProduct: environment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] == "1"
+            )
             usesRecoveryFixture = true
             hasPrivateSession = true
             return
@@ -538,6 +541,17 @@ struct NativeCatalogueSnapshot: Sendable {
         return medicines[.init(id)] == nil ? .notCheckable : .available
     }
 
+    func regulatoryDocumentResolution(
+        productID: String,
+        documentID: String
+    ) -> CatalogueDocumentDirectLinkResolution? {
+        approved?.regulatoryDocumentResolution(productID: productID, documentID: documentID)
+    }
+
+    func verifiedRegulatoryDocumentURL(productID: String, documentID: String) -> URL? {
+        approved?.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID)
+    }
+
     func medicine(_ id: String) -> NativeMedicine? {
         guard let item = approved?.medicine(id) else { return medicines[.init(id)] }
         return NativeMedicine(
@@ -572,11 +586,6 @@ struct NativeCatalogueSnapshot: Sendable {
         return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv filtre", medicines: generated + [compound])
     }()
 
-    private static func fixtureURL(_ value: String) -> URL {
-        guard let url = URL(string: value) else { preconditionFailure("Invalid synthetic fixture URL") }
-        return url
-    }
-
     static let testTwins = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines:
         ["A", "B"].map { suffix in
             NativeMedicine(id: "test-twin-" + suffix, name: "Dublivol",
@@ -608,23 +617,7 @@ struct NativeCatalogueSnapshot: Sendable {
                                   publishedAt: .present("2026-01-03"), retrievedAt: .missing,
                                   lastCheckedAt: "2026-01-04T12:00:00Z",
                                   sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
-                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled,
-                                  directLinkResolution: .verifiedAuthorized(
-                                    url: fixtureURL("https://www.anm.ro/_/_RCP/FICT-RCP-ONLY.pdf"),
-                                    approvalReference: "synthetic-ui-link-approval-001",
-                                    approvalScope: "exact-product-direct-link"
-                                  )),
-                            .init(id: "test-document-pil-direct", type: "PIL", title: .present("Prospect fictiv direct"),
-                                  language: .present("ro"), version: .present("fictiv-pil-2026-01"),
-                                  publishedAt: .present("2026-01-03"), retrievedAt: .missing,
-                                  lastCheckedAt: "2026-01-04T12:00:00Z",
-                                  sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
-                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled,
-                                  directLinkResolution: .verifiedAuthorized(
-                                    url: fixtureURL("https://www.anm.ro/_/_PRO/FICT-PIL-DIRECT.pdf"),
-                                    approvalReference: "synthetic-ui-link-approval-001",
-                                    approvalScope: "exact-product-direct-link"
-                                  ))
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
                            ]),
             NativeMedicine(id: "test-invalid-cim", name: "Plusvol",
                            ingredient: "Plusvolină", strength: "7 unități fictive",

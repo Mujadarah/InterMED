@@ -6,7 +6,8 @@ private enum RecoveryFixtureFailure: Error {
 }
 
 extension NativeCatalogueRuntime {
-    public static func recoveryFixture(directory: URL, failFirstDownload: Bool, validUntil: Date = .distantFuture) throws -> Self {
+    public static func recoveryFixture(directory: URL, failFirstDownload: Bool, validUntil: Date = .distantFuture,
+                                       includeDirectLinkProduct: Bool = false) throws -> Self {
         let publication = "2026-01-01T00:00:00Z"
         let sourceID = "ds\u{1f}fictional\u{1f}cache-recovery"
         let generationID = "dv\u{1f}fictional\u{1f}cache-recovery"
@@ -36,6 +37,80 @@ extension NativeCatalogueRuntime {
             "sourceVersion": version, "datasetVersionId": generationID,
             "firstSeenAt": publication, "lastSeenAt": publication, "status": "active"
         ]]
+        if includeDirectLinkProduct {
+            let productID = "mp\u{1f}fictional\u{1f}direct-link-ui"
+            let rcpID = "rd\u{1f}fictional\u{1f}direct-link-ui-rcp"
+            let pilID = "rd\u{1f}fictional\u{1f}direct-link-ui-pil"
+            snapshot["products"]?.append([
+                "id": productID, "sourceId": sourceID, "sourceProductId": "direct-link-ui",
+                "commercialName": "Directlinkin UI", "cim": ["status": "present", "value": "FICT-CIM-DIRECT"],
+                "originalDciText": ["status": "present", "value": "Directlinkina"],
+                "strengthText": ["status": "present", "value": "25 mg/5 ml"],
+                "dosageFormId": ["status": "present", "value": formID],
+                "route": ["status": "present", "value": "oral-fictional"],
+                "atcCodeIds": [String](), "manufacturerIds": [String](),
+                "regulatoryDocumentIds": [rcpID, pilID],
+                "marketingAuthorizationHolderId": missing,
+                "authorizationNumber": ["status": "present", "value": "AUTH-DIRECT-UI"],
+                "authorizationDate": missing, "authorizationStatus": missing,
+                "presentationOrPackDescription": missing,
+                "sourceVersion": version, "datasetVersionId": generationID,
+                "firstSeenAt": publication, "lastSeenAt": publication, "status": "active"
+            ])
+            struct DocumentSpec {
+                let documentID: String
+                let recordKey: String
+                let type: String
+                let title: String
+                let url: String
+                let documentVersion: String
+            }
+            func evidence(_ value: String) -> [String: String] { ["status": "present", "value": value] }
+            func directEvidence(_ spec: DocumentSpec) -> [String: Any] {
+                [
+                    "matcherVersion": "product-document-link-resolver-1",
+                    "targetKind": "direct-document",
+                    "productScope": "single-product",
+                    "documentType": evidence(spec.type), "language": evidence("ro"),
+                    "documentVersion": evidence(spec.documentVersion), "url": evidence(spec.url),
+                    "documentId": evidence(spec.documentID), "documentSourceId": evidence(sourceID),
+                    "documentSourceRecordKey": evidence(spec.recordKey), "documentSourceVersion": evidence(version),
+                    "subdocumentReference": ["status": "missing"],
+                    "cim": evidence("FICT-CIM-DIRECT"), "authorizationNumber": evidence("AUTH-DIRECT-UI"),
+                    "commercialName": evidence("Directlinkin UI"), "strength": evidence("25 mg/5 ml"),
+                    "dosageForm": evidence("Sirop fictiv de recuperare"), "route": evidence("oral-fictional"),
+                    "approvalReference": evidence("synthetic-ui-direct-link-approval"),
+                    "approvalScope": evidence("exact-product-direct-link"),
+                    "approvedAt": evidence("2026-01-01T00:00:00Z"),
+                    "approvalExpiresAt": evidence("2099-01-01T00:00:00Z"),
+                    "verifiedAt": evidence("2026-01-01T00:00:00Z"),
+                    "freshnessExpiresAt": evidence("2099-01-01T00:00:00Z")
+                ]
+            }
+            func document(_ spec: DocumentSpec) -> [String: Any] {
+                [
+                    "id": spec.documentID, "productId": productID, "type": spec.type,
+                    "title": evidence(spec.title), "language": evidence("ro"),
+                    "documentVersion": evidence(spec.documentVersion), "url": spec.url,
+                    "publishedAt": missing, "retrievedAt": missing,
+                    "lastCheckedAt": publication, "checksum": missing, "cachedContentReference": missing,
+                    "cacheRightsStatus": "not-assessed", "sourceId": sourceID,
+                    "sourceVersion": version, "datasetVersionId": generationID,
+                    "sourceRecordKey": spec.recordKey,
+                    "directLink": directEvidence(spec)
+                ]
+            }
+            snapshot["regulatoryDocuments"] = [
+                document(DocumentSpec(documentID: rcpID, recordKey: "direct-link-ui-rcp", type: "RCP",
+                                      title: "RCP fictiv resolver UI",
+                                      url: "https://www.anm.ro/_/_RCP/FICT-UI-RCP.pdf",
+                                      documentVersion: "ui-rcp-2026-01")),
+                document(DocumentSpec(documentID: pilID, recordKey: "direct-link-ui-pil", type: "PIL",
+                                      title: "Prospect fictiv resolver UI",
+                                      url: "https://www.anm.ro/_/_PRO/FICT-UI-PIL.pdf",
+                                      documentVersion: "ui-pil-2026-01"))
+            ]
+        }
         snapshot["dataSources"] = [[
             "id": sourceID, "sourceKey": "anmdmr.nomenclator", "name": "Fictional recovery catalogue",
             "authority": "Fictional", "jurisdiction": missing, "url": "https://example.invalid",
@@ -73,7 +148,8 @@ extension NativeCatalogueRuntime {
         ]
         let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))
         let grant = ShellTestCatalogueApproval(generationID: generationID, checksum: checksum, rightsReference: rights,
-                                              clinicalReviewReference: review, validUntil: validUntil)
+                                              clinicalReviewReference: review, validUntil: validUntil,
+                                              permitsRegulatoryDocumentDirectLinks: includeDirectLinkProduct)
         return Self(directory: directory, grants: [grant],
                     loader: RecoveryFixtureLoader(candidate: .init(manifest: manifest, payload: bytes),
                                                   failNextDownload: failFirstDownload), clock: { Date() })

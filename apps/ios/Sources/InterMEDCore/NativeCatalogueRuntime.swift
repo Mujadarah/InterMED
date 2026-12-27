@@ -55,7 +55,25 @@ public struct NativeApprovedCatalogue: Sendable {
 
     public func medicine(_ id: String) -> CatalogueDisplayRecord? {
         guard clock() < validUntil else { return nil }
-        return display.record(id: id)
+        return display.record(id: id, now: clock())
+    }
+
+    /// Reauthorize the open action at the deliberate tap time. A stale displayed
+    /// resolution or URL is never sufficient by itself.
+    public func regulatoryDocumentResolution(
+        productID: String,
+        documentID: String
+    ) -> CatalogueDocumentDirectLinkResolution? {
+        let instant = clock()
+        guard instant < validUntil else { return nil }
+        return display.directLinkResolution(productID: productID, documentID: documentID, now: instant)
+    }
+
+    public func verifiedRegulatoryDocumentURL(productID: String, documentID: String) -> URL? {
+        guard case .verifiedAuthorized(let url, _, _, _, _) = regulatoryDocumentResolution(
+            productID: productID, documentID: documentID
+        ) else { return nil }
+        return url
     }
 }
 
