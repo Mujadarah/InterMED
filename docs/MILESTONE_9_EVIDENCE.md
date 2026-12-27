@@ -939,3 +939,38 @@ Scenario status at logic 4.0.0: **all scenarios 1–14 and both severity-conflic
 owner-approved.** The boundaries above still apply. This approves assessment behaviour
 only: it does not approve a live provider, a medication database, severity mappings,
 dosing rules, public clinical release or M10 presentation.
+
+## 2026-12-27 · Assessment logic 4.0.1 · Pending owner review
+
+Synthetic TypeScript development only. This patch corrects duplicate coverage
+classification without changing the public contract. The 4.0.0 approvals above
+remain historical. No approval carries over to 4.0.1. No clinical use, source
+rights, provider activation or release is authorized.
+
+A temporary collector replayed the pinned `599adb2d70cb8df62b814c586297810783fc6d81`
+interaction dimensions and source identity tests against both versions, changing
+only expected version strings in the test inputs. All 40 tests passed on each
+version, including scenarios 1–14 and both severity tests. In call order within
+each file, all 58 assessments matched after normalizing only `logicVersion`.
+All 31 merge outputs matched byte for byte.
+
+New regressions in `tests/domain/interaction-dimensions.test.ts` exercise
+`evaluateInteractions` and `assessInteractionPair`:
+
+- Three fictional ingredients yield three pairs. In either row order, two
+  retain complete `covered-no-record` coverage. The repeated pair previously
+  assessed as complete when the no-record row came first. It now has
+  `coverageComplete: false`, `no-coverage`, `provider-pair-coverage-invalid`
+  and `stale-source-data`. Its status is `not-covered` or, when supplied,
+  `unsupported-context` with that limitation retained. No evidence conflict arises.
+- Repeated reported rows and records beside a disagreeing source retain two
+  distinct current record IDs and two documenting positions in either source
+  order. Coverage is incomplete, evidence conflict is true and coverage
+  discrepancy is false.
+- A withdrawn-only repeated pair stays uncovered with one historical record
+  and no current finding. Both `only-inactive-records` and
+  `provider-pair-coverage-invalid` now appear in the pair assessment.
+
+At the pinned base, Swift's `SyntheticInteractionPreview.swift` constructs one
+assessment per fictional source and pair from closed enums. It cannot ingest
+duplicate provider rows. No native behavior was changed or tested.

@@ -175,7 +175,11 @@ export function buildEvaluatedCoverage(
         sourceId: result.sourceId,
         sourceVersion: result.sourceVersion,
         retrievedAt: coverage.retrievedAt ?? result.retrievedAt,
-        reason: 'only-inactive-records',
+        // Assessment derives inactive history from the retained records.
+        reason:
+          coverage.reason === 'provider-pair-coverage-invalid'
+            ? coverage.reason
+            : 'only-inactive-records',
         ...(coverage.stale ? { stale: true } : {}),
       };
     }

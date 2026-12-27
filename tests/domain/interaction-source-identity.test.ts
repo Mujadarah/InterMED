@@ -117,7 +117,7 @@ it('same sourceId via two providers with different severity terms is within-sour
   );
   wordingGuard(result);
   wordingGuard(merged);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
   expect(isDeeplyFrozen(merged)).toBe(true);
   expect(isDeeplyFrozen(result)).toBe(true);
 });
@@ -144,7 +144,7 @@ it('different sourceId values with different severity terms stay a cross-source 
   expect(merged.disagreements).toHaveLength(1);
   expect(merged.disagreements[0]?.reasons).toContain('severity-terms-differ');
   wordingGuard(result);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('same sourceId with one reporting and one no-record provider is within-source, not a coverage discrepancy', async () => {
@@ -177,7 +177,7 @@ it('same sourceId with one reporting and one no-record provider is within-source
     }),
   );
   wordingGuard(result);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('different sourceId values with one documenting and one no-record source stay a coverage discrepancy', async () => {
@@ -202,7 +202,7 @@ it('different sourceId values with one documenting and one no-record source stay
   expect(result.evidence.evidenceConflict).toBe(false);
   expect(merged.coverageDiscrepancies).toHaveLength(1);
   wordingGuard(result);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('mixed: S1 documents and has no record via two providers plus S2 no record gives a cross-source discrepancy and an S1 within-source entry', async () => {
@@ -247,7 +247,7 @@ it('mixed: S1 documents and has no record via two providers plus S2 no record gi
     }),
   );
   wordingGuard(result);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('same sourceId with different sourceVersion values is the same source', async () => {
@@ -292,8 +292,8 @@ it('same sourceId with different sourceVersion values is the same source', async
   expect(versionMerged.coverageDiscrepancies).toEqual([]);
   wordingGuard(result);
   wordingGuard(versionResult);
-  expect(result.logicVersion).toBe('4.0.0');
-  expect(versionResult.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
+  expect(versionResult.logicVersion).toBe('4.0.1');
 });
 
 it('provider order never changes source-identity results', async () => {
@@ -325,7 +325,7 @@ it('provider order never changes source-identity results', async () => {
   const forwardAssessment = assessInteractionPair(forward, CONTRACT_PAIR_AB);
   const reversedAssessment = assessInteractionPair(reversed, CONTRACT_PAIR_AB);
   expect(reversedAssessment).toEqual(forwardAssessment);
-  expect(forwardAssessment.logicVersion).toBe('4.0.0');
+  expect(forwardAssessment.logicVersion).toBe('4.0.1');
   expect(isDeeplyFrozen(forward.withinSourceInconsistencies)).toBe(true);
   expect(isDeeplyFrozen(forwardAssessment)).toBe(true);
 });
@@ -367,7 +367,7 @@ it('merge level keeps same-source differences out of cross-source lists', async 
     expect(new Set(ids).size).toBeGreaterThan(1);
   }
   wordingGuard(merged);
-  expect(INTERACTION_ASSESSMENT_LOGIC_VERSION).toBe('4.0.0');
+  expect(INTERACTION_ASSESSMENT_LOGIC_VERSION).toBe('4.0.1');
 });
 
 it('a merged within-source entry is reported only when the validated evidence for the pair shows it', async () => {
