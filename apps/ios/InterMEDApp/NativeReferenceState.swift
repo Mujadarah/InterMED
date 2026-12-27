@@ -80,7 +80,8 @@ final class NativeReferenceState {
                 directory: directory,
                 failFirstDownload: mode != "online" && mode != "expiring",
                 validUntil: validUntil,
-                includeDirectLinkProduct: environment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] == "1"
+                includeDirectLinkProduct: environment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] == "1",
+                includeExpiringSharedDirectLinkPeer: environment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] == "1"
             )
             usesRecoveryFixture = true
             hasPrivateSession = true

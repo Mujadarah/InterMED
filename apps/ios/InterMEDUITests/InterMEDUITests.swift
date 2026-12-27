@@ -828,6 +828,124 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testDirectDocumentDetailRetainsDeepScrollAndActionsAcrossForeground() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
+        app.launch()
+        assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+            app,
+            query: "directlinkin",
+            productID: "mp\u{1f}fictional\u{1f}direct-link-ui"
+        )
+    }
+
+    @MainActor
+    func testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+        openDemoCatalogue(app)
+        assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+            app,
+            query: "plusvol",
+            productID: "test-invalid-cim"
+        )
+    }
+
+    @MainActor
+    private func assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+        _ app: XCUIApplication,
+        query: String,
+        productID: String
+    ) {
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText(query)
+        let row = app.buttons["catalogue-product-" + productID]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let bottomAnchor = app.staticTexts["Nu pentru uz clinic"]
+        for _ in 0..<12 where !bottomAnchor.isHittable { app.swipeUp() }
+        XCTAssertTrue(bottomAnchor.isHittable, "The bottom source-section anchor must be visible before backgrounding")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(
+            bottomAnchor.wait(for: \.isHittable, toEqual: true, timeout: 5),
+            "Returning to the detail must preserve the deeply scrolled source-section anchor"
+        )
+
+        let copy = app.buttons["copy-medication-cim"]
+        for _ in 0..<10 where !copy.exists { app.swipeDown() }
+        XCTAssertTrue(copy.waitForExistence(timeout: 2))
+        for _ in 0..<20 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+
+        let favorite = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        favorite.tap()
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
+        app.launch()
+
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText("directlinkin")
+        let row = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}direct-link-ui"]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let openRCP = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openRCP, app: app) {
+            nudgeContentTowardFullVisibility(openRCP, app: app)
+        }
+        XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app), "The shared link must open before the peer deadline")
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
+
+        let closed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: openRCP
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [closed], timeout: 30),
+            .completed,
+            "The visible open action must refresh closed when the earlier shared participant approval expires"
+        )
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
+    }
+
+    @MainActor
     func testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy() {
         continueAfterFailure = false
         let app = XCUIApplication()

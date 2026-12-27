@@ -344,6 +344,60 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         ])
     }
 
+    func testRepeatedByteExactDocumentIDRendersOnceWithoutFalseAmbiguity() throws {
+        var root = try readCatalogueFixture()
+        try makeFirstDocumentDirectLinked(&root)
+        let firstID = try XCTUnwrap(root["regulatoryDocuments"]?[0]["id"] as? String)
+        root["products"]?[0]["regulatoryDocumentIds"] = [firstID, firstID]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let rows = try XCTUnwrap(projection.record(id: productID)?.regulatoryDocuments)
+        XCTAssertEqual(rows.map(\.id), [firstID])
+        guard case .verifiedAuthorized = rows[0].directLinkResolution else {
+            return XCTFail("A repeated exact declared ID must render once and must not count as two candidates")
+        }
+    }
+
+    func testComposedDecomposedDistinctDocumentIDsRemainSeparateInBothOrders() throws {
+        for reversed in [false, true] {
+            var root = try readCatalogueFixture()
+            try makeFirstDocumentDirectLinked(&root)
+            var documents = try XCTUnwrap(root["regulatoryDocuments"])
+            let composedID = "rd\u{1f}source.synthetic\u{1f}RD-Fictivă"
+            let decomposedID = "rd\u{1f}source.synthetic\u{1f}RD-Fictiva\u{0306}"
+            var first = try XCTUnwrap(documents.first)
+            first["id"] = composedID
+            first["sourceRecordKey"] = "RD-COMPOSED-DISTINCT"
+            var firstDirect = try XCTUnwrap(first["directLink"] as? [String: Any])
+            firstDirect["documentId"] = presentFieldValue(composedID)
+            firstDirect["documentSourceRecordKey"] = presentFieldValue("RD-COMPOSED-DISTINCT")
+            first["directLink"] = firstDirect
+            var second = first
+            second["id"] = decomposedID
+            second["sourceRecordKey"] = "RD-DECOMPOSED-DISTINCT"
+            var secondDirect = try XCTUnwrap(second["directLink"] as? [String: Any])
+            secondDirect["documentId"] = presentFieldValue(decomposedID)
+            secondDirect["documentSourceRecordKey"] = presentFieldValue("RD-DECOMPOSED-DISTINCT")
+            second["directLink"] = secondDirect
+            let ordered = reversed ? [second, first] : [first, second]
+            documents[0] = ordered[0]
+            documents.insert(ordered[1], at: 1)
+            root["regulatoryDocuments"] = documents
+            root["products"]?[0]["regulatoryDocumentIds"] = ordered.compactMap { $0["id"] as? String }
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            let rows = try XCTUnwrap(projection.record(id: productID)?.regulatoryDocuments)
+            XCTAssertEqual(rows.map(\.id), ordered.compactMap { $0["id"] as? String })
+            XCTAssertEqual(rows.map(\.directLinkResolution), [
+                .unavailable(reason: .ambiguousDocument), .unavailable(reason: .ambiguousDocument)
+            ], "byte-distinct composed/decomposed IDs must remain two distinct same-type candidates")
+        }
+    }
+
     func testSharedDocumentURLRequiresExplicitEvidenceForEachAuthorization() throws {
         var root = try readCatalogueFixture()
         try makeFirstDocumentDirectLinked(&root, directOverride: [
@@ -691,6 +745,39 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
             XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
                            .unavailable(reason: .approvalScopeMismatch),
                            "one temporally invalid participant must close the whole shared destination")
+        }
+    }
+
+    func testSharedDocumentReturnsEarliestParticipantApprovalAndFreshnessDeadlines() throws {
+        for key in ["approvalExpiresAt", "freshnessExpiresAt"] {
+            var root = try makeSharedDirectLinkFixture(count: 6)
+            let peerExpiry = "2026-06-01T00:00:10Z"
+            let selectedExpiry = "2026-06-01T00:00:30Z"
+            for index in 0..<6 {
+                var direct = try XCTUnwrap(root["regulatoryDocuments"]?[index]["directLink"] as? [String: Any])
+                direct[key] = presentFieldValue(index == 0 ? peerExpiry : index == 1 ? selectedExpiry : "2027-01-01T00:00:00Z")
+                root["regulatoryDocuments"]?[index]["directLink"] = direct
+            }
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let selectedID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+            let before = try CatalogueDisplayProjection(
+                validatedSnapshot: root,
+                now: directLinkDate("2026-06-01T00:00:09Z")
+            )
+            let resolution = try XCTUnwrap(before.record(id: selectedID)?.regulatoryDocuments.first?.directLinkResolution)
+            guard case .verifiedAuthorized(_, let approvalReference, let approvalScope, let approvalExpiresAt, let freshnessExpiresAt) = resolution else {
+                return XCTFail("The selected shared product must be authorized before the peer deadline")
+            }
+            XCTAssertEqual(approvalReference, directLinkApprovalReference)
+            XCTAssertEqual(approvalScope, "explicit-shared-authorization-direct-link")
+            XCTAssertEqual(key == "approvalExpiresAt" ? approvalExpiresAt : freshnessExpiresAt, directLinkDate(peerExpiry))
+            for rawNow in ["2026-06-01T00:00:10Z", "2026-06-01T00:00:11Z"] {
+                let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkDate(rawNow))
+                XCTAssertEqual(projection.record(id: selectedID)?.regulatoryDocuments.first?.directLinkResolution,
+                               .unavailable(reason: .approvalScopeMismatch),
+                               "the shared destination must close at the peer deadline boundary")
+            }
         }
     }
 

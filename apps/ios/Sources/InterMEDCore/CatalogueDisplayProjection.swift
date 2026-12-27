@@ -350,14 +350,17 @@ struct CatalogueDisplayProjection: Sendable {
             guard let documentIDs = record["regulatoryDocumentIds"] as? [String] else {
                 throw CatalogueSnapshotReferences.Failure.missingReference
             }
-            let entries = try documentIDs.map { documentID in
+            var entries: [ProjectedDocument] = []
+            var seenDocumentIDs = Set<Data>()
+            for documentID in documentIDs {
+                guard seenDocumentIDs.insert(Data(documentID.utf8)).inserted else { continue }
                 guard let document = documents[Data(documentID.utf8)] else {
                     throw CatalogueSnapshotReferences.Failure.missingReference
                 }
                 guard document.owner == Data(id.utf8) else {
                     throw CatalogueSnapshotReferences.Failure.wrongDocumentOwner
                 }
-                return document
+                entries.append(document)
             }
             let directResolutions = Self.resolveDirectLinkResolutions(
                 product: record, form: form, documents: entries,
@@ -668,15 +671,16 @@ struct CatalogueDisplayProjection: Sendable {
         guard sharedScopeIsValid(document: document, binding: binding, context: context, instant: instant) else {
             return unavailable(.approvalScopeMismatch)
         }
-        guard let approvalExpiresAt = utcMillis(binding.approvalExpiresAtText),
-              let freshnessExpiresAt = utcMillis(binding.freshnessExpiresAtText),
+        let sharedBounds = earliestSharedTemporalBounds(document: document, context: context)
+        guard let selectedApprovalExpiresAt = utcMillis(binding.approvalExpiresAtText),
+              let selectedFreshnessExpiresAt = utcMillis(binding.freshnessExpiresAtText),
               let url = URL(string: binding.expectedURL) else { return unavailable(.malformedURL) }
         return .verifiedAuthorized(
             url: url,
             approvalReference: binding.approvalReference,
             approvalScope: binding.approvalScope,
-            approvalExpiresAt: Date(timeIntervalSince1970: approvalExpiresAt),
-            freshnessExpiresAt: Date(timeIntervalSince1970: freshnessExpiresAt)
+            approvalExpiresAt: Date(timeIntervalSince1970: sharedBounds?.approval ?? selectedApprovalExpiresAt),
+            freshnessExpiresAt: Date(timeIntervalSince1970: sharedBounds?.freshness ?? selectedFreshnessExpiresAt)
         )
     }
 
@@ -699,6 +703,25 @@ struct CatalogueDisplayProjection: Sendable {
                   !context.duplicateProductIdentityKeys.contains(participantBinding.productKey) else { return false }
             return temporalUnavailableReason(binding: participantBinding, instant: instant) == nil
         }
+    }
+
+    private static func earliestSharedTemporalBounds(
+        document: ProjectedDocument,
+        context: DirectLinkResolutionContext
+    ) -> (approval: TimeInterval, freshness: TimeInterval)? {
+        guard let destination = destinationKey(for: document),
+              let use = context.destinationUses[destination], use.productKeys.count > 1 else { return nil }
+        var earliestApproval: TimeInterval?
+        var earliestFreshness: TimeInterval?
+        for participant in use.participants {
+            guard let binding = participant.exactBinding,
+                  let approval = utcMillis(binding.approvalExpiresAtText),
+                  let freshness = utcMillis(binding.freshnessExpiresAtText) else { continue }
+            earliestApproval = min(earliestApproval ?? approval, approval)
+            earliestFreshness = min(earliestFreshness ?? freshness, freshness)
+        }
+        guard let earliestApproval, let earliestFreshness else { return nil }
+        return (approval: earliestApproval, freshness: earliestFreshness)
     }
 
     private static func meaningfulText(_ value: String) -> String? {

@@ -761,6 +761,87 @@ describe('regulatory document direct-link resolver', () => {
     );
   });
 
+  it('deduplicates repeated byte-exact declared IDs while canonically distinct IDs remain separate', () => {
+    const { row, form } = exactProductFixture();
+    const makeUnicodeDocument = (
+      id: RegulatoryDocument['id'],
+      recordKey: string,
+      url: string,
+      version: string,
+    ) => {
+      const base = {
+        ...linkedDocument(row),
+        id,
+        sourceRecordKey: recordKey,
+        url,
+        documentVersion: presentField(version),
+      };
+      return {
+        ...base,
+        directLink: directLinkEvidence(base, {
+          url: presentField(url),
+          documentVersion: presentField(version),
+        }),
+      };
+    };
+    const composedRecordKey = 'RD-Fictivă';
+    const decomposedRecordKey = 'RD-Fictiva\u0306';
+    const composed = makeUnicodeDocument(
+      buildDocument(composedRecordKey, row.id).id,
+      composedRecordKey,
+      'https://www.anm.ro/_/_RCP/FICT-COMPOSED.pdf',
+      'unicode-composed-v1',
+    );
+    const decomposed = makeUnicodeDocument(
+      buildDocument(decomposedRecordKey, row.id).id,
+      decomposedRecordKey,
+      'https://www.anm.ro/_/_RCP/FICT-DECOMPOSED.pdf',
+      'unicode-decomposed-v1',
+    );
+
+    const repeatedOwner = {
+      ...row,
+      regulatoryDocumentIds: [composed.id, composed.id],
+    };
+    const repeatedContext = contextFor([repeatedOwner], [form], [composed]);
+    const repeated = resolveRegulatoryDocumentLinks(
+      repeatedOwner,
+      [],
+      repeatedContext,
+      NOW,
+    );
+    expect([...repeated.keys()]).toEqual([composed.id]);
+    expect(repeated.get(composed.id)).toMatchObject({
+      status: 'verified-authorized',
+    });
+
+    for (const reverse of [false, true]) {
+      const ordered = reverse ? [decomposed, composed] : [composed, decomposed];
+      const owner = {
+        ...row,
+        regulatoryDocumentIds: ordered.map(
+          (regulatoryDocument) => regulatoryDocument.id,
+        ),
+      };
+      const context = contextFor([owner], [form], ordered);
+      const resolutions = resolveRegulatoryDocumentLinks(
+        owner,
+        [],
+        context,
+        NOW,
+      );
+      expect([...resolutions.keys()]).toEqual(
+        ordered.map((regulatoryDocument) => regulatoryDocument.id),
+      );
+      for (const regulatoryDocument of ordered) {
+        expect(resolutions.get(regulatoryDocument.id)).toMatchObject({
+          status: 'unavailable',
+          reason: 'ambiguous-document',
+        });
+      }
+    }
+  });
+
   function sharedFixture(scope: 'correct' | 'single' | 'mixed') {
     const form = dosageForm('DF-SHARED', 'fictional tablet');
     const products: MedicationProduct[] = [];
@@ -1064,6 +1145,55 @@ describe('regulatory document direct-link resolver', () => {
         status: 'unavailable',
         reason: 'approval-scope-mismatch',
       });
+    },
+  );
+
+  it.each([
+    ['approval', 'approvalExpiresAt'],
+    ['freshness', 'freshnessExpiresAt'],
+  ] as const)(
+    'returns the earliest shared participant %s deadline while preserving selected provenance',
+    (_label, field) => {
+      const fixture = sharedFixture('correct');
+      const peerExpiry = '2026-06-01T00:00:10.000Z';
+      const selectedExpiry = '2026-06-01T00:00:30.000Z';
+      const documents = fixture.documents.map((regulatoryDocument, index) => ({
+        ...regulatoryDocument,
+        directLink: {
+          ...regulatoryDocument.directLink!,
+          [field]: presentField(
+            index === 0
+              ? peerExpiry
+              : index === 1
+                ? selectedExpiry
+                : '2027-01-01T00:00:00.000Z',
+          ),
+        },
+      }));
+      const context = contextFor(fixture.products, fixture.forms, documents);
+      const resolveSelected = (now: string) =>
+        resolveRegulatoryDocumentLink({
+          product: fixture.products[1]!,
+          regulatoryDocument: documents[1]!,
+          context,
+          now,
+        });
+
+      const before = resolveSelected('2026-06-01T00:00:09.000Z');
+      expect(before).toMatchObject({
+        status: 'verified-authorized',
+        approvalReference: APPROVAL_REFERENCE,
+        approvalScope: 'explicit-shared-authorization-direct-link',
+        [field]: peerExpiry,
+      });
+      for (const now of [
+        '2026-06-01T00:00:10.000Z',
+        '2026-06-01T00:00:11.000Z',
+      ]) {
+        const resolution = resolveSelected(now);
+        expect(resolution).toMatchObject({ status: 'unavailable' });
+        expect(resolution).not.toHaveProperty('url');
+      }
     },
   );
 

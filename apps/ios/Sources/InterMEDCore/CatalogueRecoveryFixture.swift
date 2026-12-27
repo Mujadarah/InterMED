@@ -3,11 +3,13 @@ import Foundation
 
 private enum RecoveryFixtureFailure: Error {
     case invalidCountEncoding
+    case invalidDirectLinkFixture
 }
 
 extension NativeCatalogueRuntime {
     public static func recoveryFixture(directory: URL, failFirstDownload: Bool, validUntil: Date = .distantFuture,
-                                       includeDirectLinkProduct: Bool = false) throws -> Self {
+                                       includeDirectLinkProduct: Bool = false,
+                                       includeExpiringSharedDirectLinkPeer: Bool = false) throws -> Self {
         let publication = "2026-01-01T00:00:00Z"
         let sourceID = "ds\u{1f}fictional\u{1f}cache-recovery"
         let generationID = "dv\u{1f}fictional\u{1f}cache-recovery"
@@ -110,6 +112,45 @@ extension NativeCatalogueRuntime {
                                       url: "https://www.anm.ro/_/_PRO/FICT-UI-PIL.pdf",
                                       documentVersion: "ui-pil-2026-01"))
             ]
+            if includeExpiringSharedDirectLinkPeer {
+                guard var rcpDocument = snapshot["regulatoryDocuments"]?.first,
+                      var selectedDirect = rcpDocument["directLink"] as? [String: Any],
+                      var peerProduct = snapshot["products"]?[1] else {
+                    throw RecoveryFixtureFailure.invalidDirectLinkFixture
+                }
+                let formatter = ISO8601DateFormatter()
+                formatter.formatOptions = [.withInternetDateTime]
+                let selectedDeadline = formatter.string(from: Date().addingTimeInterval(90))
+                let peerDeadline = formatter.string(from: Date().addingTimeInterval(35))
+                selectedDirect["productScope"] = "explicit-shared-authorizations"
+                selectedDirect["approvalScope"] = evidence("explicit-shared-authorization-direct-link")
+                selectedDirect["approvalExpiresAt"] = evidence(selectedDeadline)
+                rcpDocument["directLink"] = selectedDirect
+                snapshot["regulatoryDocuments"]?[0] = rcpDocument
+
+                let peerProductID = "mp\u{1f}fictional\u{1f}direct-link-ui-peer"
+                let peerDocumentID = "rd\u{1f}fictional\u{1f}direct-link-ui-peer-rcp"
+                peerProduct["id"] = peerProductID
+                peerProduct["sourceProductId"] = "direct-link-ui-peer"
+                peerProduct["cim"] = ["status": "present", "value": "FICT-CIM-DIRECT-PEER"]
+                peerProduct["authorizationNumber"] = ["status": "present", "value": "AUTH-DIRECT-UI-PEER"]
+                peerProduct["regulatoryDocumentIds"] = [peerDocumentID]
+
+                var peerDocument = rcpDocument
+                peerDocument["id"] = peerDocumentID
+                peerDocument["productId"] = peerProductID
+                peerDocument["sourceRecordKey"] = "direct-link-ui-peer-rcp"
+                var peerDirect = selectedDirect
+                peerDirect["documentId"] = evidence(peerDocumentID)
+                peerDirect["documentSourceRecordKey"] = evidence("direct-link-ui-peer-rcp")
+                peerDirect["cim"] = evidence("FICT-CIM-DIRECT-PEER")
+                peerDirect["authorizationNumber"] = evidence("AUTH-DIRECT-UI-PEER")
+                peerDirect["approvalReference"] = evidence("synthetic-ui-shared-peer-approval")
+                peerDirect["approvalExpiresAt"] = evidence(peerDeadline)
+                peerDocument["directLink"] = peerDirect
+                snapshot["products"]?.append(peerProduct)
+                snapshot["regulatoryDocuments"]?.append(peerDocument)
+            }
         }
         snapshot["dataSources"] = [[
             "id": sourceID, "sourceKey": "anmdmr.nomenclator", "name": "Fictional recovery catalogue",

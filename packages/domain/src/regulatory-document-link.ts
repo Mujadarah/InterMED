@@ -599,6 +599,54 @@ function sharedScopeIsValid(
   });
 }
 
+function earliestSharedTemporalBounds(
+  regulatoryDocument: RegulatoryDocument,
+  context: RegulatoryDocumentLinkContext,
+): {
+  readonly approvalExpiresAtText: string;
+  readonly freshnessExpiresAtText: string;
+} | null {
+  const use = context.destinationUses.get(destinationKey(regulatoryDocument));
+  if (!use || use.productKeys.size <= 1) return null;
+  let earliestApproval: {
+    readonly millis: number;
+    readonly text: string;
+  } | null = null;
+  let earliestFreshness: {
+    readonly millis: number;
+    readonly text: string;
+  } | null = null;
+  for (const participant of use.participants) {
+    const binding = participant.exactBinding;
+    if (!binding) continue;
+    const approvalMillis = utcMillis(binding.approvalExpiresAtText);
+    const freshnessMillis = utcMillis(binding.freshnessExpiresAtText);
+    if (
+      approvalMillis !== null &&
+      (earliestApproval === null || approvalMillis < earliestApproval.millis)
+    ) {
+      earliestApproval = {
+        millis: approvalMillis,
+        text: binding.approvalExpiresAtText,
+      };
+    }
+    if (
+      freshnessMillis !== null &&
+      (earliestFreshness === null || freshnessMillis < earliestFreshness.millis)
+    ) {
+      earliestFreshness = {
+        millis: freshnessMillis,
+        text: binding.freshnessExpiresAtText,
+      };
+    }
+  }
+  if (earliestApproval === null || earliestFreshness === null) return null;
+  return {
+    approvalExpiresAtText: earliestApproval.text,
+    freshnessExpiresAtText: earliestFreshness.text,
+  };
+}
+
 /** Resolve one document for one exact product in one sealed generation. No network, redirects, fuzzy matching, or substitution. */
 export function resolveRegulatoryDocumentLink(
   input: RegulatoryDocumentLinkInput,
@@ -639,14 +687,20 @@ export function resolveRegulatoryDocumentLink(
     return unavailable('approval-scope-mismatch');
   }
 
+  const temporalBounds = earliestSharedTemporalBounds(
+    catalogueDocument,
+    input.context,
+  );
   return {
     status: 'verified-authorized',
     resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
     url: analysis.expectedUrl,
     approvalReference: analysis.approvalReference,
     approvalScope: analysis.approvalScope,
-    approvalExpiresAt: analysis.approvalExpiresAtText,
-    freshnessExpiresAt: analysis.freshnessExpiresAtText,
+    approvalExpiresAt:
+      temporalBounds?.approvalExpiresAtText ?? analysis.approvalExpiresAtText,
+    freshnessExpiresAt:
+      temporalBounds?.freshnessExpiresAtText ?? analysis.freshnessExpiresAtText,
   };
 }
 
@@ -674,8 +728,9 @@ export function resolveRegulatoryDocumentLinks(
     readonly regulatoryDocument: RegulatoryDocument | null;
   }[] = [];
   for (const id of catalogueProduct.regulatoryDocumentIds) {
-    if (seenIDs.has(id)) continue;
-    seenIDs.add(id);
+    const byteIdentity = JSON.stringify(utf8Bytes(id));
+    if (seenIDs.has(byteIdentity)) continue;
+    seenIDs.add(byteIdentity);
     candidates.push({
       id,
       regulatoryDocument:

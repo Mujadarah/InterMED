@@ -59,6 +59,11 @@ private struct InterMEDHome: View {
         let preview: NativeFavoritesRestorePreview
     }
 
+    private struct DocumentLinkRefreshKey: Hashable {
+        let deadline: Date?
+        let revision: Int
+    }
+
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .catalogue
@@ -206,7 +211,7 @@ private struct InterMEDHome: View {
                 .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
                     let id = routeID.rawValue
                     if let medicine = catalogue.snapshot?.medicine(id) {
-                        detail(medicine)
+                        detail(medicine, clockRevision: documentLinkClockRevision)
                     } else {
                         unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
                     }
@@ -590,8 +595,9 @@ private struct InterMEDHome: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func detail(_ medicine: NativeMedicine) -> some View {
+    private func detail(_ medicine: NativeMedicine, clockRevision: Int) -> some View {
         let documentDeadline = nextDirectLinkDeadline(for: medicine)
+        let documentRefreshKey = DocumentLinkRefreshKey(deadline: documentDeadline, revision: clockRevision)
         return List {
             Section("Identitate") {
                 Text(verbatim: medicine.name)
@@ -660,7 +666,7 @@ private struct InterMEDHome: View {
         .onDisappear {
             copiedCIMProductID = nil
         }
-        .task(id: documentDeadline) {
+        .task(id: documentRefreshKey) {
             guard let documentDeadline else { return }
             let delay = max(0, documentDeadline.timeIntervalSinceNow) + 0.1
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
@@ -669,7 +675,6 @@ private struct InterMEDHome: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { documentLinkClockRevision += 1 }
         }
-        .id(documentLinkClockRevision)
     }
 
     private func nextDirectLinkDeadline(for medicine: NativeMedicine) -> Date? {
@@ -1115,7 +1120,7 @@ private struct InterMEDHome: View {
                 let id = routeID.rawValue
                 if let snapshot = catalogue.snapshot, snapshot.favoriteAvailability(id) == .available,
                    let medicine = snapshot.medicine(id) {
-                    detail(medicine)
+                    detail(medicine, clockRevision: documentLinkClockRevision)
                 } else {
                     ContentUnavailableView("Produs indisponibil", systemImage: "doc.questionmark")
                 }
