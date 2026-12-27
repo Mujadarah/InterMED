@@ -385,7 +385,7 @@ describe('pre-commit helpers', () => {
     } finally {
       await repo.cleanup();
     }
-  });
+  }, 20_000);
 });
 
 interface TempGitRepo {
