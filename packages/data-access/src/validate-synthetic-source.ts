@@ -9,6 +9,8 @@ import {
   MAPPING_STATUSES,
   MEDICATION_CATALOGUE_SCHEMA_VERSION,
   PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_PRODUCT_SCOPES,
+  REGULATORY_DOCUMENT_TARGET_KINDS,
   REGULATORY_DOCUMENT_TYPES,
   RIGHTS_STATUSES,
   sealCatalogue,
@@ -181,6 +183,28 @@ const rawParty = z.strictObject({
   sourceEntityId: stringField,
 });
 
+const rawDirectLink = z.strictObject({
+  matcherVersion: text,
+  targetKind: z.enum(REGULATORY_DOCUMENT_TARGET_KINDS),
+  productScope: z.enum(REGULATORY_DOCUMENT_PRODUCT_SCOPES),
+  documentType: stringField,
+  language: stringField,
+  documentVersion: stringField,
+  url: stringField,
+  cim: stringField,
+  authorizationNumber: stringField,
+  commercialName: stringField,
+  strength: stringField,
+  dosageForm: stringField,
+  route: stringField,
+  approvalReference: stringField,
+  approvalScope: stringField,
+  approvedAt: stringField,
+  approvalExpiresAt: stringField,
+  verifiedAt: stringField,
+  freshnessExpiresAt: stringField,
+});
+
 const rawDocument = z.strictObject({
   ...provenance,
   sourceRecordKey: recordKey,
@@ -198,6 +222,7 @@ const rawDocument = z.strictObject({
   cachedContentReference: stringField,
   cacheRightsStatus: z.enum(CACHE_RIGHTS_STATUSES),
   checksum: stringField,
+  directLink: rawDirectLink.optional(),
 });
 
 const syntheticSourceSchema = z.strictObject({
@@ -227,6 +252,7 @@ export type SyntheticValidationResult =
   | { readonly ok: false; readonly issues: readonly SourceValidationIssue[] };
 
 type RawField = z.infer<typeof stringField>;
+type RawDirectLink = z.infer<typeof rawDirectLink>;
 
 function validationIssues(error: z.ZodError): readonly SourceValidationIssue[] {
   return error.issues.map((issue) => ({
@@ -257,6 +283,30 @@ function linkId<K extends EntityKind>(
 
 function asField(field: RawField): FieldState<string> {
   return field;
+}
+
+function mapDirectLink(link: RawDirectLink) {
+  return {
+    matcherVersion: link.matcherVersion,
+    targetKind: link.targetKind,
+    productScope: link.productScope,
+    documentType: asField(link.documentType),
+    language: asField(link.language),
+    documentVersion: asField(link.documentVersion),
+    url: asField(link.url),
+    cim: asField(link.cim),
+    authorizationNumber: asField(link.authorizationNumber),
+    commercialName: asField(link.commercialName),
+    strength: asField(link.strength),
+    dosageForm: asField(link.dosageForm),
+    route: asField(link.route),
+    approvalReference: asField(link.approvalReference),
+    approvalScope: asField(link.approvalScope),
+    approvedAt: asField(link.approvedAt),
+    approvalExpiresAt: asField(link.approvalExpiresAt),
+    verifiedAt: asField(link.verifiedAt),
+    freshnessExpiresAt: asField(link.freshnessExpiresAt),
+  };
 }
 
 function mapSource(
@@ -517,6 +567,7 @@ function mapSource(
       cacheRightsStatus: row.cacheRightsStatus,
       checksum: asField(row.checksum),
       sourceRecordKey: row.sourceRecordKey,
+      ...(row.directLink ? { directLink: mapDirectLink(row.directLink) } : {}),
     })),
   };
   return sealCatalogue(snapshot);

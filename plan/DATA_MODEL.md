@@ -143,6 +143,8 @@ RegulatoryDocument
 
 A URL does not imply permission to extract/distribute the body. Clinical field excerpts need section/document provenance and separate rights approval.
 
+`directLink` is an optional additive evidence object for a separately approved exact product-document reference. Legacy records may omit it; omission means unavailable, never a guessed link. Version 1 evidence records the matcher version, target kind, product scope, document type, language, version and URL; exact CIM and full packaging authorization identifier, original commercial name/strength/dosage form/route, approval reference and scope, approval validity interval, verification time and freshness expiry. All comparisons are verbatim and deterministic. A shared RCP/PIL URL is acceptable only when every exact authorization using it has explicit evidence in the corresponding approval scope; a multi-product document family needs explicit exact subdocument scope. Missing evidence, non-exact register destinations, malformed or unsafe URLs, product mismatch, duplicated exact product authorization, missing/expired approval, stale verification and ambiguity all fail closed. This evidence does not cache, extract or redistribute the document body and does not itself grant source, clinical, legal or release approval.
+
 ## DrugInteraction
 
 ```text

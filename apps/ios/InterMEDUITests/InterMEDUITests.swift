@@ -660,6 +660,7 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
         app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
         app.launch()
 
         openDemoCatalogue(app)
@@ -739,22 +740,89 @@ final class InterMEDUITests: XCTestCase {
         search.tap()
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "dublivol".count) + "rcpfictiv")
         let rcpOnly = app.buttons["catalogue-product-test-rcp-only"]
-        XCTAssertTrue(rcpOnly.waitForExistence(timeout: 5))
+        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 5))
         rcpOnly.tap()
-        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        let rcpOnlyName = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(rcpOnlyName.waitForExistence(timeout: 5))
+        XCTAssertTrue(rcpOnlyName.label.contains("RCPFictiv"), rcpOnlyName.label)
         let rcpDocument = app.descendants(matching: .any)["regulatory-document-test-document-rcp-only"].firstMatch
         for _ in 0..<5 where !rcpDocument.exists { app.swipeUp() }
         XCTAssertTrue(rcp.exists)
         XCTAssertTrue(rcp.label.contains("RCP"), rcp.label)
         XCTAssertFalse(rcp.label.contains("nu oferă"), rcp.label)
         XCTAssertTrue(rcpDocument.exists)
-        XCTAssertTrue(rcpDocument.label.contains("Referință verificată în catalog"), rcpDocument.label)
-        XCTAssertTrue(rcpDocument.label.contains("link valid, neactivat"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("Referință directă verificată în catalog"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("autorizată pentru deschidere"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("RCP fictiv"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("fictiv-rcp-2026-01"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("Aprobare link: synthetic-ui-link-approval-001"), rcpDocument.label)
         for _ in 0..<4 where !pil.exists { app.swipeUp() }
         XCTAssertTrue(pil.exists)
-        XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
+        XCTAssertFalse(pil.label.contains("nu oferă"), pil.label)
+        let pilDocument = app.descendants(matching: .any)["regulatory-document-test-document-pil-direct"].firstMatch
+        XCTAssertTrue(pilDocument.exists)
+        XCTAssertTrue(pilDocument.label.contains("Prospect fictiv direct"), pilDocument.label)
+        XCTAssertTrue(pilDocument.label.contains("autorizată pentru deschidere"), pilDocument.label)
+    }
+
+    @MainActor
+    func testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("rcpfictiv")
+        let rcpOnly = app.buttons["catalogue-product-test-rcp-only"]
+        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        rcpOnly.tap()
+        let name = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(name.label.contains("RCPFictiv"), name.label)
+
+        let rcpURL = "https://www.anm.ro/_/_RCP/FICT-RCP-ONLY.pdf"
+        let openRCP = app.buttons["open-regulatory-document-test-document-rcp-only"]
+        let rcpURLText = app.staticTexts["regulatory-document-url-test-document-rcp-only"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openRCP, app: app) {
+            nudgeContentTowardFullVisibility(openRCP, app: app)
+        }
+        XCTAssertTrue(openRCP.exists)
+        XCTAssertEqual(openRCP.label, "Deschide RCP-ul oficial")
+        XCTAssertTrue(rcpURLText.exists)
+        XCTAssertEqual(rcpURLText.label, rcpURL)
+        XCTAssertTrue(openRCP.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(openRCP.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app))
+        openRCP.tap()
+        let rcpConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
+        XCTAssertTrue(rcpConfirmation.waitForExistence(timeout: 2))
+        XCTAssertEqual(rcpConfirmation.label, "Deschidere externă pregătită: \(rcpURL)")
+
+        let pilURL = "https://www.anm.ro/_/_PRO/FICT-PIL-DIRECT.pdf"
+        let openPIL = app.buttons["open-regulatory-document-test-document-pil-direct"]
+        let pilURLText = app.staticTexts["regulatory-document-url-test-document-pil-direct"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openPIL, app: app) {
+            nudgeContentTowardFullVisibility(openPIL, app: app)
+        }
+        XCTAssertTrue(openPIL.exists)
+        XCTAssertEqual(openPIL.label, "Deschide prospectul oficial")
+        XCTAssertTrue(pilURLText.exists)
+        XCTAssertEqual(pilURLText.label, pilURL)
+        XCTAssertTrue(openPIL.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(openPIL.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(openPIL, app: app))
+        openPIL.tap()
+        let pilConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
+        XCTAssertTrue(pilConfirmation.waitForExistence(timeout: 2))
+        XCTAssertEqual(pilConfirmation.label, "Deschidere externă pregătită: \(pilURL)")
     }
 
     @MainActor

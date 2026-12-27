@@ -572,6 +572,11 @@ struct NativeCatalogueSnapshot: Sendable {
         return try? NativeCatalogueSnapshot(version: "InterMED · Fictiv filtre", medicines: generated + [compound])
     }()
 
+    private static func fixtureURL(_ value: String) -> URL {
+        guard let url = URL(string: value) else { preconditionFailure("Invalid synthetic fixture URL") }
+        return url
+    }
+
     static let testTwins = try? NativeCatalogueSnapshot(version: "InterMED · Fictiv 1", medicines:
         ["A", "B"].map { suffix in
             NativeMedicine(id: "test-twin-" + suffix, name: "Dublivol",
@@ -603,7 +608,23 @@ struct NativeCatalogueSnapshot: Sendable {
                                   publishedAt: .present("2026-01-03"), retrievedAt: .missing,
                                   lastCheckedAt: "2026-01-04T12:00:00Z",
                                   sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
-                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled)
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled,
+                                  directLinkResolution: .verifiedAuthorized(
+                                    url: fixtureURL("https://www.anm.ro/_/_RCP/FICT-RCP-ONLY.pdf"),
+                                    approvalReference: "synthetic-ui-link-approval-001",
+                                    approvalScope: "exact-product-direct-link"
+                                  )),
+                            .init(id: "test-document-pil-direct", type: "PIL", title: .present("Prospect fictiv direct"),
+                                  language: .present("ro"), version: .present("fictiv-pil-2026-01"),
+                                  publishedAt: .present("2026-01-03"), retrievedAt: .missing,
+                                  lastCheckedAt: "2026-01-04T12:00:00Z",
+                                  sourceName: "Sursă fictivă", sourceVersion: "fictiv-1",
+                                  cacheRightsStatus: "not-assessed", hasCachedReference: false, linkState: .notEnabled,
+                                  directLinkResolution: .verifiedAuthorized(
+                                    url: fixtureURL("https://www.anm.ro/_/_PRO/FICT-PIL-DIRECT.pdf"),
+                                    approvalReference: "synthetic-ui-link-approval-001",
+                                    approvalScope: "exact-product-direct-link"
+                                  ))
                            ]),
             NativeMedicine(id: "test-invalid-cim", name: "Plusvol",
                            ingredient: "Plusvolină", strength: "7 unități fictive",

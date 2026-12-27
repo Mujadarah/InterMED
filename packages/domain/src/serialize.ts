@@ -6,6 +6,8 @@ import {
   MAPPING_REVIEW_STATUSES,
   MAPPING_STATUSES,
   PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_PRODUCT_SCOPES,
+  REGULATORY_DOCUMENT_TARGET_KINDS,
   REGULATORY_DOCUMENT_TYPES,
   RIGHTS_STATUSES,
   SOURCE_USES,
@@ -26,6 +28,9 @@ import {
   type MedicationProduct,
   type ProductStatus,
   type RegulatoryDocument,
+  type RegulatoryDocumentDirectLink,
+  type RegulatoryDocumentProductScope,
+  type RegulatoryDocumentTargetKind,
   type RegulatoryDocumentType,
   type RightsStatus,
   type SourceUse,
@@ -215,6 +220,12 @@ const readReviewStatus = readEnum<MappingReviewStatus>(MAPPING_REVIEW_STATUSES);
 const readDocumentType = readEnum<RegulatoryDocumentType>(
   REGULATORY_DOCUMENT_TYPES,
 );
+const readDocumentTargetKind = readEnum<RegulatoryDocumentTargetKind>(
+  REGULATORY_DOCUMENT_TARGET_KINDS,
+);
+const readDocumentProductScope = readEnum<RegulatoryDocumentProductScope>(
+  REGULATORY_DOCUMENT_PRODUCT_SCOPES,
+);
 const readCacheRights = readEnum<CacheRightsStatus>(CACHE_RIGHTS_STATUSES);
 const readDatasetStatus = readEnum<DatasetStatus>(DATASET_STATUSES);
 const readRights = readEnum<RightsStatus>(RIGHTS_STATUSES);
@@ -345,11 +356,44 @@ function readParty<T extends Manufacturer | MarketingAuthorizationHolder>(
     } as { [K in keyof T]: Read<T[K]> });
 }
 
+function readDirectLink(
+  value: unknown,
+  path: string,
+): Result<RegulatoryDocumentDirectLink> {
+  return readExact<RegulatoryDocumentDirectLink>(value, path, {
+    matcherVersion: readString,
+    targetKind: readDocumentTargetKind,
+    productScope: readDocumentProductScope,
+    documentType: readStringField,
+    language: readStringField,
+    documentVersion: readStringField,
+    url: readStringField,
+    cim: readStringField,
+    authorizationNumber: readStringField,
+    commercialName: readStringField,
+    strength: readStringField,
+    dosageForm: readStringField,
+    route: readStringField,
+    approvalReference: readStringField,
+    approvalScope: readStringField,
+    approvedAt: readStringField,
+    approvalExpiresAt: readStringField,
+    verifiedAt: readStringField,
+    freshnessExpiresAt: readStringField,
+  });
+}
+
+type RegulatoryDocumentBase = Omit<RegulatoryDocument, 'directLink'>;
+
 function readDocument(
   value: unknown,
   path: string,
 ): Result<RegulatoryDocument> {
-  return readExact<RegulatoryDocument>(value, path, {
+  if (!isPlain(value)) return problem(path, 'An object is required.');
+  const hasDirectLink = Object.hasOwn(value, 'directLink');
+  const baseInput: Record<string, unknown> = { ...value };
+  delete baseInput.directLink;
+  const base = readExact<RegulatoryDocumentBase>(baseInput, path, {
     id: readId('RegulatoryDocument'),
     productId: readId('MedicationProduct'),
     type: readDocumentType,
@@ -368,6 +412,14 @@ function readDocument(
     checksum: readStringField,
     sourceRecordKey: readString,
   });
+  if (!base.ok) return base;
+  if (!hasDirectLink) return { ok: true, value: base.value };
+  const directLink = readDirectLink(value.directLink, `${path}.directLink`);
+  if (!directLink.ok) return directLink;
+  return {
+    ok: true,
+    value: { ...base.value, directLink: directLink.value },
+  };
 }
 
 function readSource(value: unknown, path: string): Result<DataSource> {

@@ -131,7 +131,7 @@ public actor NativeCatalogueRuntime {
             report?(.preparingSearch)
             // Projection errors remain separate from slot validation: they do not
             // turn an otherwise valid active generation into a fallback.
-            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot) }
+            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot, now: now()) }
             return (manifest: manifest, validUntil: validated.validUntil, view: view)
         })
         guard let stored, revision == started else { return nil }

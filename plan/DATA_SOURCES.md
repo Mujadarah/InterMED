@@ -25,6 +25,12 @@ The upstream date is evidence of that page snapshot, not an InterMED dataset rel
 
 The private ANMDMR exception covers only the specifically authorized identity generation, account, purpose and validity period. Broader Nomenclator reuse and RCP/prospect reuse remain unresolved. A link or a technical extraction test cannot extend that scope.
 
+### Direct regulatory-document links
+
+A product-specific RCP/SmPC or prospect/PIL open action requires two independent gates: the existing valid, authorized catalogue generation and link-specific documented approval inside that approved data. The approval evidence must identify the exact CIM and complete packaging authorization identifier, original commercial name/strength/form/route, document type, language, version, official URL, product scope, approval reference/scope and validity, verification time and freshness expiry. The app does not infer URLs, use prefix authorization matches, substitute salts/strengths/forms/packs, follow redirects itself, or perform background document fetching.
+
+A generic register or search destination is never an exact product document. One official RCP/PIL URL may cover multiple pack authorizations only when inclusion of each exact CIM/full authorization is separately evidenced; sharing a URL is not by itself ambiguity, but inclusion must not be inferred from a common prefix. A combined multi-strength/multi-form product-information family is not an exact RCP or PIL unless the approved evidence explicitly verifies the exact presentation and subdocument scope. Public permission or encouragement to make neutral hyperlinks is not permission to copy, cache, extract or redistribute document bodies. Real links remain disabled until the exact hyperlink rights/scope evidence is reviewed and approved.
+
 Potential no-fee inputs for later assessment include attributed, EMA-managed public SMS substance identities ([EMA legal notice](https://www.ema.europa.eu/en/about-us/about-website/legal-notice)) and Spanish agency CIMA open data ([AEMPS open data](https://sede.aemps.gob.es/datos-abiertos/)). Verify field ownership, applicable terms and attribution for each operation. Product documents and third-party contributions need separate rights review. This assessment grants no permission, legal assurance or clinical approval.
 
 ## Source decision record

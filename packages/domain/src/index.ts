@@ -45,6 +45,10 @@ export type {
   MedicationProduct,
   ProductStatus,
   RegulatoryDocument,
+  RegulatoryDocumentDirectLink,
+  RegulatoryDocumentLinkApprovalScope,
+  RegulatoryDocumentProductScope,
+  RegulatoryDocumentTargetKind,
   RegulatoryDocumentType,
   RightsStatus,
   SourceUse,
@@ -55,6 +59,9 @@ export {
   MAPPING_REVIEW_STATUSES,
   MAPPING_STATUSES,
   PRODUCT_STATUSES,
+  REGULATORY_DOCUMENT_LINK_APPROVAL_SCOPES,
+  REGULATORY_DOCUMENT_PRODUCT_SCOPES,
+  REGULATORY_DOCUMENT_TARGET_KINDS,
   REGULATORY_DOCUMENT_TYPES,
   RIGHTS_STATUSES,
   SOURCE_USES,
@@ -109,6 +116,16 @@ export type { MedicationDetailEntityKind } from './medication-detail';
 export { MedicationDetailIntegrityError } from './medication-detail';
 export type { DeserializeCatalogueResult } from './serialize';
 export { deserializeCatalogue, serializeCatalogue } from './serialize';
+export type {
+  RegulatoryDocumentLinkInput,
+  RegulatoryDocumentLinkResolution,
+  RegulatoryDocumentLinkUnavailableReason,
+} from './regulatory-document-link';
+export {
+  PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
+  resolveRegulatoryDocumentLink,
+  resolveRegulatoryDocumentLinks,
+} from './regulatory-document-link';
 export type {
   CanonicalIngredientPair,
   DrugInteraction,
