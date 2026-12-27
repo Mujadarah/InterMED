@@ -627,12 +627,14 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(directSearch.label.contains("Nomenclatorul ANMDMR"), directSearch.label)
         XCTAssertFalse(app.staticTexts["anmdmr-nomenclator-url"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
-        for _ in 0..<4 where !isFullyVisibleAboveBottomChrome(copy, app: app) { app.swipeUp() }
+        for _ in 0..<8 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        XCTAssertTrue(isFullyVisibleAboveBottomChrome(copy, app: app))
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
 
@@ -778,7 +780,9 @@ final class InterMEDUITests: XCTestCase {
         let identity = app.staticTexts["anmdmr-reference-product-identity"]
         let invalid = app.staticTexts["anmdmr-reference-cim-invalid"]
         let copy = app.buttons["copy-medication-cim"]
-        for _ in 0..<8 where !copy.isHittable { app.swipeUp() }
+        for _ in 0..<8 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
         XCTAssertTrue(identity.exists)
         XCTAssertTrue(identity.label.contains("FICT+CIM+004"), identity.label)
         XCTAssertTrue(invalid.exists)
@@ -790,6 +794,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertEqual(copy.label, "Copiază CIM FICT+CIM+004")
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
     }
@@ -813,16 +818,61 @@ final class InterMEDUITests: XCTestCase {
         openDemoCatalogueFromSettings(app)
     }
 
-    private func isFullyVisibleAboveBottomChrome(_ element: XCUIElement, app: XCUIApplication) -> Bool {
-        guard element.exists, element.isHittable else { return false }
-        let frame = element.frame
-        guard !frame.isNull, !frame.isEmpty else { return false }
+    @MainActor
+    private func dragContent(up: Bool, points: CGFloat, app: XCUIApplication) {
+        let distance = points / app.frame.height
+        let startY = 0.55
+        let endY = up ? startY - distance : startY + distance
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.05, thenDragTo: end,
+                    withVelocity: XCUIGestureVelocity(80), thenHoldForDuration: 0.05)
+    }
+
+    @MainActor
+    private func contentAreaVerticalBounds(app: XCUIApplication) -> (top: CGFloat, bottom: CGFloat) {
+        var topLimit: CGFloat = 0
+        let navigationBar = app.navigationBars.firstMatch
+        if navigationBar.exists {
+            let frame = navigationBar.frame
+            if !frame.isNull, !frame.isEmpty { topLimit = frame.maxY }
+        }
         var bottomLimit = app.windows.firstMatch.frame.maxY
         let tabBar = app.tabBars.firstMatch
         if tabBar.exists { bottomLimit = min(bottomLimit, tabBar.frame.minY) }
         let keyboard = app.keyboards.firstMatch
         if keyboard.exists { bottomLimit = min(bottomLimit, keyboard.frame.minY) }
-        return frame.maxY <= bottomLimit
+        return (topLimit, bottomLimit)
+    }
+
+    @MainActor
+    private func isFullyVisibleInContentArea(_ element: XCUIElement, app: XCUIApplication) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else { return false }
+        let bounds = contentAreaVerticalBounds(app: app)
+        return frame.minY >= bounds.top && frame.maxY <= bounds.bottom
+    }
+
+    @MainActor
+    private func nudgeContentTowardFullVisibility(_ element: XCUIElement, app: XCUIApplication) {
+        guard element.exists else {
+            app.swipeUp()
+            return
+        }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else {
+            app.swipeUp()
+            return
+        }
+        let bounds = contentAreaVerticalBounds(app: app)
+        if frame.maxY > bounds.bottom {
+            dragContent(up: true, points: 40, app: app)
+        } else if frame.minY < bounds.top {
+            dragContent(up: false, points: 40, app: app)
+        } else {
+            app.swipeUp()
+        }
     }
 
     @MainActor
