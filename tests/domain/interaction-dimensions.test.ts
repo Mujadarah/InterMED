@@ -1051,3 +1051,80 @@ it('removes the rejected single-category precedence API', () => {
     Reflect.get(interactionDomain, 'categorizeInteractionOutcomes'),
   ).toBeUndefined();
 });
+
+it.each(['not-covered', 'unsupported-context'] as const)(
+  'keeps repeated pair coverage invalid in either order with status %s',
+  async (status) => {
+    const provider = createNoRecordSyntheticProvider();
+    const [a, b] = CONTRACT_PAIR_AB;
+    for (const reverse of [false, true]) {
+      const result = await evaluate(
+        {
+          ...provider,
+          async evaluate(request) {
+            const response = await provider.evaluate(request);
+            const rows = [
+              ...response.pairCoverage,
+              { pair: [a, b] as const, status: 'covered-no-record' as const },
+              { pair: [b, a] as const, status, stale: true },
+            ];
+            return {
+              ...response,
+              pairCoverage: reverse ? rows.reverse() : rows,
+            };
+          },
+        },
+        CONTRACT_SELECTION,
+      );
+      expect(result.status).toBe('incomplete');
+      expect(result.evaluatedPairCoverage).toHaveLength(3);
+      const pair = assess(result, CONTRACT_PAIR_AB);
+      expect(pair.coverage).toEqual({
+        status,
+        coverageComplete: false,
+        reasons: [
+          'provider-pair-coverage-invalid',
+          'stale-source-data',
+          ...(status === 'unsupported-context' ? ['unsupported-context'] : []),
+        ],
+      });
+      expect(pair.evidence.positions).toMatchObject([
+        { position: 'no-coverage' },
+      ]);
+      expect(pair.evidence.evidenceConflict).toBe(false);
+      const others = result.evaluatedPairCoverage.filter(
+        (row) => row.status === 'covered-no-record',
+      );
+      expect(others).toHaveLength(2);
+      for (const row of others)
+        expect(assess(result, row.pair).coverage.coverageComplete).toBe(true);
+    }
+  },
+);
+
+it('retains documented disagreement when duplicate rows invalidate coverage', async () => {
+  const provider = createOfflineSyntheticProvider();
+  const repeated = await evaluate({
+    ...provider,
+    async evaluate(request) {
+      const response = await provider.evaluate(request);
+      return {
+        ...response,
+        pairCoverage: [...response.pairCoverage, ...response.pairCoverage],
+        records: [...response.records, ...response.records],
+      };
+    },
+  });
+  const other = await evaluate(createDisagreementSyntheticProvider());
+  const pair = assess([repeated, other], CONTRACT_PAIR_AB);
+  expect(repeated.status).toBe('reported');
+  expect(repeated.evaluatedPairCoverage).toMatchObject([
+    { pair: CONTRACT_PAIR_AB, status: 'not-covered' },
+  ]);
+  expect(pair.coverage.coverageComplete).toBe(false);
+  expect(pair.finding.documentedInteraction).toBe(true);
+  expect(pair.currency.currentRecordIds).toHaveLength(2);
+  expect(pair.evidence.positions).toHaveLength(2);
+  expect(pair.evidence.evidenceConflict).toBe(true);
+  expect(pair.evidence.coverageDiscrepancy).toBe(false);
+});

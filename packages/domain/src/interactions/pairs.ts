@@ -105,8 +105,21 @@ export function indexCoverageByPair(
       addIncompleteReason(reasonSet, 'provider-pair-coverage-invalid');
       continue;
     }
-    if (coverageByPair.has(key)) {
+    const previous = coverageByPair.get(key);
+    if (previous) {
       addIncompleteReason(reasonSet, 'provider-pair-coverage-invalid');
+      // Pair assessments consume one row per request. Never let row order
+      // select a coverage claim, and retain limitations from every duplicate.
+      coverageByPair.set(key, {
+        pair,
+        status:
+          previous.status === 'unsupported-context' ||
+          coverage.status === 'unsupported-context'
+            ? 'unsupported-context'
+            : 'not-covered',
+        reason: 'provider-pair-coverage-invalid',
+        ...(previous.stale || coverage.stale ? { stale: true } : {}),
+      });
       continue;
     }
     coverageByPair.set(key, { ...coverage, pair });

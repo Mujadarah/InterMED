@@ -288,7 +288,8 @@ function buildEvaluationSources(
       hasCoverage: true,
       available,
       stale: row.stale === true,
-      invalidCoverage: duplicate,
+      invalidCoverage:
+        duplicate || row.reason === 'provider-pair-coverage-invalid',
       ...(row.retrievedAt ? { retrievedAt: row.retrievedAt } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
     });
