@@ -186,7 +186,7 @@ private struct InterMEDHome: View {
                         Image(systemName: "magnifyingglass")
                             .foregroundStyle(.secondary)
                             .accessibilityHidden(true)
-                        TextField("Denumire, substanță sau CIM", text: $query)
+                        TextField("Denumire, DCI, concentrație, formă, CIM", text: $query)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.search)
@@ -371,8 +371,19 @@ private struct InterMEDHome: View {
             let recent = catalogue.preferences.visibleRecents(at: .now)
             if recent.isEmpty {
                 Section {
-                    Text("Caută după denumire sau substanță activă. Niciun produs nu este selectat automat.")
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Caută după denumire, substanță activă sau prezentare completă. Niciun produs nu este selectat automat.")
+                            .foregroundStyle(.secondary)
+                        Text("Exemplu: Amoxicilină 500 mg comprimate")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text("Poți include concentrația și forma; rezultatele depind de catalogul local.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("catalogue-search-help")
                 }
             } else {
                 Section("Căutări recente") {
@@ -464,26 +475,58 @@ private struct InterMEDHome: View {
             Text(verbatim: medicine.name)
                 .font(.headline)
                 .foregroundStyle(.primary)
-            if let details = medicine.rowDescription {
-                Text(verbatim: details)
+                .fixedSize(horizontal: false, vertical: true)
+            if let ingredient = nonEmpty(medicine.ingredient) {
+                Text(verbatim: ingredient)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let strength = nonEmpty(medicine.strength) {
+                presentationRowValue("Concentrație", value: strength)
+            }
+            if let form = nonEmpty(medicine.form) {
+                presentationRowValue("Formă farmaceutică", value: form)
             }
             if let pack = medicine.fieldState["pack"]?.value {
-                Text(verbatim: pack).font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: pack)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let cim = medicine.cim {
-                Text("CIM: \(cim)").font(.caption).foregroundStyle(.secondary)
+                Text("CIM: \(cim)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let source = reference?.source {
-                Text("Referință sursă: \(source)").font(.caption).foregroundStyle(.secondary)
+                Text("Referință sursă: \(source)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let exact = reference?.exact {
-                Text("ID produs: \(exact)").font(.caption).foregroundStyle(.secondary)
+                Text("ID produs: \(exact)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+
+    private func presentationRowValue(_ title: LocalizedStringKey, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(verbatim: value)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func unavailableCatalogueDetail(hasSnapshot: Bool) -> some View {
@@ -516,8 +559,10 @@ private struct InterMEDHome: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("medication-detail-name")
                 detailValue("Substanță activă", medicine.ingredient, state: medicine.fieldState["ingredient"])
-                detailValue("Concentrație", medicine.strength, state: medicine.fieldState["strength"])
-                detailValue("Formă farmaceutică", medicine.form, state: medicine.fieldState["form"])
+                detailPresentationValue("Concentrație", medicine.strength, state: medicine.fieldState["strength"],
+                                        identifier: "medication-detail-strength")
+                detailPresentationValue("Formă farmaceutică", medicine.form, state: medicine.fieldState["form"],
+                                        identifier: "medication-detail-form")
                 detailValue("CIM", medicine.cim, state: medicine.fieldState["cim"])
                 detailValue("ATC", medicine.atc)
                 detailValue("Producător", medicine.manufacturer)
@@ -581,7 +626,7 @@ private struct InterMEDHome: View {
         let professionalDocuments = medicine.regulatoryDocuments.filter { ["RCP", "SmPC"].contains($0.type) }
         let patientDocuments = medicine.regulatoryDocuments.filter { $0.type == "PIL" }
         let otherDocuments = medicine.regulatoryDocuments.filter { !["RCP", "SmPC", "PIL"].contains($0.type) }
-        return Section("Documente oficiale") {
+        return Section {
             officialDocumentTypeRows(
                 title: "RCP / SmPC",
                 systemImage: "doc.text",
@@ -607,6 +652,12 @@ private struct InterMEDHome: View {
             }
             genericNomenclatorReference(for: medicine)
             copyCIMReferenceAction(for: medicine)
+        } header: {
+            Text("Documente oficiale")
+        } footer: {
+            Text("Documentele oficiale externe nu sunt descărcate pentru utilizare offline.")
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("official-documents-offline-disclaimer")
         }
     }
 
@@ -621,6 +672,9 @@ private struct InterMEDHome: View {
         if documents.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 officialDocumentHeading(title: title, systemImage: systemImage)
+                Text("Indisponibil în catalogul local")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
                 Text(missing)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -671,6 +725,10 @@ private struct InterMEDHome: View {
             Label("Căutare oficială ANMDMR după CIM", systemImage: "magnifyingglass")
                 .font(.headline)
                 .accessibilityIdentifier("generic-anmdmr-reference")
+            Text("Referință oficială de catalog; nu este un document specific produsului selectat.")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text(verbatim: "Produs selectat: " + exactProductReferenceSummary(for: medicine))
                 .font(.footnote)
                 .accessibilityIdentifier("anmdmr-reference-product-identity")
@@ -726,7 +784,7 @@ private struct InterMEDHome: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("anmdmr-nomenclator-url")
             }
-            Text("Link extern; necesită conectivitate. Documentele nu sunt descărcate pentru utilizare offline.")
+            Text("Link extern; necesită conectivitate.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("anmdmr-reference-connectivity")
@@ -748,6 +806,8 @@ private struct InterMEDHome: View {
                     }
                 }
                 .buttonStyle(.borderless)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityIdentifier("copy-medication-cim")
                 .accessibilityHint("Copiază identificatorul exact pentru căutare în Nomenclator.")
                 if copiedCIMProductID == medicine.id {
@@ -768,6 +828,10 @@ private struct InterMEDHome: View {
 
     private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: regulatoryDocumentStatus(document))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
             detailValue("Titlu", field: document.title)
             detailValue("Tip", document.type)
             detailValue("Limbă", field: document.language)
@@ -786,13 +850,23 @@ private struct InterMEDHome: View {
                 Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
             }
             switch document.linkState {
-            case .missing: Text("Sursa nu oferă un link. Documentul nu este descărcat pentru utilizare offline.")
-            case .invalid: Text("Linkul furnizat de sursă nu este valid. Documentul nu este descărcat pentru utilizare offline.")
-            case .notEnabled: Text("Linkul extern are o structură validă. Deschiderea linkului nu este activată în această versiune; documentul nu este descărcat pentru utilizare offline.")
+            case .missing: Text("Sursa nu oferă un link.")
+            case .invalid: Text("Linkul furnizat de sursă nu este valid.")
+            case .notEnabled: Text("Linkul extern are o structură validă. Deschiderea linkului nu este activată în această versiune.")
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("regulatory-document-" + document.id)
+    }
+
+    private func regulatoryDocumentStatus(_ document: CatalogueRegulatoryDocumentDetail) -> String {
+        let linkStatus: String
+        switch document.linkState {
+        case .missing: linkStatus = "link lipsă"
+        case .invalid: linkStatus = "link invalid"
+        case .notEnabled: linkStatus = "link valid, neactivat"
+        }
+        return "Referință verificată în catalog · " + linkStatus
     }
 
     private func compositionRow(_ ingredient: CatalogueIngredientDetail) -> some View {
@@ -815,6 +889,31 @@ private struct InterMEDHome: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("composition-" + ingredient.id)
+    }
+
+    private func detailPresentationValue(
+        _ title: LocalizedStringKey,
+        _ value: String?,
+        state: CatalogueDisplayField?,
+        identifier: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let value {
+                Text(verbatim: value)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if case .unknown? = state {
+                Text("Necunoscut conform sursei").foregroundStyle(.secondary)
+            } else {
+                Text("Nu este furnizat de sursă").foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
     }
 
     private func detailValue(_ title: LocalizedStringKey, field: CatalogueDisplayField?) -> some View {
@@ -907,12 +1006,55 @@ private struct InterMEDHome: View {
                 Label("Elimină din Favorite", systemImage: "star.slash")
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(favorite.commercialName.isEmpty
-                ? "Elimină medicamentul din backup"
-                : "Elimină din Favorite: \(favorite.commercialName)")
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel(favoriteRemovalAccessibilityLabel(
+                favorite,
+                medicine: availability == .available ? catalogue.snapshot?.medicine(favorite.productID) : nil,
+                reference: reference,
+                availability: availability
+            ))
             .accessibilityIdentifier("remove-favorite-" + favorite.productID)
             .disabled(!catalogue.canSavePreferences)
         }
+    }
+
+    private func favoriteRemovalAccessibilityLabel(
+        _ favorite: NativeFavorite,
+        medicine: NativeMedicine?,
+        reference: CatalogueRowReferences.Label?,
+        availability: NativeFavoriteAvailability
+    ) -> String {
+        if favorite.commercialName.isEmpty {
+            let fallback = favorite.productID.split(separator: "\u{1f}").last.map(String.init)
+            return "Elimină medicamentul din backup, identitate de backup "
+                + (fallback ?? "indisponibilă")
+        }
+        guard availability == .available, let medicine else {
+            let state: String
+            switch availability {
+            case .removed: state = "marcat ca eliminat în catalogul local"
+            case .notListed: state = "absent din catalogul local verificat"
+            case .unresolved: state = "identitate neconfirmată în catalogul local"
+            case .notCheckable, .available: state = "disponibilitate neverificabilă în catalogul local"
+            }
+            return "Elimină din Favorite: \(favorite.commercialName), \(state)"
+        }
+
+        var parts = [medicine.name]
+        if let strength = nonEmpty(medicine.strength) { parts.append(strength) }
+        if let form = nonEmpty(medicine.form) { parts.append(form) }
+        if let pack = medicine.fieldState["pack"]?.value, let value = nonEmpty(pack) { parts.append(value) }
+        if let cim = nonEmpty(medicine.cim) { parts.append("CIM " + cim) }
+        if let source = reference?.source {
+            parts.append("Referință sursă " + source)
+        } else if let exact = reference?.exact {
+            parts.append("ID produs " + exact)
+        } else if medicine.fieldState["pack"]?.value == nil, medicine.cim == nil,
+                  let record = nonEmpty(medicine.sourceRecord) {
+            parts.append("Referință sursă " + record)
+        }
+        return "Elimină din Favorite: " + parts.joined(separator: ", ")
     }
 
     private func favoriteAvailabilityLabel(_ availability: NativeFavoriteAvailability) -> Text {
