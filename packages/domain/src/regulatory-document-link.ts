@@ -55,10 +55,14 @@ export interface RegulatoryDocumentLinkCatalogue {
   readonly regulatoryDocuments: readonly RegulatoryDocument[];
 }
 
+interface DestinationParticipant {
+  readonly exactBinding: Extract<BindingAnalysis, { ok: true }> | null;
+}
+
 interface DestinationUse {
   readonly productKeys: ReadonlySet<string>;
   readonly productScopes: ReadonlySet<string>;
-  readonly incompleteParticipantKeys: ReadonlySet<string>;
+  readonly participants: readonly DestinationParticipant[];
 }
 
 /** Precomputed byte-exact catalogue facts. Construct once per validated generation. */
@@ -434,6 +438,19 @@ function exactProductKeyForProduct(product: MedicationProduct): string | null {
     : exactProductKey(cim, authorization);
 }
 
+/** Opaque exact identity when available; otherwise the exact product record ID as an unknown participant. */
+function destinationParticipantKey(product: MedicationProduct): string {
+  const cim = meaningfulValue(product.cim);
+  const authorization = meaningfulValue(product.authorizationNumber);
+  return cim !== null && authorization !== null
+    ? JSON.stringify(['exact-product-participant', cim, authorization])
+    : JSON.stringify(['unknown-product-participant', product.id]);
+}
+
+function missingOwnerParticipantKey(productId: string): string {
+  return JSON.stringify(['missing-product-owner', productId]);
+}
+
 /** Build the exact cross-product destination and duplicate-identity context for one sealed generation. */
 export function createRegulatoryDocumentLinkContext(
   catalogue: RegulatoryDocumentLinkCatalogue,
@@ -454,28 +471,32 @@ export function createRegulatoryDocumentLinkContext(
     {
       productKeys: Set<string>;
       productScopes: Set<string>;
-      incompleteParticipantKeys: Set<string>;
+      participants: DestinationParticipant[];
     }
   >();
   for (const regulatoryDocument of catalogue.regulatoryDocuments) {
     const owner = catalogue.products.find((product) =>
       utf8Equal(product.id, regulatoryDocument.productId),
     );
-    if (!owner) continue;
-    const ownerKey = exactProductKeyForProduct(owner);
-    if (ownerKey === null) continue;
+    const ownerKey = owner
+      ? destinationParticipantKey(owner)
+      : missingOwnerParticipantKey(regulatoryDocument.productId);
     const key = destinationKey(regulatoryDocument);
     const existing = destinations.get(key) ?? {
       productKeys: new Set<string>(),
       productScopes: new Set<string>(),
-      incompleteParticipantKeys: new Set<string>(),
+      participants: [],
     };
     existing.productKeys.add(ownerKey);
     existing.productScopes.add(
       regulatoryDocument.directLink?.productScope ?? '',
     );
-    const analysis = analyzeExactBinding(owner, regulatoryDocument, catalogue);
-    if (!analysis.ok) existing.incompleteParticipantKeys.add(ownerKey);
+    const analysis = owner
+      ? analyzeExactBinding(owner, regulatoryDocument, catalogue)
+      : null;
+    existing.participants.push({
+      exactBinding: analysis?.ok === true ? analysis : null,
+    });
     destinations.set(key, existing);
   }
 
@@ -484,32 +505,98 @@ export function createRegulatoryDocumentLinkContext(
     destinationUses.set(key, {
       productKeys: use.productKeys,
       productScopes: use.productScopes,
-      incompleteParticipantKeys: use.incompleteParticipantKeys,
+      participants: use.participants,
     });
   }
   return { catalogue, duplicateProductIdentityKeys, destinationUses };
+}
+
+type ExactBindingOk = Extract<BindingAnalysis, { ok: true }>;
+
+function temporalUnavailableReason(
+  analysis: ExactBindingOk,
+  instant: number,
+): RegulatoryDocumentLinkUnavailableReason | null {
+  if (
+    analysis.approvalReference.length === 0 ||
+    analysis.approvalScope.length === 0 ||
+    analysis.approvedAtText.length === 0 ||
+    analysis.approvalExpiresAtText.length === 0
+  ) {
+    return 'approval-missing';
+  }
+  const approvedAt = utcMillis(analysis.approvedAtText);
+  const approvalExpiresAt = utcMillis(analysis.approvalExpiresAtText);
+  if (
+    approvedAt === null ||
+    approvalExpiresAt === null ||
+    approvedAt >= approvalExpiresAt
+  ) {
+    return 'approval-malformed';
+  }
+  if (
+    !utf8Equal(
+      analysis.approvalScope,
+      expectedApprovalScope(analysis.link.productScope),
+    )
+  ) {
+    return 'approval-scope-mismatch';
+  }
+  if (instant < approvedAt) return 'approval-not-active';
+  if (instant >= approvalExpiresAt) return 'approval-expired';
+
+  if (
+    analysis.verifiedAtText.length === 0 ||
+    analysis.freshnessExpiresAtText.length === 0
+  )
+    return 'verification-missing';
+  const verifiedAt = utcMillis(analysis.verifiedAtText);
+  const freshnessExpiresAt = utcMillis(analysis.freshnessExpiresAtText);
+  if (
+    verifiedAt === null ||
+    freshnessExpiresAt === null ||
+    verifiedAt >= freshnessExpiresAt ||
+    verifiedAt > instant
+  ) {
+    return 'verification-malformed';
+  }
+  if (instant >= freshnessExpiresAt) return 'verification-stale';
+  return null;
 }
 
 function sharedScopeIsValid(
   regulatoryDocument: RegulatoryDocument,
   link: RegulatoryDocumentDirectLink,
   context: RegulatoryDocumentLinkContext,
+  instant: number,
 ): boolean {
   const use = context.destinationUses.get(destinationKey(regulatoryDocument));
   if (!use || use.productKeys.size <= 1) return true;
+  const parsed = parseStrictUrl(regulatoryDocument.url);
+  if (parsed === 'malformed' || parsed === 'unsafe') return false;
   const requiredScope: RegulatoryDocumentProductScope =
-    parseStrictUrl(regulatoryDocument.url) !== 'malformed' &&
-    parseStrictUrl(regulatoryDocument.url) !== 'unsafe' &&
-    (parseStrictUrl(regulatoryDocument.url) as StrictUrlParts).host ===
-      'www.ema.europa.eu'
+    parsed.host === 'www.ema.europa.eu'
       ? 'explicit-multi-product-subdocument'
       : 'explicit-shared-authorizations';
-  return (
-    use.incompleteParticipantKeys.size === 0 &&
-    use.productScopes.size === 1 &&
-    use.productScopes.has(requiredScope) &&
-    link.productScope === requiredScope
-  );
+  if (
+    use.productScopes.size !== 1 ||
+    !use.productScopes.has(requiredScope) ||
+    link.productScope !== requiredScope
+  ) {
+    return false;
+  }
+  return use.participants.every((participant) => {
+    if (!participant.exactBinding) return false;
+    if (
+      context.duplicateProductIdentityKeys.has(
+        participant.exactBinding.productKey,
+      )
+    )
+      return false;
+    return (
+      temporalUnavailableReason(participant.exactBinding, instant) === null
+    );
+  });
 }
 
 /** Resolve one document for one exact product in one sealed generation. No network, redirects, fuzzy matching, or substitution. */
@@ -539,53 +626,18 @@ export function resolveRegulatoryDocumentLink(
   const instant = utcMillis(input.now);
   if (instant === null) return unavailable('invalid-clock');
 
+  const temporalReason = temporalUnavailableReason(analysis, instant);
+  if (temporalReason !== null) return unavailable(temporalReason);
   if (
-    analysis.approvalReference.length === 0 ||
-    analysis.approvalScope.length === 0 ||
-    analysis.approvedAtText.length === 0 ||
-    analysis.approvalExpiresAtText.length === 0
-  ) {
-    return unavailable('approval-missing');
-  }
-  const approvedAt = utcMillis(analysis.approvedAtText);
-  const approvalExpiresAt = utcMillis(analysis.approvalExpiresAtText);
-  if (
-    approvedAt === null ||
-    approvalExpiresAt === null ||
-    approvedAt >= approvalExpiresAt
-  ) {
-    return unavailable('approval-malformed');
-  }
-  if (
-    !utf8Equal(
-      analysis.approvalScope,
-      expectedApprovalScope(analysis.link.productScope),
+    !sharedScopeIsValid(
+      catalogueDocument,
+      analysis.link,
+      input.context,
+      instant,
     )
   ) {
     return unavailable('approval-scope-mismatch');
   }
-  if (!sharedScopeIsValid(catalogueDocument, analysis.link, input.context)) {
-    return unavailable('approval-scope-mismatch');
-  }
-  if (instant < approvedAt) return unavailable('approval-not-active');
-  if (instant >= approvalExpiresAt) return unavailable('approval-expired');
-
-  if (
-    analysis.verifiedAtText.length === 0 ||
-    analysis.freshnessExpiresAtText.length === 0
-  )
-    return unavailable('verification-missing');
-  const verifiedAt = utcMillis(analysis.verifiedAtText);
-  const freshnessExpiresAt = utcMillis(analysis.freshnessExpiresAtText);
-  if (
-    verifiedAt === null ||
-    freshnessExpiresAt === null ||
-    verifiedAt >= freshnessExpiresAt ||
-    verifiedAt > instant
-  ) {
-    return unavailable('verification-malformed');
-  }
-  if (instant >= freshnessExpiresAt) return unavailable('verification-stale');
 
   return {
     status: 'verified-authorized',
@@ -598,10 +650,12 @@ export function resolveRegulatoryDocumentLink(
   };
 }
 
-/** Resolve a product's documents together so duplicate positive candidates never become a silent choice. */
+/** Resolve the sealed product's declared documents together so duplicate positive candidates never become a silent choice.
+ * The document array parameter remains for API compatibility; caller-supplied subsets and stale copies are intentionally ignored.
+ */
 export function resolveRegulatoryDocumentLinks(
   product: MedicationProduct,
-  documents: readonly RegulatoryDocument[],
+  _documents: readonly RegulatoryDocument[],
   context: RegulatoryDocumentLinkContext,
   now: string,
 ): ReadonlyMap<RegulatoryDocumentId, RegulatoryDocumentLinkResolution> {
@@ -609,29 +663,57 @@ export function resolveRegulatoryDocumentLinks(
     RegulatoryDocumentId,
     RegulatoryDocumentLinkResolution
   >();
-  const verifiedTypes = new Map<string, number>();
-  for (const regulatoryDocument of documents) {
-    const resolution = resolveRegulatoryDocumentLink({
-      product,
-      regulatoryDocument,
-      context,
-      now,
+  const catalogueProduct = context.catalogue.products.find((candidate) =>
+    utf8Equal(candidate.id, product.id),
+  );
+  if (!catalogueProduct) return resolutions;
+
+  const seenIDs = new Set<string>();
+  const candidates: {
+    readonly id: RegulatoryDocumentId;
+    readonly regulatoryDocument: RegulatoryDocument | null;
+  }[] = [];
+  for (const id of catalogueProduct.regulatoryDocumentIds) {
+    if (seenIDs.has(id)) continue;
+    seenIDs.add(id);
+    candidates.push({
+      id,
+      regulatoryDocument:
+        context.catalogue.regulatoryDocuments.find((regulatoryDocument) =>
+          utf8Equal(regulatoryDocument.id, id),
+        ) ?? null,
     });
-    resolutions.set(regulatoryDocument.id, resolution);
-    if (resolution.status === 'verified-authorized') {
+  }
+
+  const verifiedTypes = new Map<string, number>();
+  for (const candidate of candidates) {
+    const resolution = candidate.regulatoryDocument
+      ? resolveRegulatoryDocumentLink({
+          product: catalogueProduct,
+          regulatoryDocument: candidate.regulatoryDocument,
+          context,
+          now,
+        })
+      : unavailable('missing-evidence');
+    resolutions.set(candidate.id, resolution);
+    if (
+      candidate.regulatoryDocument &&
+      resolution.status === 'verified-authorized'
+    ) {
       verifiedTypes.set(
-        regulatoryDocument.type,
-        (verifiedTypes.get(regulatoryDocument.type) ?? 0) + 1,
+        candidate.regulatoryDocument.type,
+        (verifiedTypes.get(candidate.regulatoryDocument.type) ?? 0) + 1,
       );
     }
   }
-  for (const regulatoryDocument of documents) {
-    const resolution = resolutions.get(regulatoryDocument.id);
+  for (const candidate of candidates) {
+    const resolution = resolutions.get(candidate.id);
     if (
+      candidate.regulatoryDocument &&
       resolution?.status === 'verified-authorized' &&
-      (verifiedTypes.get(regulatoryDocument.type) ?? 0) > 1
+      (verifiedTypes.get(candidate.regulatoryDocument.type) ?? 0) > 1
     ) {
-      resolutions.set(regulatoryDocument.id, unavailable('ambiguous-document'));
+      resolutions.set(candidate.id, unavailable('ambiguous-document'));
     }
   }
   return resolutions;

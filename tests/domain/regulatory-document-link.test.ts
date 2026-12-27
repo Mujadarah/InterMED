@@ -152,6 +152,27 @@ function verifiedFields(url = RCP_URL, approvalScope = APPROVAL_SCOPE) {
   };
 }
 
+function declaredOwner(
+  row: MedicationProduct,
+  documents: readonly RegulatoryDocument[],
+): MedicationProduct {
+  return {
+    ...row,
+    regulatoryDocumentIds: documents.map(
+      (regulatoryDocument) => regulatoryDocument.id,
+    ),
+  };
+}
+
+function secondLinkedDocument(row: MedicationProduct): RegulatoryDocument {
+  const base = {
+    ...linkedDocument(row),
+    id: buildDocument('RD-LINK-SECOND', row.id).id,
+    sourceRecordKey: 'RD-LINK-SECOND',
+  };
+  return { ...base, directLink: directLinkEvidence(base) };
+}
+
 describe('regulatory document direct-link resolver', () => {
   it('verifies an exact synthetic RCP product authorization link', () => {
     const { row, form } = exactProductFixture();
@@ -603,15 +624,11 @@ describe('regulatory document direct-link resolver', () => {
   it('marks two verified same-type candidates ambiguous instead of choosing one', () => {
     const { row, form } = exactProductFixture();
     const first = linkedDocument(row);
-    const second = {
-      ...linkedDocument(row),
-      id: buildDocument('RD-LINK-SECOND', row.id).id,
-      sourceRecordKey: 'RD-LINK-SECOND',
-    };
-    second.directLink = directLinkEvidence(second);
-    const context = contextFor([row], [form], [first, second]);
+    const second = secondLinkedDocument(row);
+    const owner = declaredOwner(row, [first, second]);
+    const context = contextFor([owner], [form], [first, second]);
     const resolutions = resolveRegulatoryDocumentLinks(
-      row,
+      owner,
       [first, second],
       context,
       NOW,
@@ -630,6 +647,120 @@ describe('regulatory document direct-link resolver', () => {
     });
   });
 
+  it('derives same-type ambiguity from sealed declared candidates rather than a caller subset', () => {
+    const { row, form } = exactProductFixture();
+    const first = linkedDocument(row);
+    const second = secondLinkedDocument(row);
+    const owner = declaredOwner(row, [first, second]);
+    const context = contextFor([owner], [form], [first, second]);
+    const resolutions = resolveRegulatoryDocumentLinks(
+      owner,
+      [first],
+      context,
+      NOW,
+    );
+    expect(Object.fromEntries(resolutions)).toEqual({
+      [first.id]: {
+        status: 'unavailable',
+        reason: 'ambiguous-document',
+        resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
+      },
+      [second.id]: {
+        status: 'unavailable',
+        reason: 'ambiguous-document',
+        resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
+      },
+    });
+  });
+
+  it.each([
+    ['original order', false],
+    ['reversed order', true],
+  ] as const)(
+    'uses sealed document types rather than stale caller types in %s',
+    (_label, reverse) => {
+      const { row, form } = exactProductFixture();
+      const first = linkedDocument(row);
+      const second = secondLinkedDocument(row);
+      const owner = declaredOwner(row, [first, second]);
+      const context = contextFor([owner], [form], [first, second]);
+      const staleFirst = { ...first, type: 'PIL' as const };
+      const input = reverse ? [second, staleFirst] : [staleFirst, second];
+      const resolutions = resolveRegulatoryDocumentLinks(
+        owner,
+        input,
+        context,
+        NOW,
+      );
+      for (const regulatoryDocument of [first, second]) {
+        expect(resolutions.get(regulatoryDocument.id)).toEqual({
+          status: 'unavailable',
+          reason: 'ambiguous-document',
+          resolverVersion: PRODUCT_DOCUMENT_LINK_RESOLVER_VERSION,
+        });
+      }
+    },
+  );
+
+  it('keeps positive declared distinct document types available', () => {
+    const { row, form } = exactProductFixture();
+    const rcp = linkedDocument(row);
+    const pilBase = {
+      ...secondLinkedDocument(row),
+      type: 'PIL' as const,
+      url: 'https://www.anm.ro/_/_PRO/FICT-PRODUCT.pdf',
+    };
+    const pil = {
+      ...pilBase,
+      directLink: directLinkEvidence(pilBase, {
+        documentType: presentField('PIL'),
+        url: presentField('https://www.anm.ro/_/_PRO/FICT-PRODUCT.pdf'),
+      }),
+    };
+    const owner = declaredOwner(row, [rcp, pil]);
+    const context = contextFor([owner], [form], [rcp, pil]);
+    const resolutions = resolveRegulatoryDocumentLinks(
+      owner,
+      [pil],
+      context,
+      NOW,
+    );
+    expect(resolutions.get(rcp.id)).toMatchObject({
+      status: 'verified-authorized',
+    });
+    expect(resolutions.get(pil.id)).toMatchObject({
+      status: 'verified-authorized',
+    });
+  });
+
+  it('uses the sealed same-ID replacement document and destination rather than a stale caller copy', () => {
+    const { row, form } = exactProductFixture();
+    const stale = linkedDocument(row);
+    const currentBase = {
+      ...stale,
+      url: 'https://www.anm.ro/_/_RCP/FICT-CURRENT.pdf',
+      documentVersion: presentField('synthetic-rcp-v2'),
+    };
+    const current = {
+      ...currentBase,
+      directLink: directLinkEvidence(currentBase, {
+        url: presentField('https://www.anm.ro/_/_RCP/FICT-CURRENT.pdf'),
+        documentVersion: presentField('synthetic-rcp-v2'),
+      }),
+    };
+    const owner = declaredOwner(row, [current]);
+    const context = contextFor([owner], [form], [current]);
+    const resolutions = resolveRegulatoryDocumentLinks(
+      owner,
+      [stale],
+      context,
+      NOW,
+    );
+    expect(resolutions.get(current.id)).toEqual(
+      verifiedFields('https://www.anm.ro/_/_RCP/FICT-CURRENT.pdf'),
+    );
+  });
+
   function sharedFixture(scope: 'correct' | 'single' | 'mixed') {
     const form = dosageForm('DF-SHARED', 'fictional tablet');
     const products: MedicationProduct[] = [];
@@ -639,7 +770,6 @@ describe('regulatory document direct-link resolver', () => {
         cim: `W434510${suffix}`,
         authorizationNumber: `7321/2015/${suffix}`,
       });
-      products.push(fixture.row);
       const productScope =
         scope === 'single' || (scope === 'mixed' && suffix === '02')
           ? 'single-product'
@@ -648,14 +778,17 @@ describe('regulatory document direct-link resolver', () => {
         productScope === 'single-product'
           ? 'exact-product-direct-link'
           : 'explicit-shared-authorization-direct-link';
-      documents.push(
-        linkedDocument(fixture.row, {
-          productScope,
-          approvalScope: presentField(approvalScope),
-          cim: presentField(`W434510${suffix}`),
-          authorizationNumber: presentField(`7321/2015/${suffix}`),
-        }),
-      );
+      const regulatoryDocument = linkedDocument(fixture.row, {
+        productScope,
+        approvalScope: presentField(approvalScope),
+        cim: presentField(`W434510${suffix}`),
+        authorizationNumber: presentField(`7321/2015/${suffix}`),
+      });
+      documents.push(regulatoryDocument);
+      products.push({
+        ...fixture.row,
+        regulatoryDocumentIds: [regulatoryDocument.id],
+      });
     }
     return {
       products,
@@ -750,6 +883,189 @@ describe('regulatory document direct-link resolver', () => {
       reason: 'approval-scope-mismatch',
     });
   });
+
+  it.each(['cim', 'authorizationNumber'] as const)(
+    'rejects every shared participant when one owner is missing actual %s',
+    (field) => {
+      const fixture = sharedFixture('correct');
+      const damagedOwner = {
+        ...fixture.products[0]!,
+        [field]: { status: 'missing' as const },
+      } as MedicationProduct;
+      const products = [damagedOwner, ...fixture.products.slice(1)];
+      const context = contextFor(products, fixture.forms, fixture.documents);
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: damagedOwner,
+          regulatoryDocument: fixture.documents[0]!,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'missing-product-identity',
+      });
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: fixture.products[1]!,
+          regulatoryDocument: fixture.documents[1]!,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'approval-scope-mismatch',
+      });
+    },
+  );
+
+  it('does not skip an unknown participant when all declarations are single-product', () => {
+    const fixture = sharedFixture('correct');
+    const singleDocuments = fixture.documents.map((regulatoryDocument) => ({
+      ...regulatoryDocument,
+      directLink: {
+        ...regulatoryDocument.directLink!,
+        productScope: 'single-product' as const,
+        approvalScope: presentField('exact-product-direct-link'),
+      },
+    }));
+    const damagedOwner = {
+      ...fixture.products[1]!,
+      authorizationNumber: { status: 'missing' as const },
+    } as MedicationProduct;
+    const products = [
+      fixture.products[0]!,
+      damagedOwner,
+      ...fixture.products.slice(2),
+    ];
+    const context = contextFor(products, fixture.forms, singleDocuments);
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: damagedOwner,
+        regulatoryDocument: singleDocuments[1]!,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'missing-product-identity',
+    });
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[0]!,
+        regulatoryDocument: singleDocuments[0]!,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'approval-scope-mismatch',
+    });
+  });
+
+  it('rejects every shared participant when one approval scope is wrong', () => {
+    const fixture = sharedFixture('correct');
+    const wrongApproval = {
+      ...fixture.documents[0]!,
+      directLink: {
+        ...fixture.documents[0]!.directLink!,
+        approvalScope: presentField('exact-product-direct-link'),
+      },
+    };
+    const documents = [wrongApproval, ...fixture.documents.slice(1)];
+    const context = contextFor(fixture.products, fixture.forms, documents);
+    for (const [index, row] of fixture.products.entries()) {
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: row,
+          regulatoryDocument: documents[index]!,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'approval-scope-mismatch',
+      });
+    }
+  });
+
+  it('rejects every shared participant when one approval reference is missing', () => {
+    const fixture = sharedFixture('correct');
+    const missingApproval = {
+      ...fixture.documents[0]!,
+      directLink: {
+        ...fixture.documents[0]!.directLink!,
+        approvalReference: { status: 'missing' as const },
+      },
+    };
+    const documents = [missingApproval, ...fixture.documents.slice(1)];
+    const context = contextFor(fixture.products, fixture.forms, documents);
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[0]!,
+        regulatoryDocument: missingApproval,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({ status: 'unavailable', reason: 'approval-missing' });
+    expect(
+      resolveRegulatoryDocumentLink({
+        product: fixture.products[1]!,
+        regulatoryDocument: fixture.documents[1]!,
+        context,
+        now: NOW,
+      }),
+    ).toMatchObject({
+      status: 'unavailable',
+      reason: 'approval-scope-mismatch',
+    });
+  });
+
+  it.each([
+    [
+      'approval is expired',
+      { approvalExpiresAt: presentField('2026-05-01T00:00:00.000Z') },
+      'approval-expired',
+    ],
+    [
+      'verification is stale',
+      { freshnessExpiresAt: presentField('2026-05-15T00:00:00.000Z') },
+      'verification-stale',
+    ],
+  ] as const)(
+    'rejects every shared participant when one participant %s at use time',
+    (_label, directOverride, firstReason) => {
+      const fixture = sharedFixture('correct');
+      const staleParticipant = {
+        ...fixture.documents[0]!,
+        directLink: {
+          ...fixture.documents[0]!.directLink!,
+          ...directOverride,
+        },
+      };
+      const documents = [staleParticipant, ...fixture.documents.slice(1)];
+      const context = contextFor(fixture.products, fixture.forms, documents);
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: fixture.products[0]!,
+          regulatoryDocument: staleParticipant,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({ status: 'unavailable', reason: firstReason });
+      expect(
+        resolveRegulatoryDocumentLink({
+          product: fixture.products[1]!,
+          regulatoryDocument: fixture.documents[1]!,
+          context,
+          now: NOW,
+        }),
+      ).toMatchObject({
+        status: 'unavailable',
+        reason: 'approval-scope-mismatch',
+      });
+    },
+  );
 
   it('indexes the canonical URL destination even when document metadata differs', () => {
     const first = exactProductFixture('SP-URL-SHARE-01', {

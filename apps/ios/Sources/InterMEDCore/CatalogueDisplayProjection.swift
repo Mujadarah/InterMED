@@ -180,10 +180,32 @@ struct CatalogueDisplayProjection: Sendable {
         let url: Data
     }
 
+    private struct DestinationParticipantKey: Hashable {
+        let kind: String
+        let first: Data
+        let second: Data
+
+        static func exact(cim: String, authorization: String) -> Self {
+            .init(kind: "exact-product-participant", first: Data(cim.utf8), second: Data(authorization.utf8))
+        }
+
+        static func unknownProduct(id: String) -> Self {
+            .init(kind: "unknown-product-participant", first: Data(id.utf8), second: Data())
+        }
+
+        static func missingOwner(productID: String) -> Self {
+            .init(kind: "missing-product-owner", first: Data(productID.utf8), second: Data())
+        }
+    }
+
+    private struct DestinationParticipant {
+        let exactBinding: ExactBinding?
+    }
+
     private struct DestinationUse {
-        var productKeys: Set<ExactProductIdentityKey> = []
+        var productKeys: Set<DestinationParticipantKey> = []
         var productScopes: Set<String> = []
-        var incompleteParticipantKeys: Set<ExactProductIdentityKey> = []
+        var participants: [DestinationParticipant] = []
     }
 
     private struct DirectLinkResolutionContext {
@@ -288,19 +310,25 @@ struct CatalogueDisplayProjection: Sendable {
             guard let documentID = documentRow["id"] as? String,
                   let ownerID = documentRow["productId"] as? String,
                   let projected = documents[Data(documentID.utf8)],
-                  let owner = snapshot["products", default: []].first(where: {
-                      ($0["id"] as? String)?.utf8.elementsEqual(ownerID.utf8) == true
-                  }),
-                  let destination = Self.destinationKey(for: projected),
-                  let productKey = Self.exactProductIdentityKey(for: owner) else { continue }
-            let ownerForm = try Self.referenceLabel(owner["dosageFormId"], in: forms)
-            let scope = (documentRow["directLink"] as? [String: Any])?["productScope"] as? String ?? ""
-            computedDestinationUses[destination, default: DestinationUse()].productKeys.insert(productKey)
-            computedDestinationUses[destination, default: DestinationUse()].productScopes.insert(scope)
-            guard case .valid = Self.analyzeExactBinding(product: owner, form: ownerForm, document: projected) else {
-                computedDestinationUses[destination, default: DestinationUse()].incompleteParticipantKeys.insert(productKey)
-                continue
+                  let destination = Self.destinationKey(for: projected) else { continue }
+            let owner = snapshot["products", default: []].first(where: {
+                ($0["id"] as? String)?.utf8.elementsEqual(ownerID.utf8) == true
+            })
+            let participantKey = owner.map(Self.destinationParticipantKey(for:)) ??
+                .missingOwner(productID: ownerID)
+            var exactBinding: ExactBinding?
+            if let owner {
+                let ownerForm = try Self.referenceLabel(owner["dosageFormId"], in: forms)
+                if case .valid(let binding) = Self.analyzeExactBinding(product: owner, form: ownerForm, document: projected) {
+                    exactBinding = binding
+                }
             }
+            let scope = (documentRow["directLink"] as? [String: Any])?["productScope"] as? String ?? ""
+            computedDestinationUses[destination, default: DestinationUse()].productKeys.insert(participantKey)
+            computedDestinationUses[destination, default: DestinationUse()].productScopes.insert(scope)
+            computedDestinationUses[destination, default: DestinationUse()].participants.append(
+                DestinationParticipant(exactBinding: exactBinding)
+            )
         }
 
 
@@ -473,6 +501,14 @@ struct CatalogueDisplayProjection: Sendable {
         return ExactProductIdentityKey(cim: Data(cim.utf8), authorization: Data(authorization.utf8))
     }
 
+    private static func destinationParticipantKey(for product: [String: Any]) -> DestinationParticipantKey {
+        if let cim = meaningfulFieldValue(product["cim"]),
+           let authorization = meaningfulFieldValue(product["authorizationNumber"]) {
+            return .exact(cim: cim, authorization: authorization)
+        }
+        return .unknownProduct(id: product["id"] as? String ?? "")
+    }
+
     private static func destinationKey(for document: ProjectedDocument) -> DestinationKey? {
         guard let url = document.record["url"] as? String else { return nil }
         return DestinationKey(url: Data(url.utf8))
@@ -579,6 +615,34 @@ struct CatalogueDisplayProjection: Sendable {
         ))
     }
 
+    private static func temporalUnavailableReason(
+        binding: ExactBinding,
+        instant: TimeInterval
+    ) -> DocumentLinkUnavailableReason? {
+        guard !binding.approvalReference.isEmpty, !binding.approvalScope.isEmpty,
+              !binding.approvedAtText.isEmpty, !binding.approvalExpiresAtText.isEmpty else {
+            return .approvalMissing
+        }
+        guard let approvedAt = utcMillis(binding.approvedAtText),
+              let approvalExpiresAt = utcMillis(binding.approvalExpiresAtText),
+              approvedAt < approvalExpiresAt else { return .approvalMalformed }
+        guard utf8Equal(binding.approvalScope, expectedApprovalScope(binding.productScope)) else {
+            return .approvalScopeMismatch
+        }
+        guard instant >= approvedAt else { return .approvalNotActive }
+        guard instant < approvalExpiresAt else { return .approvalExpired }
+
+        guard !binding.verifiedAtText.isEmpty, !binding.freshnessExpiresAtText.isEmpty else {
+            return .verificationMissing
+        }
+        guard let verifiedAt = utcMillis(binding.verifiedAtText),
+              let freshnessExpiresAt = utcMillis(binding.freshnessExpiresAtText),
+              verifiedAt < freshnessExpiresAt,
+              verifiedAt <= instant else { return .verificationMalformed }
+        guard instant < freshnessExpiresAt else { return .verificationStale }
+        return nil
+    }
+
     private static func resolveOneDirectLink(
         product: [String: Any],
         form: CatalogueDisplayField,
@@ -598,31 +662,15 @@ struct CatalogueDisplayProjection: Sendable {
         let instant = context.now.timeIntervalSince1970
         guard instant.isFinite else { return unavailable(.invalidClock) }
 
-        guard !binding.approvalReference.isEmpty, !binding.approvalScope.isEmpty,
-              !binding.approvedAtText.isEmpty, !binding.approvalExpiresAtText.isEmpty else {
-            return unavailable(.approvalMissing)
+        if let temporalReason = temporalUnavailableReason(binding: binding, instant: instant) {
+            return unavailable(temporalReason)
         }
-        guard let approvedAt = utcMillis(binding.approvedAtText),
-              let approvalExpiresAt = utcMillis(binding.approvalExpiresAtText),
-              approvedAt < approvalExpiresAt else { return unavailable(.approvalMalformed) }
-        guard utf8Equal(binding.approvalScope, expectedApprovalScope(binding.productScope)) else {
+        guard sharedScopeIsValid(document: document, binding: binding, context: context, instant: instant) else {
             return unavailable(.approvalScopeMismatch)
         }
-        guard sharedScopeIsValid(document: document, binding: binding, destinationUses: context.destinationUses) else {
-            return unavailable(.approvalScopeMismatch)
-        }
-        guard instant >= approvedAt else { return unavailable(.approvalNotActive) }
-        guard instant < approvalExpiresAt else { return unavailable(.approvalExpired) }
-
-        guard !binding.verifiedAtText.isEmpty, !binding.freshnessExpiresAtText.isEmpty else {
-            return unavailable(.verificationMissing)
-        }
-        guard let verifiedAt = utcMillis(binding.verifiedAtText),
+        guard let approvalExpiresAt = utcMillis(binding.approvalExpiresAtText),
               let freshnessExpiresAt = utcMillis(binding.freshnessExpiresAtText),
-              verifiedAt < freshnessExpiresAt,
-              verifiedAt <= instant else { return unavailable(.verificationMalformed) }
-        guard instant < freshnessExpiresAt else { return unavailable(.verificationStale) }
-        guard let url = URL(string: binding.expectedURL) else { return unavailable(.malformedURL) }
+              let url = URL(string: binding.expectedURL) else { return unavailable(.malformedURL) }
         return .verifiedAuthorized(
             url: url,
             approvalReference: binding.approvalReference,
@@ -635,15 +683,22 @@ struct CatalogueDisplayProjection: Sendable {
     private static func sharedScopeIsValid(
         document: ProjectedDocument,
         binding: ExactBinding,
-        destinationUses: [DestinationKey: DestinationUse]
+        context: DirectLinkResolutionContext,
+        instant: TimeInterval
     ) -> Bool {
         guard let destination = destinationKey(for: document),
-              let use = destinationUses[destination], use.productKeys.count > 1 else { return true }
+              let use = context.destinationUses[destination], use.productKeys.count > 1 else { return true }
         guard case .parts(let parts) = parseStrictURL(document.record["url"] as? String ?? "") else { return false }
         let required = parts.host == "www.ema.europa.eu" ?
             "explicit-multi-product-subdocument" : "explicit-shared-authorizations"
-        return use.incompleteParticipantKeys.isEmpty &&
-            use.productScopes.count == 1 && use.productScopes.contains(required) && binding.productScope == required
+        guard use.productScopes.count == 1,
+              use.productScopes.contains(required),
+              binding.productScope == required else { return false }
+        return use.participants.allSatisfy { participant in
+            guard let participantBinding = participant.exactBinding,
+                  !context.duplicateProductIdentityKeys.contains(participantBinding.productKey) else { return false }
+            return temporalUnavailableReason(binding: participantBinding, instant: instant) == nil
+        }
     }
 
     private static func meaningfulText(_ value: String) -> String? {

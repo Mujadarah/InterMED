@@ -601,6 +601,99 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
                        .unavailable(reason: .approvalScopeMismatch), "a missing-evidence participant taints the shared destination")
     }
 
+    func testSharedDocumentRejectsOwnersMissingActualCIMOrAuthorization() throws {
+        for field in ["cim", "authorizationNumber"] {
+            var root = try makeSharedDirectLinkFixture(count: 6)
+            root["products"]?[0][field] = ["status": "missing"]
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            let secondID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+            XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .missingProductIdentity), "missing actual \(field) must fail its owner")
+            XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch),
+                           "an owner missing actual \(field) must taint the shared destination")
+        }
+    }
+
+    func testSharedDocumentDoesNotSkipUnknownSingleProductParticipant() throws {
+        var root = try makeSharedDirectLinkFixture(count: 6)
+        for index in 0..<6 {
+            var direct = try XCTUnwrap(root["regulatoryDocuments"]?[index]["directLink"] as? [String: Any])
+            direct["productScope"] = "single-product"
+            direct["approvalScope"] = presentFieldValue("exact-product-direct-link")
+            root["regulatoryDocuments"]?[index]["directLink"] = direct
+        }
+        root["products"]?[1]["authorizationNumber"] = ["status": "missing"]
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let secondID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+        XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .missingProductIdentity))
+        XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalScopeMismatch),
+                       "an unknown participant must not disappear merely because every visible declaration is single-product")
+    }
+
+    func testSharedDocumentRejectsWrongParticipantApprovalScope() throws {
+        var root = try makeSharedDirectLinkFixture(count: 6)
+        var firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+        firstDirect["approvalScope"] = presentFieldValue("exact-product-direct-link")
+        root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        for product in root["products", default: []].prefix(6) {
+            let productID = try XCTUnwrap(product["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch),
+                           "one wrong participant approval scope must close the whole shared destination")
+        }
+    }
+
+    func testSharedDocumentRejectsMissingParticipantApprovalReference() throws {
+        var root = try makeSharedDirectLinkFixture(count: 6)
+        var firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+        firstDirect["approvalReference"] = ["status": "missing"]
+        root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+        let secondID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+        XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalMissing))
+        XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalScopeMismatch),
+                       "one missing participant approval reference must close the whole shared destination")
+    }
+
+    func testSharedDocumentRejectsExpiredOrStaleParticipantAtUseTime() throws {
+        for (key, value, firstReason) in [
+            ("approvalExpiresAt", "2026-05-01T00:00:00Z", DocumentLinkUnavailableReason.approvalExpired),
+            ("freshnessExpiresAt", "2026-05-15T00:00:00Z", DocumentLinkUnavailableReason.verificationStale)
+        ] {
+            var root = try makeSharedDirectLinkFixture(count: 6)
+            var firstDirect = try XCTUnwrap(root["regulatoryDocuments"]?[0]["directLink"] as? [String: Any])
+            firstDirect[key] = presentFieldValue(value)
+            root["regulatoryDocuments"]?[0]["directLink"] = firstDirect
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            let firstID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            let secondID = try XCTUnwrap(root["products"]?[1]["id"] as? String)
+            XCTAssertEqual(projection.record(id: firstID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: firstReason))
+            XCTAssertEqual(projection.record(id: secondID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch),
+                           "one temporally invalid participant must close the whole shared destination")
+        }
+    }
+
     func testSharedDocumentIndexesCanonicalURLRegardlessMetadata() throws {
         var root = try makeSharedDirectLinkFixture(count: 2)
         for index in 0..<2 {
