@@ -627,11 +627,12 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(directSearch.label.contains("Nomenclatorul ANMDMR"), directSearch.label)
         XCTAssertFalse(app.staticTexts["anmdmr-nomenclator-url"].exists)
         XCTAssertTrue(app.staticTexts["anmdmr-reference-connectivity"].label.contains("necesită conectivitate"))
-        for _ in 0..<4 where !copy.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !isFullyVisibleAboveBottomChrome(copy, app: app) { app.swipeUp() }
         XCTAssertTrue(copy.exists)
         XCTAssertTrue(copy.label.contains("FICT-CIM-003"), copy.label)
         XCTAssertTrue(copy.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(copy.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleAboveBottomChrome(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
 
@@ -810,6 +811,18 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
         openDemoCatalogueFromSettings(app)
+    }
+
+    private func isFullyVisibleAboveBottomChrome(_ element: XCUIElement, app: XCUIApplication) -> Bool {
+        guard element.exists, element.isHittable else { return false }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else { return false }
+        var bottomLimit = app.windows.firstMatch.frame.maxY
+        let tabBar = app.tabBars.firstMatch
+        if tabBar.exists { bottomLimit = min(bottomLimit, tabBar.frame.minY) }
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists { bottomLimit = min(bottomLimit, keyboard.frame.minY) }
+        return frame.maxY <= bottomLimit
     }
 
     @MainActor
@@ -1469,6 +1482,54 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertNotEqual(removalLabels["A"], removalLabels["B"])
         XCTAssertFalse(removalLabels["A"]?.contains("FICT-B") ?? true, removalLabels["A"] ?? "")
         XCTAssertFalse(removalLabels["B"]?.contains("FICT-A") ?? true, removalLabels["B"] ?? "")
+    }
+
+    @MainActor
+    func testFavoriteRemovalLabelsDistinguishIdenticalPresentationsByOriginalDCI() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        openDemoCatalogue(app)
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("colizivol")
+        let toggle = app.buttons["toggle-medication-favorite"]
+        for suffix in ["A", "B"] {
+            let row = app.buttons["catalogue-product-test-dci-twin-" + suffix]
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.tap()
+            XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.tap()
+            let back = app.navigationBars.buttons.matching(
+                NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+            ).firstMatch
+            XCTAssertTrue(back.exists)
+            back.tap()
+        }
+
+        app.tabBars.buttons["Favorite"].tap()
+        var removalLabels: [String: String] = [:]
+        for suffix in ["A", "B"] {
+            let remove = app.buttons["remove-favorite-test-dci-twin-" + suffix]
+            XCTAssertTrue(remove.waitForExistence(timeout: 5))
+            removalLabels[suffix] = remove.label
+        }
+        XCTAssertNotEqual(removalLabels["A"], removalLabels["B"])
+        for (suffix, ingredient) in ["A": "Alfabolina", "B": "Betabolina"] {
+            let label = removalLabels[suffix] ?? ""
+            for expected in ["Colizivol", ingredient, "5 unități fictive", "Comprimat demonstrativ", "FICT-DCI"] {
+                XCTAssertTrue(label.contains(expected), label)
+            }
+        }
+        XCTAssertFalse(removalLabels["A"]?.contains("Betabolina") ?? true, removalLabels["A"] ?? "")
+        XCTAssertFalse(removalLabels["B"]?.contains("Alfabolina") ?? true, removalLabels["B"] ?? "")
     }
 
     @MainActor

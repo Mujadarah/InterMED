@@ -1042,6 +1042,7 @@ private struct InterMEDHome: View {
         }
 
         var parts = [medicine.name]
+        if let ingredient = nonEmpty(medicine.ingredient) { parts.append(ingredient) }
         if let strength = nonEmpty(medicine.strength) { parts.append(strength) }
         if let form = nonEmpty(medicine.form) { parts.append(form) }
         if let pack = medicine.fieldState["pack"]?.value, let value = nonEmpty(pack) { parts.append(value) }

@@ -608,7 +608,15 @@ struct NativeCatalogueSnapshot: Sendable {
             NativeMedicine(id: "test-invalid-cim", name: "Plusvol",
                            ingredient: "Plusvolină", strength: "7 unități fictive",
                            form: "Comprimat demonstrativ", cim: "FICT+CIM+004", atc: nil,
-                           manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS")
+                           manufacturer: "Producător fictiv plus", sourceRecord: "FICT-PLUS"),
+            NativeMedicine(id: "test-dci-twin-A", name: "Colizivol",
+                           ingredient: "Alfabolina", strength: "5 unități fictive",
+                           form: "Comprimat demonstrativ", cim: nil, atc: nil,
+                           manufacturer: "Producător fictiv comun", sourceRecord: "FICT-DCI"),
+            NativeMedicine(id: "test-dci-twin-B", name: "Colizivol",
+                           ingredient: "Betabolina", strength: "5 unități fictive",
+                           form: "Comprimat demonstrativ", cim: nil, atc: nil,
+                           manufacturer: "Producător fictiv comun", sourceRecord: "FICT-DCI")
         ]
     )
 
