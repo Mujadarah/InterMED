@@ -16,7 +16,7 @@ import type {
 import { canonicalPair, compareStrings, pairKey } from './pairs';
 import { isProviderResult, isRecord } from './provider-result';
 
-export const INTERACTION_ASSESSMENT_LOGIC_VERSION = '4.0.0';
+export const INTERACTION_ASSESSMENT_LOGIC_VERSION = '4.0.1';
 
 interface AssessmentRecord {
   readonly record: DrugInteraction;
@@ -288,7 +288,8 @@ function buildEvaluationSources(
       hasCoverage: true,
       available,
       stale: row.stale === true,
-      invalidCoverage: duplicate,
+      invalidCoverage:
+        duplicate || row.reason === 'provider-pair-coverage-invalid',
       ...(row.retrievedAt ? { retrievedAt: row.retrievedAt } : {}),
       ...(row.reason ? { reason: row.reason } : {}),
     });

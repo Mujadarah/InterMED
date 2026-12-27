@@ -409,7 +409,7 @@ it('scenario 5: a no-record source position never cancels another source current
   expect(merged.coverageDiscrepancies[0]?.pair).toEqual(CONTRACT_PAIR_AB);
   expect(JSON.stringify(result)).not.toMatch(/\bsafe\b|\bno interaction\b/i);
   expect(JSON.stringify(result)).not.toMatch(/affirm/i);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('scenario 5: two documenting sources with the same term plus a no-record source stay conflict-free', async () => {
@@ -445,7 +445,7 @@ it('scenario 5: two documenting sources with the same term plus a no-record sour
   expect(merged.coverageDiscrepancies).toHaveLength(1);
   expect(JSON.stringify(result)).not.toMatch(/\bsafe\b|\bno interaction\b/i);
   expect(JSON.stringify(result)).not.toMatch(/affirm/i);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('scenario 5: differing source severity terms stay a clinical conflict, with or without a no-record source', async () => {
@@ -464,7 +464,7 @@ it('scenario 5: differing source severity terms stay a clinical conflict, with o
   expect(conflicting.finding.documentedInteraction).toBe(true);
   expect(conflicting.evidence.evidenceConflict).toBe(true);
   expect(conflicting.evidence.coverageDiscrepancy).toBe(false);
-  expect(conflicting.logicVersion).toBe('4.0.0');
+  expect(conflicting.logicVersion).toBe('4.0.1');
 
   const noRecordResult =
     await createNoRecordSyntheticProvider().evaluate(request);
@@ -475,7 +475,7 @@ it('scenario 5: differing source severity terms stay a clinical conflict, with o
   expect(conflictingWithNoRecord.finding.documentedInteraction).toBe(true);
   expect(conflictingWithNoRecord.evidence.evidenceConflict).toBe(true);
   expect(conflictingWithNoRecord.evidence.coverageDiscrepancy).toBe(true);
-  expect(conflictingWithNoRecord.logicVersion).toBe('4.0.0');
+  expect(conflictingWithNoRecord.logicVersion).toBe('4.0.1');
 
   for (const assessment of [conflicting, conflictingWithNoRecord]) {
     expect(JSON.stringify(assessment)).not.toMatch(
@@ -499,7 +499,7 @@ it('scenario 5: two documenting sources without a no-record source have no cover
   expect(result.evidence.coverageDiscrepancy).toBe(false);
   expect(result.evidence.evidenceConflict).toBe(true);
   expect(merged.coverageDiscrepancies).toEqual([]);
-  expect(result.logicVersion).toBe('4.0.0');
+  expect(result.logicVersion).toBe('4.0.1');
 });
 
 it('scenario 5: coverage-only pairs never appear in clinical disagreements and order does not matter', async () => {
@@ -537,7 +537,7 @@ it('scenario 5: coverage-only pairs never appear in clinical disagreements and o
   expect(reversedAssessment).toEqual(forwardAssessment);
   expect(forwardAssessment.evidence.evidenceConflict).toBe(false);
   expect(forwardAssessment.evidence.coverageDiscrepancy).toBe(true);
-  expect(forwardAssessment.logicVersion).toBe('4.0.0');
+  expect(forwardAssessment.logicVersion).toBe('4.0.1');
   expect(Object.isFrozen(forward.coverageDiscrepancies)).toBe(true);
   expect(isDeeplyFrozen(forwardAssessment)).toBe(true);
 });
@@ -768,7 +768,7 @@ it('scenario 9: the assessment has no safety, no-interaction, or affirmative-neg
 });
 
 it('every assessment carries the assessment logic version', async () => {
-  expect(INTERACTION_ASSESSMENT_LOGIC_VERSION).toBe('4.0.0');
+  expect(INTERACTION_ASSESSMENT_LOGIC_VERSION).toBe('4.0.1');
   const evaluation = await evaluate(createNoRecordSyntheticProvider());
   const request = requestForPair(CONTRACT_PAIR_AB);
   const documentedResult =
@@ -794,7 +794,7 @@ it('every assessment carries the assessment logic version', async () => {
 
   for (const assessment of assessments) {
     expect(assessment.logicVersion).toBe(INTERACTION_ASSESSMENT_LOGIC_VERSION);
-    expect(assessment.logicVersion).toBe('4.0.0');
+    expect(assessment.logicVersion).toBe('4.0.1');
   }
   expect(isDeeplyFrozen(assessments[0])).toBe(true);
 });
@@ -1050,4 +1050,115 @@ it('removes the rejected single-category precedence API', () => {
   expect(
     Reflect.get(interactionDomain, 'categorizeInteractionOutcomes'),
   ).toBeUndefined();
+});
+
+it.each(['not-covered', 'unsupported-context'] as const)(
+  'keeps repeated pair coverage invalid in either order with status %s',
+  async (status) => {
+    const provider = createNoRecordSyntheticProvider();
+    const [a, b] = CONTRACT_PAIR_AB;
+    let forward: InteractionEvaluation | undefined;
+    for (const reverse of [false, true]) {
+      const result = await evaluate(
+        {
+          ...provider,
+          async evaluate(request) {
+            const response = await provider.evaluate(request);
+            const rows = [
+              ...response.pairCoverage,
+              { pair: [a, b] as const, status: 'covered-no-record' as const },
+              { pair: [b, a] as const, status, stale: true },
+            ];
+            return {
+              ...response,
+              pairCoverage: reverse ? rows.reverse() : rows,
+            };
+          },
+        },
+        CONTRACT_SELECTION,
+      );
+      expect(result.status).toBe('incomplete');
+      if (reverse) expect(result).toEqual(forward);
+      else forward = result;
+      expect(result.evaluatedPairCoverage).toHaveLength(3);
+      const pair = assess(result, CONTRACT_PAIR_AB);
+      expect(pair.logicVersion).toBe('4.0.1');
+      expect(pair.coverage).toEqual({
+        status,
+        coverageComplete: false,
+        reasons: [
+          'provider-pair-coverage-invalid',
+          'stale-source-data',
+          ...(status === 'unsupported-context' ? ['unsupported-context'] : []),
+        ],
+      });
+      expect(pair.evidence.positions).toMatchObject([
+        { position: 'no-coverage' },
+      ]);
+      expect(pair.evidence.evidenceConflict).toBe(false);
+      const others = result.evaluatedPairCoverage.filter(
+        (row) => row.status === 'covered-no-record',
+      );
+      expect(others).toHaveLength(2);
+      for (const row of others)
+        expect(assess(result, row.pair).coverage.coverageComplete).toBe(true);
+    }
+  },
+);
+
+it('retains documented disagreement when duplicate rows invalidate coverage', async () => {
+  const provider = createOfflineSyntheticProvider();
+  const repeated = await evaluate({
+    ...provider,
+    async evaluate(request) {
+      const response = await provider.evaluate(request);
+      return {
+        ...response,
+        pairCoverage: [...response.pairCoverage, ...response.pairCoverage],
+        records: [...response.records, ...response.records],
+      };
+    },
+  });
+  const other = await evaluate(createDisagreementSyntheticProvider());
+  const pair = assess([repeated, other], CONTRACT_PAIR_AB);
+  expect(repeated.status).toBe('reported');
+  expect(repeated.evaluatedPairCoverage).toMatchObject([
+    { pair: CONTRACT_PAIR_AB, status: 'not-covered' },
+  ]);
+  expect(pair.coverage.coverageComplete).toBe(false);
+  expect(pair.finding.documentedInteraction).toBe(true);
+  expect(pair.currency.currentRecordIds).toEqual([
+    'synthetic-interaction-synthetic-disagreement-provider-first-pair',
+    'synthetic-interaction-synthetic-offline-provider-first-pair',
+  ]);
+  expect(pair.evidence.positions.map((item) => item.position)).toEqual([
+    'documents-interaction',
+    'documents-interaction',
+  ]);
+  expect(assess([other, repeated], CONTRACT_PAIR_AB)).toEqual(pair);
+  expect(pair.evidence.evidenceConflict).toBe(true);
+  expect(pair.evidence.coverageDiscrepancy).toBe(false);
+});
+
+it('retains both invalid coverage and withdrawn history for a repeated pair', async () => {
+  const provider = createWithdrawnOnlySyntheticProvider();
+  const result = await evaluate({
+    ...provider,
+    async evaluate(request) {
+      const response = await provider.evaluate(request);
+      return {
+        ...response,
+        pairCoverage: [...response.pairCoverage, ...response.pairCoverage],
+      };
+    },
+  });
+  const pair = assess(result, CONTRACT_PAIR_AB);
+  expect(pair.coverage).toEqual({
+    status: 'not-covered',
+    coverageComplete: false,
+    reasons: ['only-inactive-records', 'provider-pair-coverage-invalid'],
+  });
+  expect(pair.currency.historicalRecordIds).toHaveLength(1);
+  expect(pair.finding.documentedInteraction).toBe(false);
+  expect(pair.evidence.positions).toMatchObject([{ position: 'no-coverage' }]);
 });
