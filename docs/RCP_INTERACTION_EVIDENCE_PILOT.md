@@ -166,10 +166,24 @@ Outputs inside the private workdir are:
   labels, evidence qualifiers, deterministic draft review wording, provenance,
   and gate state. This file contains real source text and must never be
   committed, attached publicly, logged, or copied into CI/release artifacts.
+- `intake-ledger.json` lists each attempted registry document, including
+  blocked mappings and zero candidates. Use the blockers and next action for
+  private source follow-up only. A zero count says nothing about interaction
+  safety. Null means unknown, including counts for duplicate review identities
+  that cannot be attributed separately. The identity binds the registry review
+  identity, section digest and SHA-256 of the canonical crosswalk. Only recorded
+  QRD term IDs are shown. Keep this file private and outside the review queue.
 - `aggregate-summary.json`: aggregate counts, public URLs, hashes, gate state,
   and limitations only.
 - `source-cache/` and `extracted-pages/`: private local source and extraction
   cache.
+
+Use a fresh private workdir per run. The pilot checks all three result paths
+before replacing any result, stages the files privately and renames the summary
+last. A known invalid target leaves prior results untouched. The three renames
+are separate. A crash or I/O failure can leave a mixture of old and new files,
+including a previous summary, or temporary files. Discard results from failed
+runs and require successful CLI completion before using the set.
 
 The CLI prints only the aggregate summary. It does not print row text, source
 excerpts, abstracts, credentials, or clinical findings.

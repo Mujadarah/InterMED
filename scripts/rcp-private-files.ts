@@ -60,14 +60,21 @@ export async function ensurePrivateDirectory(path: string): Promise<void> {
   await chmod(path, 0o700);
 }
 
-export async function preparePrivateOutputPath(path: string): Promise<void> {
+// Validate without removing a previous result. Only ENOENT means absent.
+export async function checkPrivateOutputPath(path: string): Promise<boolean> {
   await assertPrivateDirectoryTarget(dirname(path));
   let stats;
   try {
     stats = await lstat(path);
-  } catch {
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      error.code !== 'ENOENT'
+    )
+      throw error;
     assertPrivateFilePermissionsSupported();
-    return;
+    return false;
   }
   if (stats.isSymbolicLink() || !stats.isFile()) {
     failPilot(
@@ -76,7 +83,11 @@ export async function preparePrivateOutputPath(path: string): Promise<void> {
     );
   }
   assertPrivateFilePermissionsSupported();
-  await unlink(path);
+  return true;
+}
+
+export async function preparePrivateOutputPath(path: string): Promise<void> {
+  if (await checkPrivateOutputPath(path)) await unlink(path);
 }
 
 export async function writePrivateFile(

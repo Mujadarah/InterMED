@@ -1,6 +1,7 @@
+import { intakeLedger } from './rcp-intake.ts';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFile, rename, rm } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -10,6 +11,7 @@ import {
 } from './rcp-official-fetch.ts';
 import {
   assertPrivateFilePermissionsSupported,
+  checkPrivateOutputPath,
   ensurePrivateDirectory,
   physicalPathOutsideDirectory,
   preparePrivateOutputPath,
@@ -1086,10 +1088,6 @@ async function writePilotOutputs(
     gates: manifest.gates,
     documents,
   });
-  await writePrivateFile(
-    resolve(resolvedWorkdir, 'candidate-review-export.json'),
-    renderCandidateReviewExport(registry),
-  );
   const summary = {
     ...summarizeRegistry(registry),
     input: {
@@ -1109,10 +1107,34 @@ async function writePilotOutputs(
     },
   };
   const serialized = `${canonicalJson(summary as unknown as CanonicalValue)}\n`;
-  await writePrivateFile(
-    resolve(resolvedWorkdir, 'aggregate-summary.json'),
-    serialized,
-  );
+  // Check the entire set before touching any prior result. Each rename is
+  // atomic on its own. Publish the summary last, after both detail files.
+  const outputs = [
+    {
+      name: 'candidate-review-export.json',
+      content: renderCandidateReviewExport(registry),
+    },
+    {
+      name: 'intake-ledger.json',
+      content: canonicalJson(intakeLedger(registry)) + '\n',
+    },
+    { name: 'aggregate-summary.json', content: serialized },
+  ].map(({ name, content }) => ({
+    target: resolve(resolvedWorkdir, name),
+    staged: resolve(resolvedWorkdir, '.' + name + '-' + randomUUID()),
+    content,
+  }));
+  for (const { target } of outputs) await checkPrivateOutputPath(target);
+  try {
+    for (const { staged, content } of outputs)
+      await writePrivateFile(staged, content);
+    for (const { staged, target } of outputs) {
+      await checkPrivateOutputPath(target);
+      await rename(staged, target);
+    }
+  } finally {
+    await Promise.all(outputs.map(({ staged }) => rm(staged, { force: true })));
+  }
   process.stdout.write(serialized);
 }
 

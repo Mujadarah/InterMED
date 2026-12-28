@@ -345,7 +345,7 @@ function exactAuthorityEvidenceComplete(entry: RcpCrosswalkEntry): boolean {
   return true;
 }
 
-function effectiveIdentityStatus(
+export function effectiveIdentityStatus(
   entry: RcpCrosswalkEntry,
 ): RcpCrosswalkEntry['identityStatus'] {
   if (
