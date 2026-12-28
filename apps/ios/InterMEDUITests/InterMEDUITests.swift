@@ -534,7 +534,17 @@ final class InterMEDUITests: XCTestCase {
         let query = "amoxicilina 500mg comprimate"
         search.typeText(query + "\n")
 
-        let selected = app.buttons["catalogue-product-demo-presentation-pack-10"]
+        let controlBounds = CGRect(x: 20, y: 200, width: 320, height: 240)
+        let clippedSliver = CGRect(x: 20, y: 430, width: 320, height: 160)
+        let horizontallyOutside = CGRect(x: 340, y: 200, width: 100, height: 100)
+        XCTAssertNil(Self.visibleRowIntersection(rowFrame: clippedSliver, visibleBounds: controlBounds),
+                     "A clipped row without a minimum visible hit area must not be exposed")
+        XCTAssertNil(Self.visibleRowIntersection(rowFrame: horizontallyOutside, visibleBounds: controlBounds),
+                     "A horizontally outside row must not be exposed")
+        XCTAssertNotNil(Self.visibleRowIntersection(rowFrame: CGRect(x: 20, y: 200, width: 320, height: 200),
+                                                    visibleBounds: controlBounds))
+
+        let selected = app.buttons["catalogue-product-demo-presentation-pack-20"]
         for _ in 0..<5 where !exposesVisibleAreaInContent(selected, app: app) {
             scrollCatalogueResultsWithinContent(app: app)
         }
@@ -542,9 +552,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(exposesVisibleAreaInContent(selected, app: app))
         attachRecoveryScreenshot(app, name: "presentation-search-results-xxxl")
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
-        for expected in ["500mg", "COMPR. FILM.", "FICT-CIM-P010"] {
+        for expected in ["500mg", "COMPR. FILM.", "x 20 compr. film.", "FICT-CIM-P020"] {
             XCTAssertTrue(selected.label.contains(expected), selected.label)
         }
+        XCTAssertFalse(selected.label.contains("FICT-CIM-P010"), selected.label)
         tapVisibleArea(of: selected, app: app)
         XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
         attachRecoveryScreenshot(app, name: "presentation-detail-identity-xxxl")
@@ -555,6 +566,14 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<3 where !detailForm.exists { app.swipeUp() }
         XCTAssertTrue(detailForm.waitForExistence(timeout: 5))
         XCTAssertTrue(detailForm.label.contains("COMPR. FILM."), detailForm.label)
+        let detailCIM = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "FICT-CIM-P020")
+        ).firstMatch
+        for _ in 0..<4 where !detailCIM.exists { app.swipeUp() }
+        XCTAssertTrue(detailCIM.waitForExistence(timeout: 5), "The x20 detail must expose CIM FICT-CIM-P020")
+        XCTAssertFalse(app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "FICT-CIM-P010")
+        ).firstMatch.exists, "The x10 CIM must not appear in the x20 detail")
 
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -1061,26 +1080,78 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
-    private func exposesVisibleAreaInContent(_ element: XCUIElement, app: XCUIApplication) -> Bool {
-        guard element.exists else { return false }
+    private func catalogueListFrame(app: XCUIApplication) -> CGRect? {
+        let list = app.collectionViews["catalogue-list"]
+        guard list.exists else { return nil }
+        let frame = list.frame
+        guard !frame.isNull, !frame.isEmpty else { return nil }
+        return frame
+    }
+
+    static func catalogueRowVisibleBounds(listFrame: CGRect, windowFrame: CGRect, navigationBottom: CGFloat?,
+                                          tabTop: CGFloat?, keyboardTop: CGFloat?) -> CGRect? {
+        var top = max(listFrame.minY, windowFrame.minY)
+        var bottom = min(listFrame.maxY, windowFrame.maxY)
+        if let navigationBottom { top = max(top, navigationBottom) }
+        if let tabTop { bottom = min(bottom, tabTop) }
+        if let keyboardTop { bottom = min(bottom, keyboardTop) }
+        let left = max(listFrame.minX, windowFrame.minX)
+        let right = min(listFrame.maxX, windowFrame.maxX)
+        guard right > left, bottom > top else { return nil }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    static func visibleRowIntersection(rowFrame: CGRect, visibleBounds: CGRect?) -> CGRect? {
+        guard let visibleBounds else { return nil }
+        let intersection = rowFrame.intersection(visibleBounds)
+        guard !intersection.isNull, !intersection.isEmpty,
+              intersection.width >= 44, intersection.height >= 44 else { return nil }
+        return intersection
+    }
+
+    @MainActor
+    private func catalogueRowVisibleBounds(app: XCUIApplication) -> CGRect? {
+        guard let listFrame = catalogueListFrame(app: app) else { return nil }
+        let windowFrame = app.windows.firstMatch.frame
+        guard !windowFrame.isNull, !windowFrame.isEmpty else { return nil }
+        let navigationBar = app.navigationBars.firstMatch
+        let navigationBottom = navigationBar.exists && !navigationBar.frame.isNull && !navigationBar.frame.isEmpty
+            ? navigationBar.frame.maxY : nil
+        let tabBar = app.tabBars.firstMatch
+        let tabTop = tabBar.exists && !tabBar.frame.isNull && !tabBar.frame.isEmpty
+            ? tabBar.frame.minY : nil
+        let keyboard = app.keyboards.firstMatch
+        let keyboardTop = keyboard.exists && !keyboard.frame.isNull && !keyboard.frame.isEmpty
+            ? keyboard.frame.minY : nil
+        return Self.catalogueRowVisibleBounds(listFrame: listFrame, windowFrame: windowFrame,
+                                              navigationBottom: navigationBottom,
+                                              tabTop: tabTop, keyboardTop: keyboardTop)
+    }
+
+    @MainActor
+    private func catalogueRowVisibleIntersection(_ element: XCUIElement, app: XCUIApplication) -> CGRect? {
+        guard element.exists else { return nil }
         let frame = element.frame
-        guard !frame.isNull, !frame.isEmpty else { return false }
-        let bounds = contentAreaVerticalBounds(app: app)
-        return min(frame.maxY, bounds.bottom - 1) > max(frame.minY, bounds.top + 1)
+        guard !frame.isNull, !frame.isEmpty else { return nil }
+        return Self.visibleRowIntersection(rowFrame: frame, visibleBounds: catalogueRowVisibleBounds(app: app))
+    }
+
+    @MainActor
+    private func exposesVisibleAreaInContent(_ element: XCUIElement, app: XCUIApplication) -> Bool {
+        catalogueRowVisibleIntersection(element, app: app) != nil
     }
 
     @MainActor
     private func scrollCatalogueResultsWithinContent(app: XCUIApplication, up: Bool = true) {
-        let list = app.collectionViews.firstMatch.frame
-        let top = list.minY
-        let bottom = min(list.maxY, app.tabBars.firstMatch.frame.minY)
-        guard bottom > top else { return XCTFail("No exposed catalogue list below the filters") }
-        let inset = (bottom - top) * 0.15
+        guard let bounds = catalogueRowVisibleBounds(app: app) else {
+            return XCTFail("The identified catalogue list must expose visible bounds before scrolling rows")
+        }
+        let inset = bounds.height * 0.15
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let startY = up ? bottom - inset : top + inset
-        let endY = up ? top + inset : bottom - inset
-        let start = origin.withOffset(CGVector(dx: list.midX, dy: startY))
-        let end = origin.withOffset(CGVector(dx: list.midX, dy: endY))
+        let startY = up ? bounds.maxY - inset : bounds.minY + inset
+        let endY = up ? bounds.minY + inset : bounds.maxY - inset
+        let start = origin.withOffset(CGVector(dx: bounds.midX, dy: startY))
+        let end = origin.withOffset(CGVector(dx: bounds.midX, dy: endY))
         start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(app.tabBars.buttons["Catalog"].isSelected, "Scrolling the results left Catalog")
     }
@@ -1088,14 +1159,11 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     private func tapVisibleArea(of element: XCUIElement, app: XCUIApplication) {
         XCTAssertTrue(element.exists)
-        let frame = element.frame
-        XCTAssertFalse(frame.isNull || frame.isEmpty)
-        let bounds = contentAreaVerticalBounds(app: app)
-        let visibleTop = max(frame.minY, bounds.top + 1)
-        let visibleBottom = min(frame.maxY, bounds.bottom - 1)
-        XCTAssertGreaterThan(visibleBottom, visibleTop, "The row must expose a tap area inside the content bounds")
+        guard let intersection = catalogueRowVisibleIntersection(element, app: app) else {
+            return XCTFail("The exact catalogue row must expose a minimum hit area inside the identified list bounds")
+        }
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        origin.withOffset(CGVector(dx: frame.midX, dy: (visibleTop + visibleBottom) / 2)).tap()
+        origin.withOffset(CGVector(dx: intersection.midX, dy: intersection.midY)).tap()
     }
 
     @MainActor

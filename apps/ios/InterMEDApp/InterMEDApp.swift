@@ -492,6 +492,7 @@ private struct InterMEDHome: View {
                 )
             }
         }
+        .accessibilityIdentifier("catalogue-list")
     }
 
     private func refreshCatalogue() {

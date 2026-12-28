@@ -159,7 +159,7 @@ public enum CatalogueStrengthPresentation {
     private static func containsByteExactTerminalStrength(sourceName: String, exactStrength: String) -> Bool {
         let source = Array(sourceName.utf8)
         let strength = Array(exactStrength.utf8)
-        guard !strength.isEmpty, source.count >= strength.count else { return false }
+        guard hasSimpleIntegerUnitShape(strength), source.count >= strength.count else { return false }
         for start in 0...(source.count - strength.count) {
             let end = start + strength.count
             guard source[start..<end].elementsEqual(strength),
@@ -176,6 +176,20 @@ public enum CatalogueStrengthPresentation {
         let byte = bytes[index - 1]
         return isASCIIWhitespace(byte)
             || byte == UInt8(ascii: "(") || byte == UInt8(ascii: "[") || byte == UInt8(ascii: "{")
+    }
+
+    private static func hasSimpleIntegerUnitShape(_ strength: [UInt8]) -> Bool {
+        var index = 0
+        guard index < strength.count, isASCIIDigit(strength[index]) else { return false }
+        while index < strength.count, isASCIIDigit(strength[index]) { index += 1 }
+        guard index < strength.count, strength[index] == UInt8(ascii: " ") else { return false }
+        index += 1
+        guard index < strength.count else { return false }
+        while index < strength.count {
+            guard isASCIIAlphabetic(strength[index]) else { return false }
+            index += 1
+        }
+        return true
     }
 
     private static func hasNoAmbiguousStrengthContext(_ bytes: [UInt8], before end: Int) -> Bool {
@@ -202,6 +216,11 @@ public enum CatalogueStrengthPresentation {
 
     private static func isASCIIDigit(_ byte: UInt8) -> Bool {
         byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+    }
+
+    private static func isASCIIAlphabetic(_ byte: UInt8) -> Bool {
+        (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
+            || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
     }
 
     private static func isCombinationSeparator(_ byte: UInt8) -> Bool {
