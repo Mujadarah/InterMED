@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "testClass": "InterMEDUITests/InterMEDUITests",
+  "measurementBasis": "Hosted macOS measurements from job 161392202546 where available; hosted job 161356595122 for the pre-existing positive and clipboard cases; controlled local simulator measurement only for the interrupted shared-deadline case.",
+  "measuredSeconds": {
+    "testCatalogueFilterSelectionSurvivesSuccessfulCatalogueRefresh": 72.798,
+    "testCatalogueFilterSheetDismissesWhenCatalogueAccessExpires": 34.955,
+    "testCatalogueFiltersPreserveExactProductAndClearWithoutReplacingRows": 119.798,
+    "testCatalogueFiltersResetOnCatalogueSignOutAndReauthentication": 53.701,
+    "testCatalogueFiltersResetWhenLocalDataIsCleared": 46.15,
+    "testCatalogueRetryRecoversCorruptCacheAfterFailedDownload": 69.063,
+    "testCatalogueSignInCanCorrectEmailFromEitherEntryPoint": 29.813,
+    "testCheckForUpdatesRecoversCorruptCacheAfterFailedDownload": 68.915,
+    "testCompletePresentationSearchBackPreservesContextAtAccessibilityXXXL": 49.164,
+    "testCompletePresentationSearchIsDiscoverableInEmptyCatalogueState": 18.442,
+    "testCompletePresentationSearchMatchesConnectorFormPhraseInMainField": 22.674,
+    "testCompletePresentationSearchSelectsExactPackAndCIMFavorite": 75.263,
+    "testDemoCatalogueSignOutRefreshesUnfilteredNonemptyQuery": 43.789,
+    "testDevelopmentBSAUsesMostellerFixture": 41.877,
+    "testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI": 43.676,
+    "testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit": 66.649,
+    "testDevelopmentEGFRUsesSelectedCoefficientAndIndexedUnit": 54.647,
+    "testDirectDocumentDetailRetainsDeepScrollAndActionsAcrossForeground": 84.782,
+    "testFailedCatalogueCodeResendReturnsToEmailAndClearsCode": 23.963,
+    "testFavoriteRemovalLabelsDistinguishIdenticalPresentationsByOriginalDCI": 40.87,
+    "testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries": 75.116,
+    "testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL": 131.026,
+    "testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch": 109.365,
+    "testHighCardinalityCatalogueFiltersReachDimensionsDirectlyAndClearAcrossDimensions": 69.872,
+    "testIdenticalCatalogueRowsOpenAndSaveDistinctProducts": 75.256,
+    "testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord": 104.76,
+    "testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM": 62.46,
+    "testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy": 34.833,
+    "testMedicationDetailSeparatesOfficialDocumentTypesAndKeepsCIMFallback": 87.11,
+    "testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground": 75.943,
+    "testNormalLaunchDoesNotOfferFictionalCatalogue": 24.722,
+    "testPrivateCatalogueSignOutClearsResultsAndFilters": 34.763,
+    "testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue": 38.394,
+    "testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork": 66.498
+  },
+  "shards": [
+    {
+      "id": "one",
+      "evidenceArtifact": "ios-ui-shard-one-evidence",
+      "diagnosticsArtifact": "ios-ui-shard-one-results",
+      "clipboard": {
+        "case": "valid",
+        "test": "testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM",
+        "sentinel": "INTERMED-CLIPBOARD-SENTINEL-VALID-SHARD-ONE",
+        "expected": "FICT-CIM-003"
+      },
+      "tests": [
+        "testCatalogueFilterSheetDismissesWhenCatalogueAccessExpires",
+        "testCatalogueFiltersPreserveExactProductAndClearWithoutReplacingRows",
+        "testCatalogueFiltersResetOnCatalogueSignOutAndReauthentication",
+        "testCatalogueFiltersResetWhenLocalDataIsCleared",
+        "testCheckForUpdatesRecoversCorruptCacheAfterFailedDownload",
+        "testCompletePresentationSearchIsDiscoverableInEmptyCatalogueState",
+        "testCompletePresentationSearchSelectsExactPackAndCIMFavorite",
+        "testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI",
+        "testDirectDocumentDetailRetainsDeepScrollAndActionsAcrossForeground",
+        "testFailedCatalogueCodeResendReturnsToEmailAndClearsCode",
+        "testFavoriteRemovalLabelsDistinguishIdenticalPresentationsByOriginalDCI",
+        "testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries",
+        "testHighCardinalityCatalogueFiltersReachDimensionsDirectlyAndClearAcrossDimensions",
+        "testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord",
+        "testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM",
+        "testPrivateCatalogueSignOutClearsResultsAndFilters",
+        "testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork"
+      ]
+    },
+    {
+      "id": "two",
+      "evidenceArtifact": "ios-ui-shard-two-evidence",
+      "diagnosticsArtifact": "ios-ui-shard-two-results",
+      "clipboard": {
+        "case": "rejected",
+        "test": "testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy",
+        "sentinel": "INTERMED-CLIPBOARD-SENTINEL-REJECTED-SHARD-TWO",
+        "expected": "FICT+CIM+004"
+      },
+      "tests": [
+        "testCatalogueFilterSelectionSurvivesSuccessfulCatalogueRefresh",
+        "testCatalogueRetryRecoversCorruptCacheAfterFailedDownload",
+        "testCatalogueSignInCanCorrectEmailFromEitherEntryPoint",
+        "testCompletePresentationSearchBackPreservesContextAtAccessibilityXXXL",
+        "testCompletePresentationSearchMatchesConnectorFormPhraseInMainField",
+        "testDemoCatalogueSignOutRefreshesUnfilteredNonemptyQuery",
+        "testDevelopmentBSAUsesMostellerFixture",
+        "testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit",
+        "testDevelopmentEGFRUsesSelectedCoefficientAndIndexedUnit",
+        "testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL",
+        "testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch",
+        "testIdenticalCatalogueRowsOpenAndSaveDistinctProducts",
+        "testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy",
+        "testMedicationDetailSeparatesOfficialDocumentTypesAndKeepsCIMFallback",
+        "testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground",
+        "testNormalLaunchDoesNotOfferFictionalCatalogue",
+        "testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue"
+      ]
+    }
+  ]
+}
