@@ -18,12 +18,54 @@ private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
     private static let anmdmrNomenclatorURL = OfficialCatalogueSearch.anmdmrNomenclatorURL
 
+    private enum OfficialDocumentKind {
+        case professional, patient, other
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .professional: return "RCP / SmPC"
+            case .patient: return "Prospect (PIL)"
+            case .other: return "Alte documente de reglementare"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .professional: return "doc.text"
+            case .patient: return "person"
+            case .other: return "doc"
+            }
+        }
+
+        var missing: LocalizedStringKey {
+            switch self {
+            case .professional: return "Catalogul nu oferă un RCP verificat pentru produsul selectat."
+            case .patient: return "Catalogul nu oferă un prospect verificat pentru produsul selectat."
+            case .other: return "Catalogul nu oferă alte documente verificate pentru produsul selectat."
+            }
+        }
+
+        var identifier: String {
+            switch self {
+            case .professional: return "official-document-rcp"
+            case .patient: return "official-document-pil"
+            case .other: return "official-document-other"
+            }
+        }
+    }
+
     private struct PendingBackupRestore {
         let filename: String
         let preview: NativeFavoritesRestorePreview
     }
 
+    private struct DocumentLinkRefreshKey: Hashable {
+        let deadline: Date?
+        let revision: Int
+    }
+
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
@@ -41,6 +83,8 @@ private struct InterMEDHome: View {
     @State private var backupError = false
     @State private var restoreResult: NativeFavoritesRestorePreview.RestoreResult?
     @State private var copiedCIMProductID: String?
+    @State private var capturedDocumentOpen: String?
+    @State private var documentLinkClockRevision = 0
     @State private var catalogueEmail = ""
     @State private var catalogueCode = ""
     @State private var showsCatalogueFilters = false
@@ -167,7 +211,7 @@ private struct InterMEDHome: View {
                 .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
                     let id = routeID.rawValue
                     if let medicine = catalogue.snapshot?.medicine(id) {
-                        detail(medicine)
+                        detail(medicine, clockRevision: documentLinkClockRevision)
                     } else {
                         unavailableCatalogueDetail(hasSnapshot: catalogue.snapshot != nil)
                     }
@@ -551,8 +595,10 @@ private struct InterMEDHome: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func detail(_ medicine: NativeMedicine) -> some View {
-        List {
+    private func detail(_ medicine: NativeMedicine, clockRevision: Int) -> some View {
+        let documentDeadline = nextDirectLinkDeadline(for: medicine)
+        let documentRefreshKey = DocumentLinkRefreshKey(deadline: documentDeadline, revision: clockRevision)
+        return List {
             Section("Identitate") {
                 Text(verbatim: medicine.name)
                     .font(.title2.bold())
@@ -620,6 +666,29 @@ private struct InterMEDHome: View {
         .onDisappear {
             copiedCIMProductID = nil
         }
+        .task(id: documentRefreshKey) {
+            guard let documentDeadline else { return }
+            let delay = max(0, documentDeadline.timeIntervalSinceNow) + 0.1
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            documentLinkClockRevision += 1
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { documentLinkClockRevision += 1 }
+        }
+    }
+
+    private func nextDirectLinkDeadline(for medicine: NativeMedicine) -> Date? {
+        let now = Date()
+        var deadlines = medicine.regulatoryDocuments.flatMap { document -> [Date] in
+            guard case .verifiedAuthorized(_, _, _, let approvalExpiresAt, let freshnessExpiresAt) =
+                    document.directLinkResolution else { return [] }
+            return [approvalExpiresAt, freshnessExpiresAt]
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        _ = catalogue.controlledFixtureClockRevision
+        deadlines = deadlines.map { RecoveryFixtureTestControl.wallClockDeadline(for: $0) }
+        #endif
+        return deadlines.filter { $0 > now }.min()
     }
 
     private func officialDocumentsSection(_ medicine: NativeMedicine) -> some View {
@@ -627,28 +696,10 @@ private struct InterMEDHome: View {
         let patientDocuments = medicine.regulatoryDocuments.filter { $0.type == "PIL" }
         let otherDocuments = medicine.regulatoryDocuments.filter { !["RCP", "SmPC", "PIL"].contains($0.type) }
         return Section {
-            officialDocumentTypeRows(
-                title: "RCP / SmPC",
-                systemImage: "doc.text",
-                documents: professionalDocuments,
-                missing: "Catalogul nu oferă un RCP verificat pentru produsul selectat.",
-                identifier: "official-document-rcp"
-            )
-            officialDocumentTypeRows(
-                title: "Prospect (PIL)",
-                systemImage: "person",
-                documents: patientDocuments,
-                missing: "Catalogul nu oferă un prospect verificat pentru produsul selectat.",
-                identifier: "official-document-pil"
-            )
+            officialDocumentTypeRows(kind: .professional, medicine: medicine, documents: professionalDocuments)
+            officialDocumentTypeRows(kind: .patient, medicine: medicine, documents: patientDocuments)
             if !otherDocuments.isEmpty {
-                officialDocumentTypeRows(
-                    title: "Alte documente de reglementare",
-                    systemImage: "doc",
-                    documents: otherDocuments,
-                    missing: "Catalogul nu oferă alte documente verificate pentru produsul selectat.",
-                    identifier: "official-document-other"
-                )
+                officialDocumentTypeRows(kind: .other, medicine: medicine, documents: otherDocuments)
             }
             genericNomenclatorReference(for: medicine)
             copyCIMReferenceAction(for: medicine)
@@ -663,35 +714,33 @@ private struct InterMEDHome: View {
 
     @ViewBuilder
     private func officialDocumentTypeRows(
-        title: LocalizedStringKey,
-        systemImage: String,
-        documents: [CatalogueRegulatoryDocumentDetail],
-        missing: LocalizedStringKey,
-        identifier: String
+        kind: OfficialDocumentKind,
+        medicine: NativeMedicine,
+        documents: [CatalogueRegulatoryDocumentDetail]
     ) -> some View {
         if documents.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                officialDocumentHeading(title: title, systemImage: systemImage)
+                officialDocumentHeading(title: kind.title, systemImage: kind.systemImage)
                 Text("Indisponibil în catalogul local")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                Text(missing)
+                Text(kind.missing)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(identifier)
+            .accessibilityIdentifier(kind.identifier)
         } else {
-            officialDocumentHeading(title: title, systemImage: systemImage)
-                .accessibilityIdentifier(identifier)
+            officialDocumentHeading(title: kind.title, systemImage: kind.systemImage)
+                .accessibilityIdentifier(kind.identifier)
             if documents.count > 1 {
                 Text("Sursa listează mai multe documente de acest tip. Niciunul nu este selectat automat.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
             ForEach(documents, id: \.identity) { document in
-                regulatoryDocumentRow(document)
+                regulatoryDocumentRow(document, productID: medicine.id)
             }
         }
     }
@@ -826,40 +875,156 @@ private struct InterMEDHome: View {
         .padding(.vertical, 4)
     }
 
-    private func regulatoryDocumentRow(_ document: CatalogueRegulatoryDocumentDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: regulatoryDocumentStatus(document))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-            detailValue("Titlu", field: document.title)
-            detailValue("Tip", document.type)
-            detailValue("Limbă", field: document.language)
-            detailValue("Versiunea documentului", field: document.version)
-            detailValue("Publicat la sursă", field: document.publishedAt)
-            detailValue("Preluat la", field: document.retrievedAt)
-            detailValue("Verificat la", document.lastCheckedAt)
-            detailValue("Sursa documentului", document.sourceName)
-            detailValue("Versiunea sursei", document.sourceVersion)
-            switch document.cacheRightsStatus {
-            case "permitted": Text("Sursa indică permisiunea de stocare. Aplicația nu salvează documentul.")
-            case "prohibited": Text("Sursa indică faptul că stocarea locală nu este permisă.")
-            default: Text("Permisiunea de stocare locală nu a fost verificată.")
+    @ViewBuilder
+    private func regulatoryDocumentRow(
+        _ document: CatalogueRegulatoryDocumentDetail,
+        productID: String
+    ) -> some View {
+        let directLinkResolution = catalogue.snapshot?.regulatoryDocumentResolution(
+            productID: productID, documentID: document.id
+        ) ?? document.directLinkResolution
+        return VStack(alignment: .leading, spacing: 8) {
+            if case .verifiedAuthorized(let url, _, _, _, _) = directLinkResolution {
+                Button {
+                    openVerifiedDocument(productID: productID, documentID: document.id)
+                } label: {
+                    Label(directDocumentActionTitle(document.type), systemImage: "safari")
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("open-regulatory-document-" + document.id)
+                .accessibilityHint("Deschide linkul extern exact în browser.")
+                Text(verbatim: url.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("regulatory-document-url-" + document.id)
+                if capturedDocumentOpen == url.absoluteString {
+                    Text(verbatim: "Deschidere externă pregătită: \(url.absoluteString)")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("regulatory-document-open-confirmation")
+                }
             }
-            if document.hasCachedReference {
-                Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: regulatoryDocumentStatus(document, resolution: directLinkResolution))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                detailValue("Titlu", field: document.title)
+                detailValue("Tip", document.type)
+                detailValue("Limbă", field: document.language)
+                detailValue("Versiunea documentului", field: document.version)
+                detailValue("Publicat la sursă", field: document.publishedAt)
+                detailValue("Preluat la", field: document.retrievedAt)
+                detailValue("Verificat la", document.lastCheckedAt)
+                detailValue("Sursa documentului", document.sourceName)
+                detailValue("Versiunea sursei", document.sourceVersion)
+                switch document.cacheRightsStatus {
+                case "permitted": Text("Sursa indică permisiunea de stocare. Aplicația nu salvează documentul.")
+                case "prohibited": Text("Sursa indică faptul că stocarea locală nu este permisă.")
+                default: Text("Permisiunea de stocare locală nu a fost verificată.")
+                }
+                if document.hasCachedReference {
+                    Text("Sursa indică o copie. Conținutul ei nu este disponibil în aplicație.")
+                }
+                switch directLinkResolution {
+                case .verifiedAuthorized(_, let approvalReference, let approvalScope, _, _):
+                    Text("Link direct verificat pentru produsul selectat. Deschiderea este externă și deliberată; documentul nu este descărcat.")
+                        .font(.footnote)
+                    Text(verbatim: "Aprobare link: \(approvalReference) · \(approvalScope)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                case .unavailable(let reason):
+                    switch document.linkState {
+                    case .missing: Text("Sursa nu oferă un link.")
+                    case .invalid: Text("Linkul furnizat de sursă nu este valid.")
+                    case .notEnabled: Text("Linkul extern are o structură validă. Deschiderea linkului nu este activată fără o aprobare exactă.")
+                    }
+                    Text(verbatim: directLinkUnavailableText(reason))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            switch document.linkState {
-            case .missing: Text("Sursa nu oferă un link.")
-            case .invalid: Text("Linkul furnizat de sursă nu este valid.")
-            case .notEnabled: Text("Linkul extern are o structură validă. Deschiderea linkului nu este activată în această versiune.")
-            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("regulatory-document-" + document.id)
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("regulatory-document-" + document.id)
     }
 
-    private func regulatoryDocumentStatus(_ document: CatalogueRegulatoryDocumentDetail) -> String {
+    private func openVerifiedDocument(productID: String, documentID: String) {
+        guard let url = catalogue.snapshot?.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID) else {
+            return
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] == "1" {
+            capturedDocumentOpen = url.absoluteString
+            return
+        }
+        #endif
+        openURL(url)
+    }
+
+    private func directDocumentActionTitle(_ type: String) -> String {
+        switch type {
+        case "RCP": return "Deschide RCP-ul oficial"
+        case "SmPC": return "Deschide SmPC-ul oficial"
+        case "PIL": return "Deschide prospectul oficial"
+        default: return "Deschide documentul oficial"
+        }
+    }
+
+    private func directLinkUnavailableText(_ reason: DocumentLinkUnavailableReason) -> String {
+        switch reason {
+        case .missingEvidence:
+            return "Nu există o dovadă exactă, separat aprobată, că linkul este documentul acestui produs."
+        case .unsupportedVersion:
+            return "Dovada linkului are o versiune necunoscută; deschiderea directă rămâne dezactivată."
+        case .unsupportedTarget:
+            return "Destinația este o căutare sau o altă pagină, nu documentul exact al produsului."
+        case .malformedURL:
+            return "Adresa documentului este malformată; deschiderea directă rămâne dezactivată."
+        case .unsafeURL:
+            return "Adresa nu este un HTTPS oficial exact, fără credențiale, parametri sau fragment; deschiderea rămâne dezactivată."
+        case .documentMismatch:
+            return "Tipul, limba sau adresa documentului nu corespund exact dovezii verificate."
+        case .missingProductIdentity:
+            return "Catalogul nu are identitatea completă a produsului necesară pentru o potrivire exactă."
+        case .productIdentityMismatch:
+            return "Denumirea, concentrația, forma, calea, CIM-ul sau autorizația completă nu corespund exact."
+        case .duplicateProductIdentity:
+            return "Același CIM și aceeași autorizație completă apar la mai multe produse; nu se alege un document."
+        case .approvalMissing:
+            return "Linkul are o structură sigură, dar aprobarea documentată pentru deschidere lipsește."
+        case .approvalMalformed:
+            return "Datele de aprobare a linkului sunt invalide; deschiderea rămâne dezactivată."
+        case .approvalScopeMismatch:
+            return "Scopul aprobării nu corespunde exact tipului de potrivire documentat."
+        case .approvalNotActive:
+            return "Aprobarea linkului nu este încă activă; deschiderea rămâne dezactivată."
+        case .approvalExpired:
+            return "Aprobarea linkului a expirat; deschiderea rămâne dezactivată."
+        case .verificationMissing:
+            return "Data verificării linkului lipsește; deschiderea rămâne dezactivată."
+        case .verificationMalformed:
+            return "Datele verificării linkului sunt invalide; deschiderea rămâne dezactivată."
+        case .verificationStale:
+            return "Verificarea linkului este expirată; deschiderea rămâne dezactivată."
+        case .invalidClock:
+            return "Data curentă nu a putut valida prospețimea linkului; deschiderea rămâne dezactivată."
+        case .ambiguousDocument:
+            return "Mai multe documente verificate de același tip se potrivesc; nu se alege automat unul."
+        }
+    }
+
+    private func regulatoryDocumentStatus(
+        _ document: CatalogueRegulatoryDocumentDetail,
+        resolution: CatalogueDocumentDirectLinkResolution
+    ) -> String {
+        if case .verifiedAuthorized = resolution {
+            return "Referință directă verificată în catalog · autorizată pentru deschidere"
+        }
         let linkStatus: String
         switch document.linkState {
         case .missing: linkStatus = "link lipsă"
@@ -960,7 +1125,7 @@ private struct InterMEDHome: View {
                 let id = routeID.rawValue
                 if let snapshot = catalogue.snapshot, snapshot.favoriteAvailability(id) == .available,
                    let medicine = snapshot.medicine(id) {
-                    detail(medicine)
+                    detail(medicine, clockRevision: documentLinkClockRevision)
                 } else {
                     ContentUnavailableView("Produs indisponibil", systemImage: "doc.questionmark")
                 }

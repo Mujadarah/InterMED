@@ -27,6 +27,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture(publication: "2025-12-31T23:00:00.121+00:00")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
                                               rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
@@ -584,8 +585,92 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertEqual(recorder.events, [.openingLocalCopy, .validatingLocalCopy, .preparingSearch])
     }
 
+    func testDirectDocumentOpenReauthorizesAtTapClockAndCurrentGeneration() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let (manifest, data) = try identityFixture(includeDirectLink: true)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(60), permitsRegulatoryDocumentDirectLinks: true)
+        let controlledClock = TestClock(instant)
+        let runtime = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                             loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                             clock: { controlledClock.now })
+        let opened = try await runtime.openOrDownload()
+        let catalogue = try XCTUnwrap(opened)
+        let productID = "mp\u{1f}source.synthetic\u{1f}SP-FICTIVOL"
+        let documentID = "rd\u{1f}source.synthetic\u{1f}RD-RUNTIME-DIRECT"
+        guard case .verifiedAuthorized = catalogue.medicine(productID)?.regulatoryDocuments.first?.directLinkResolution else {
+            return XCTFail("The initial controlled instant must project a verified direct link")
+        }
+        XCTAssertNotNil(catalogue.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID))
+        controlledClock.advance(to: instant.addingTimeInterval(9))
+        XCTAssertNotNil(catalogue.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID),
+                        "T+9 remains inside exact approval")
+        controlledClock.advance(to: instant.addingTimeInterval(10))
+        XCTAssertNil(catalogue.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID),
+                     "T+10 must reauthorize against the current clock")
+        XCTAssertEqual(catalogue.medicine(productID)?.regulatoryDocuments.first?.directLinkResolution,
+                       .unavailable(reason: .approvalExpired))
+        controlledClock.advance(to: instant.addingTimeInterval(11))
+        XCTAssertNil(catalogue.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID))
+
+        let expiringDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: expiringDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: expiringDirectory) }
+        let expiringGrant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                                      rightsReference: "fictional-rights-v1",
+                                                      clinicalReviewReference: "fictional-review-v1",
+                                                      validUntil: instant.addingTimeInterval(5), permitsRegulatoryDocumentDirectLinks: true)
+        let expiringClock = TestClock(instant)
+        let expiringRuntime = NativeCatalogueRuntime(
+            directory: expiringDirectory, grants: [expiringGrant],
+            loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+            clock: { expiringClock.now }
+        )
+        let openedExpiring = try await expiringRuntime.openOrDownload()
+        let expiringCatalogue = try XCTUnwrap(openedExpiring)
+        expiringClock.advance(to: instant.addingTimeInterval(6))
+        XCTAssertNil(expiringCatalogue.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID),
+                     "A valid-looking link inside an expired generation must not open")
+        XCTAssertNil(expiringCatalogue.medicine(productID))
+
+        let (replacementManifest, replacementData) = try identityFixture(generation: 2, publication: "2026-01-01T00:00:01Z")
+        let replacementDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: replacementDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: replacementDirectory) }
+        let replacementGrants = [
+            ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(60), permitsRegulatoryDocumentDirectLinks: true),
+            ShellTestCatalogueApproval(generationID: replacementManifest.identity, checksum: replacementManifest.checksum,
+                                       rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                       validUntil: instant.addingTimeInterval(60), permitsRegulatoryDocumentDirectLinks: true)
+        ]
+        let replacementClock = TestClock(instant)
+        let replacementRuntime = NativeCatalogueRuntime(
+            directory: replacementDirectory,
+            grants: replacementGrants,
+            loader: ReplacementDownload(candidates: [
+                .init(manifest: manifest, payload: data),
+                .init(manifest: replacementManifest, payload: replacementData)
+            ]),
+            clock: { replacementClock.now }
+        )
+        let openedInitial = try await replacementRuntime.openOrDownload()
+        let initialGeneration = try XCTUnwrap(openedInitial)
+        XCTAssertNotNil(initialGeneration.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID))
+        let openedReplacement = try await replacementRuntime.update()
+        let replacedGeneration = try XCTUnwrap(openedReplacement)
+        XCTAssertNil(replacedGeneration.verifiedRegulatoryDocumentURL(productID: productID, documentID: documentID),
+                     "A link in the replaced generation must not authorize an action in the current generation")
+    }
+
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
-                                 overrideName: String? = nil, syntheticProductCount: Int? = nil)
+                                 overrideName: String? = nil, syntheticProductCount: Int? = nil,
+                                 includeDirectLink: Bool = false)
         throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
@@ -602,6 +687,55 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
             for field in ["atcCodeIds", "manufacturerIds", "regulatoryDocumentIds"] {
                 root["products"]?[index][field] = [String]()
             }
+        }
+        if includeDirectLink {
+            let sourceID = try XCTUnwrap(root["dataSources"]?[0]["id"] as? String)
+            let formID = try XCTUnwrap((root["products"]?[0]["dosageFormId"] as? [String: Any])?["value"] as? String)
+            let formOriginal = try XCTUnwrap(root["dosageForms"]?.first(where: { $0["id"] as? String == formID })?["originalSourceText"] as? String)
+            let productID = try XCTUnwrap(root["products"]?[0]["id"] as? String)
+            let documentID = "rd\u{1f}source.synthetic\u{1f}RD-RUNTIME-DIRECT"
+            root["products"]?[0]["authorizationNumber"] = ["status": "present", "value": "AUTH-RUNTIME-DIRECT"]
+            root["products"]?[0]["route"] = ["status": "present", "value": "oral-fictional"]
+            root["products"]?[0]["regulatoryDocumentIds"] = [documentID]
+            let commercialName = try XCTUnwrap(root["products"]?[0]["commercialName"] as? String)
+            let strength = try XCTUnwrap((root["products"]?[0]["strengthText"] as? [String: Any])?["value"] as? String)
+            let cim = try XCTUnwrap((root["products"]?[0]["cim"] as? [String: Any])?["value"] as? String)
+            func evidence(_ value: String) -> [String: String] { ["status": "present", "value": value] }
+            let direct: [String: Any] = [
+                "matcherVersion": "product-document-link-resolver-1",
+                "targetKind": "direct-document",
+                "productScope": "single-product",
+                "documentType": evidence("RCP"), "language": evidence("ro"),
+                "documentVersion": evidence("runtime-rcp-2026-01"),
+                "url": evidence("https://www.anm.ro/_/_RCP/FICT-RUNTIME.pdf"),
+                "documentId": evidence(documentID), "documentSourceId": evidence(sourceID),
+                "documentSourceRecordKey": evidence("RD-RUNTIME-DIRECT"),
+                "documentSourceVersion": evidence("synthetic-1"),
+                "subdocumentReference": ["status": "missing"],
+                "cim": evidence(cim), "authorizationNumber": evidence("AUTH-RUNTIME-DIRECT"),
+                "commercialName": evidence(commercialName), "strength": evidence(strength),
+                "dosageForm": evidence(formOriginal), "route": evidence("oral-fictional"),
+                "approvalReference": evidence("runtime-link-approval"),
+                "approvalScope": evidence("exact-product-direct-link"),
+                "approvedAt": evidence("2026-01-01T00:00:00Z"),
+                "approvalExpiresAt": evidence("2026-01-01T00:00:10Z"),
+                "verifiedAt": evidence("2026-01-01T00:00:00Z"),
+                "freshnessExpiresAt": evidence("2026-01-01T00:00:30Z")
+            ]
+            root["regulatoryDocuments"] = [[
+                "id": documentID, "productId": productID, "type": "RCP",
+                "title": ["status": "present", "value": "RCP fictiv runtime"],
+                "language": ["status": "present", "value": "ro"],
+                "documentVersion": ["status": "present", "value": "runtime-rcp-2026-01"],
+                "url": "https://www.anm.ro/_/_RCP/FICT-RUNTIME.pdf",
+                "publishedAt": missing, "retrievedAt": missing,
+                "lastCheckedAt": "2026-01-01T00:00:00Z",
+                "checksum": missing, "cachedContentReference": missing,
+                "cacheRightsStatus": "not-assessed", "sourceId": sourceID,
+                "sourceRecordKey": "RD-RUNTIME-DIRECT", "sourceVersion": "synthetic-1",
+                "datasetVersionId": try XCTUnwrap(root["datasetVersions"]?[0]["id"] as? String),
+                "directLink": direct
+            ]]
         }
         if let syntheticProductCount {
             let template = try XCTUnwrap(root["products"]?.first)
@@ -681,6 +815,22 @@ private struct FirstDownload: NativeCatalogueLoading {
                           permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
         XCTAssertNil(currentIdentity)
         XCTAssertNil(currentChecksum)
+        guard permits(candidate.manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
+        return candidate
+    }
+}
+
+private actor ReplacementDownload: NativeCatalogueLoading {
+    private var candidates: [NativeCatalogueCandidate]
+
+    init(candidates: [NativeCatalogueCandidate]) {
+        self.candidates = candidates
+    }
+
+    func checkAndDownload(currentIdentity: String?, currentChecksum: String?,
+                          permits: @Sendable (NativeCatalogueManifest) -> Bool) async throws -> NativeCatalogueCandidate? {
+        guard !candidates.isEmpty else { return nil }
+        let candidate = candidates.removeFirst()
         guard permits(candidate.manifest) else { throw NativeCatalogueRuntime.Failure.noGrant }
         return candidate
     }

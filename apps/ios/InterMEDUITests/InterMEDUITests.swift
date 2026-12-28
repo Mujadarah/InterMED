@@ -660,6 +660,7 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
         app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
         app.launch()
 
         openDemoCatalogue(app)
@@ -739,9 +740,11 @@ final class InterMEDUITests: XCTestCase {
         search.tap()
         search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "dublivol".count) + "rcpfictiv")
         let rcpOnly = app.buttons["catalogue-product-test-rcp-only"]
-        XCTAssertTrue(rcpOnly.waitForExistence(timeout: 5))
+        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 5))
         rcpOnly.tap()
-        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+        let rcpOnlyName = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(rcpOnlyName.waitForExistence(timeout: 5))
+        XCTAssertTrue(rcpOnlyName.label.contains("RCPFictiv"), rcpOnlyName.label)
         let rcpDocument = app.descendants(matching: .any)["regulatory-document-test-document-rcp-only"].firstMatch
         for _ in 0..<5 where !rcpDocument.exists { app.swipeUp() }
         XCTAssertTrue(rcp.exists)
@@ -752,9 +755,200 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(rcpDocument.label.contains("link valid, neactivat"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("RCP fictiv"), rcpDocument.label)
         XCTAssertTrue(rcpDocument.label.contains("fictiv-rcp-2026-01"), rcpDocument.label)
+        XCTAssertTrue(rcpDocument.label.contains("Nu există o dovadă exactă"), rcpDocument.label)
+        let directOpenButtons = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "open-regulatory-document-")
+        )
+        XCTAssertEqual(directOpenButtons.count, 0)
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
         for _ in 0..<4 where !pil.exists { app.swipeUp() }
         XCTAssertTrue(pil.exists)
         XCTAssertTrue(pil.label.contains("nu oferă"), pil.label)
+        XCTAssertFalse(app.descendants(matching: .any)["regulatory-document-test-document-pil-direct"].exists)
+    }
+
+    @MainActor
+    func testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
+        app.launch()
+
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText("directlinkin")
+        let rcpOnly = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}direct-link-ui"]
+        XCTAssertTrue(rcpOnly.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        rcpOnly.tap()
+        let name = app.staticTexts["medication-detail-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertTrue(name.label.contains("Directlinkin UI"), name.label)
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
+
+        let rcpURL = "https://www.anm.ro/_/_RCP/FICT-UI-RCP.pdf"
+        let openRCP = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
+        let rcpURLText = app.staticTexts["regulatory-document-url-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openRCP, app: app) {
+            nudgeContentTowardFullVisibility(openRCP, app: app)
+        }
+        XCTAssertTrue(openRCP.exists)
+        XCTAssertEqual(openRCP.label, "Deschide RCP-ul oficial")
+        XCTAssertTrue(rcpURLText.exists)
+        XCTAssertEqual(rcpURLText.label, rcpURL)
+        XCTAssertTrue(openRCP.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(openRCP.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app))
+        openRCP.tap()
+        let rcpConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
+        XCTAssertTrue(rcpConfirmation.waitForExistence(timeout: 2))
+        XCTAssertEqual(rcpConfirmation.label, "Deschidere externă pregătită: \(rcpURL)")
+
+        let pilURL = "https://www.anm.ro/_/_PRO/FICT-UI-PIL.pdf"
+        let openPIL = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-pil"]
+        let pilURLText = app.staticTexts["regulatory-document-url-rd\u{1f}fictional\u{1f}direct-link-ui-pil"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openPIL, app: app) {
+            nudgeContentTowardFullVisibility(openPIL, app: app)
+        }
+        XCTAssertTrue(openPIL.exists)
+        XCTAssertEqual(openPIL.label, "Deschide prospectul oficial")
+        XCTAssertTrue(pilURLText.exists)
+        XCTAssertEqual(pilURLText.label, pilURL)
+        XCTAssertTrue(openPIL.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(openPIL.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(isFullyVisibleInContentArea(openPIL, app: app))
+        openPIL.tap()
+        let pilConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
+        XCTAssertTrue(pilConfirmation.waitForExistence(timeout: 2))
+        XCTAssertEqual(pilConfirmation.label, "Deschidere externă pregătită: \(pilURL)")
+    }
+
+    @MainActor
+    func testDirectDocumentDetailRetainsDeepScrollAndActionsAcrossForeground() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
+        app.launch()
+        assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+            app,
+            query: "directlinkin",
+            productID: "mp\u{1f}fictional\u{1f}direct-link-ui"
+        )
+    }
+
+    @MainActor
+    func testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_TWIN_CATALOGUE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+        openDemoCatalogue(app)
+        assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+            app,
+            query: "plusvol",
+            productID: "test-invalid-cim"
+        )
+    }
+
+    @MainActor
+    private func assertDeepScrollCopyFavoriteAndBackSurviveForeground(
+        _ app: XCUIApplication,
+        query: String,
+        productID: String
+    ) {
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText(query)
+        let row = app.buttons["catalogue-product-" + productID]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let bottomAnchor = app.staticTexts["Nu pentru uz clinic"]
+        for _ in 0..<12 where !bottomAnchor.isHittable { app.swipeUp() }
+        XCTAssertTrue(bottomAnchor.isHittable, "The bottom source-section anchor must be visible before backgrounding")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(
+            bottomAnchor.wait(for: \.isHittable, toEqual: true, timeout: 5),
+            "Returning to the detail must preserve the deeply scrolled source-section anchor"
+        )
+
+        let copy = app.buttons["copy-medication-cim"]
+        for _ in 0..<10 where !copy.exists { app.swipeDown() }
+        XCTAssertTrue(copy.waitForExistence(timeout: 2))
+        for _ in 0..<20 where !isFullyVisibleInContentArea(copy, app: app) {
+            nudgeContentTowardFullVisibility(copy, app: app)
+        }
+        XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+
+        let favorite = app.buttons["toggle-medication-favorite"]
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        favorite.tap()
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    @MainActor
+    func testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        let controlID = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] = "1"
+        app.launchEnvironment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CAPTURE_DOCUMENT_OPEN"] = "1"
+        app.launchEnvironment["INTERMED_TEST_CONTROL_ID"] = controlID
+        app.launch()
+
+        app.tabBars.buttons["Catalog"].tap()
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText("directlinkin")
+        let row = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}direct-link-ui"]
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
+
+        let openRCP = app.buttons["open-regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"]
+        for _ in 0..<20 where !isFullyVisibleInContentArea(openRCP, app: app) {
+            nudgeContentTowardFullVisibility(openRCP, app: app)
+        }
+        XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app), "The shared link must open before the peer deadline")
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
+        postFixtureControl(controlID: controlID, action: "direct-link-peer-expiry")
+
+        let closed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: openRCP
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [closed], timeout: 30),
+            .completed,
+            "The visible open action must refresh closed when the earlier shared participant approval expires"
+        )
+        XCTAssertFalse(app.staticTexts["regulatory-document-open-confirmation"].exists)
+        XCTAssertTrue(app.staticTexts["medication-detail-name"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["regulatory-document-rd\u{1f}fictional\u{1f}direct-link-ui-rcp"].exists)
+        XCTAssertFalse(app.staticTexts["detail-no-local-catalogue"].exists)
     }
 
     @MainActor
@@ -797,6 +991,12 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(isFullyVisibleInContentArea(copy, app: app))
         copy.tap()
         XCTAssertTrue(app.staticTexts["copy-medication-cim-confirmation"].waitForExistence(timeout: 2))
+    }
+
+    private func postFixtureControl(controlID: String, action: String) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let name = CFNotificationName("org.intermed.reference.development.test-control.\(controlID).\(action)" as CFString)
+        CFNotificationCenterPostNotification(center, name, nil, nil, true)
     }
 
     @MainActor
@@ -1032,18 +1232,23 @@ final class InterMEDUITests: XCTestCase {
     func testCatalogueFilterSheetDismissesWhenCatalogueAccessExpires() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        let controlID = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "expiring"
+        app.launchEnvironment["INTERMED_TEST_CONTROL_ID"] = controlID
         app.launch()
 
         let filtersButton = app.buttons["open-catalogue-filters"]
         XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 10))
         filtersButton.tap()
+        selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
         let strengthRow = app.buttons["catalogue-filter-open-strength"]
-        XCTAssertTrue(strengthRow.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        strengthRow.tap()
-        let strengthValue = app.buttons["catalogue-filter-strength-10 mg/5 ml"]
-        XCTAssertTrue(strengthValue.waitForExistence(timeout: 5))
+        let selectedStrength = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", "10 mg/5 ml"),
+            object: strengthRow
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [selectedStrength], timeout: 5), .completed)
+        postFixtureControl(controlID: controlID, action: "catalogue-expiry")
 
         XCTAssertTrue(filtersButton.waitForNonExistence(timeout: 15))
         XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
@@ -1051,7 +1256,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
         settings.tap()
         XCTAssertTrue(app.buttons["open-development-calculators"].waitForExistence(timeout: 5))
-        XCTAssertFalse(strengthValue.exists)
+        XCTAssertFalse(app.buttons["catalogue-filter-strength-10 mg/5 ml"].exists)
         XCTAssertFalse(strengthRow.exists)
     }
 
@@ -1106,6 +1311,7 @@ final class InterMEDUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_RECOVERY_REFRESH_GENERATION"] = "1"
         app.launch()
 
         let filtersButton = app.buttons["open-catalogue-filters"]
@@ -1119,10 +1325,15 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Concentrație: 10 mg/5 ml"))
 
         app.tabBars.buttons["Stare și setări"].tap()
+        let initialVersion = app.staticTexts.matching(NSPredicate(format: "label == %@", "Versiune, cache-recovery")).firstMatch
+        let refreshedVersion = app.staticTexts.matching(NSPredicate(format: "label == %@", "Versiune, cache-recovery-refresh")).firstMatch
+        XCTAssertTrue(initialVersion.waitForExistence(timeout: 5))
+        XCTAssertFalse(refreshedVersion.exists)
         let check = app.buttons["Verifică actualizările"]
         XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         check.tap()
+        XCTAssertTrue(refreshedVersion.waitForExistence(timeout: 10))
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         app.tabBars.buttons["Catalog"].tap()
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))

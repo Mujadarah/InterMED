@@ -34,6 +34,68 @@ export const REGULATORY_DOCUMENT_TYPES = [
 ] as const;
 export type RegulatoryDocumentType = (typeof REGULATORY_DOCUMENT_TYPES)[number];
 
+/** Whether evidence points at one exact document or only a non-exact destination. */
+export const REGULATORY_DOCUMENT_TARGET_KINDS = [
+  'direct-document',
+  'register-search',
+  'other-destination',
+] as const;
+export type RegulatoryDocumentTargetKind =
+  (typeof REGULATORY_DOCUMENT_TARGET_KINDS)[number];
+
+/** Exact product scope explicitly evidenced for a regulatory document reference. */
+export const REGULATORY_DOCUMENT_PRODUCT_SCOPES = [
+  'single-product',
+  'explicit-shared-authorizations',
+  'explicit-multi-product-subdocument',
+] as const;
+export type RegulatoryDocumentProductScope =
+  (typeof REGULATORY_DOCUMENT_PRODUCT_SCOPES)[number];
+
+/** Link-opening approval scope. It must correspond to the evidenced product scope. */
+export const REGULATORY_DOCUMENT_LINK_APPROVAL_SCOPES = [
+  'exact-product-direct-link',
+  'explicit-shared-authorization-direct-link',
+  'explicit-multi-product-subdocument-direct-link',
+] as const;
+export type RegulatoryDocumentLinkApprovalScope =
+  (typeof REGULATORY_DOCUMENT_LINK_APPROVAL_SCOPES)[number];
+
+/**
+ * Explicit, reviewable evidence that one official URL is the document for an
+ * exact product authorization. Presence alone does not permit opening it; the
+ * versioned resolver must also validate identity, document version, scope,
+ * approval, freshness, and the URL. The full authorization identifier is
+ * verbatim and never a prefix.
+ */
+export interface RegulatoryDocumentDirectLink {
+  readonly matcherVersion: string;
+  readonly targetKind: RegulatoryDocumentTargetKind;
+  readonly productScope: RegulatoryDocumentProductScope;
+  readonly documentType: FieldState<string>;
+  readonly language: FieldState<string>;
+  readonly documentVersion: FieldState<string>;
+  readonly url: FieldState<string>;
+  readonly documentId: FieldState<string>;
+  readonly documentSourceId: FieldState<string>;
+  readonly documentSourceRecordKey: FieldState<string>;
+  readonly documentSourceVersion: FieldState<string>;
+  /** Exact section/presentation evidence inside an explicitly multi-product document; missing otherwise. */
+  readonly subdocumentReference: FieldState<string>;
+  readonly cim: FieldState<string>;
+  readonly authorizationNumber: FieldState<string>;
+  readonly commercialName: FieldState<string>;
+  readonly strength: FieldState<string>;
+  readonly dosageForm: FieldState<string>;
+  readonly route: FieldState<string>;
+  readonly approvalReference: FieldState<string>;
+  readonly approvalScope: FieldState<string>;
+  readonly approvedAt: FieldState<string>;
+  readonly approvalExpiresAt: FieldState<string>;
+  readonly verifiedAt: FieldState<string>;
+  readonly freshnessExpiresAt: FieldState<string>;
+}
+
 export const CACHE_RIGHTS_STATUSES = [
   'not-assessed',
   'prohibited',
@@ -199,6 +261,8 @@ export interface RegulatoryDocument {
   readonly cacheRightsStatus: CacheRightsStatus;
   readonly checksum: FieldState<string>;
   readonly sourceRecordKey: string;
+  /** Optional additive exact-link evidence. Legacy records may omit this key entirely. */
+  readonly directLink?: RegulatoryDocumentDirectLink;
 }
 
 export interface DataSource {

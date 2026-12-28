@@ -10,12 +10,17 @@ struct CatalogueSnapshotShape {
     }
 
     private indirect enum Rule: Sendable {
-        case text, searchableProductName, utc, count, trueOnly, unit
+        case text, nonblankText, searchableProductName, utc, count, trueOnly, unit
         case id(String), oneOf(Set<String>), list(Rule), field(Rule), object([String: Rule])
+        case objectWithOptional([String: Rule], [String: Rule])
 
         func accepts(_ value: Any) -> Bool {
             switch self {
             case .text: return (value as? String).map { !$0.isEmpty } == true
+            case .nonblankText:
+                return (value as? String).map {
+                    !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                } == true
             case .searchableProductName:
                 return (value as? String).map { !CatalogueSearchIndex.normalize($0).isEmpty } == true
             case .utc:
@@ -37,6 +42,15 @@ struct CatalogueSnapshotShape {
                 guard let record = value as? [String: Any], record.count == schema.count else { return false }
                 return schema.allSatisfy { key, rule in
                     record[key].map { rule.accepts($0) } == true
+                }
+            case .objectWithOptional(let required, let optional):
+                guard let record = value as? [String: Any] else { return false }
+                let allowed = Set(required.keys).union(optional.keys)
+                guard Set(record.keys).isSubset(of: allowed),
+                      required.keys.allSatisfy({ record.keys.contains($0) }) else { return false }
+                return record.allSatisfy { key, entry in
+                    guard let rule = required[key] ?? optional[key] else { return false }
+                    return rule.accepts(entry)
                 }
             case .field(let rule):
                 guard let field = value as? [String: Any], let status = field["status"] as? String else { return false }
@@ -99,6 +113,7 @@ struct CatalogueSnapshotShape {
     }
 
     private static let textField = Rule.field(.text)
+    private static let nonblankTextField = Rule.field(.nonblankText)
     private static let sourceUse = Rule.oneOf([
         "retrieval", "server-storage", "transformation", "display", "redistribution",
         "offline-cache", "commercial-use", "automated-test"
@@ -106,6 +121,22 @@ struct CatalogueSnapshotShape {
     private static let mapping = Rule.object([
         "sourceId": .id("ds"), "sourceIngredientId": .text, "mappingVersion": .text,
         "reviewStatus": .oneOf(["unreviewed", "reviewed", "rejected"])
+    ])
+    private static let directLink = Rule.object([
+        "matcherVersion": .text,
+        "targetKind": .oneOf(["direct-document", "register-search", "other-destination"]),
+        "productScope": .oneOf(["single-product", "explicit-shared-authorizations", "explicit-multi-product-subdocument"]),
+        "documentType": nonblankTextField, "language": nonblankTextField,
+        "documentVersion": nonblankTextField, "url": nonblankTextField,
+        "documentId": nonblankTextField, "documentSourceId": nonblankTextField,
+        "documentSourceRecordKey": nonblankTextField, "documentSourceVersion": nonblankTextField,
+        "subdocumentReference": textField,
+        "cim": nonblankTextField, "authorizationNumber": nonblankTextField,
+        "commercialName": nonblankTextField, "strength": nonblankTextField,
+        "dosageForm": nonblankTextField, "route": nonblankTextField,
+        "approvalReference": nonblankTextField, "approvalScope": nonblankTextField,
+        "approvedAt": nonblankTextField, "approvalExpiresAt": nonblankTextField,
+        "verifiedAt": nonblankTextField, "freshnessExpiresAt": nonblankTextField
     ])
 
     private static func party(_ prefix: String) -> Rule {
@@ -150,13 +181,15 @@ struct CatalogueSnapshotShape {
         ]),
         "manufacturers": party("mf"),
         "marketingAuthorizationHolders": party("mah"),
-        "regulatoryDocuments": .object([
+        "regulatoryDocuments": .objectWithOptional([
             "id": .id("rd"), "productId": .id("mp"), "type": .oneOf(["RCP", "SmPC", "PIL", "other"]),
             "title": textField, "url": .text, "language": textField, "documentVersion": textField,
             "publishedAt": textField, "retrievedAt": textField, "lastCheckedAt": .utc,
             "sourceId": .id("ds"), "sourceVersion": .text, "datasetVersionId": .id("dv"),
             "cachedContentReference": textField, "cacheRightsStatus": .oneOf(["not-assessed", "prohibited", "permitted"]),
             "checksum": textField, "sourceRecordKey": .text
+        ], [
+            "directLink": directLink
         ]),
         "dataSources": .object([
             "id": .id("ds"), "sourceKey": .text, "name": .text, "authority": .text, "jurisdiction": textField,

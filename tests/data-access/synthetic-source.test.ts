@@ -5,6 +5,7 @@ import type {
 } from '@intermed/domain';
 import {
   CACHE_RIGHTS_STATUSES,
+  createRegulatoryDocumentLinkContext,
   DATASET_STATUSES,
   deserializeCatalogue,
   expandProductIngredients,
@@ -14,6 +15,7 @@ import {
   PRODUCT_STATUSES,
   REGULATORY_DOCUMENT_TYPES,
   RIGHTS_STATUSES,
+  resolveRegulatoryDocumentLink,
   serializeCatalogue,
   SOURCE_USES,
   UNKNOWN_REASONS,
@@ -205,6 +207,38 @@ it('round-trips the validated snapshot as JSON with no Appwrite payload', () => 
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
   expect(parsed.snapshot).toEqual(snapshot);
+});
+
+it('preserves explicit synthetic exact-link evidence through validation', () => {
+  const snapshot = validated();
+  const fictivol = named(snapshot.products, 'Fictivol');
+  const form = snapshot.dosageForms.find(
+    (item) =>
+      fictivol.dosageFormId.status === 'present' &&
+      item.id === fictivol.dosageFormId.value,
+  );
+  const positive = snapshot.regulatoryDocuments.find(
+    (item) => item.sourceRecordKey === 'RD-FICTIVOL-RCP',
+  );
+  const legacy = snapshot.regulatoryDocuments.find(
+    (item) => item.sourceRecordKey === 'RD-FICTIVOL',
+  );
+  expect(positive?.directLink).toBeDefined();
+  expect(legacy?.directLink).toBeUndefined();
+  expect(form).toBeDefined();
+  if (!positive || !form) return;
+  expect(
+    resolveRegulatoryDocumentLink({
+      product: fictivol,
+      regulatoryDocument: positive,
+      context: createRegulatoryDocumentLinkContext(snapshot),
+      now: '2026-12-27T00:00:00Z',
+    }),
+  ).toMatchObject({
+    status: 'verified-authorized',
+    url: 'https://www.anm.ro/_/_RCP/FICT-FICTIVOL.pdf',
+    approvalReference: 'synthetic-direct-link-approval-fixture-001',
+  });
 });
 
 it('swaps an in-memory catalogue source without changing domain code', () => {

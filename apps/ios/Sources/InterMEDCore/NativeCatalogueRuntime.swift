@@ -55,7 +55,25 @@ public struct NativeApprovedCatalogue: Sendable {
 
     public func medicine(_ id: String) -> CatalogueDisplayRecord? {
         guard clock() < validUntil else { return nil }
-        return display.record(id: id)
+        return display.record(id: id, now: clock())
+    }
+
+    /// Reauthorize the open action at the deliberate tap time. A stale displayed
+    /// resolution or URL is never sufficient by itself.
+    public func regulatoryDocumentResolution(
+        productID: String,
+        documentID: String
+    ) -> CatalogueDocumentDirectLinkResolution? {
+        let instant = clock()
+        guard instant < validUntil else { return nil }
+        return display.directLinkResolution(productID: productID, documentID: documentID, now: instant)
+    }
+
+    public func verifiedRegulatoryDocumentURL(productID: String, documentID: String) -> URL? {
+        guard case .verifiedAuthorized(let url, _, _, _, _) = regulatoryDocumentResolution(
+            productID: productID, documentID: documentID
+        ) else { return nil }
+        return url
     }
 }
 
@@ -131,7 +149,7 @@ public actor NativeCatalogueRuntime {
             report?(.preparingSearch)
             // Projection errors remain separate from slot validation: they do not
             // turn an otherwise valid active generation into a fallback.
-            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot) }
+            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot, now: now()) }
             return (manifest: manifest, validUntil: validated.validUntil, view: view)
         })
         guard let stored, revision == started else { return nil }
