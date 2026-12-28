@@ -168,8 +168,8 @@ private struct InterMEDHome: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await catalogue.clearExpiredCatalogue(query: query) } }
         }
-        .onChange(of: catalogue.snapshot == nil) { _, catalogueUnavailable in
-            if catalogueUnavailable { activeCatalogueFilterDimension = nil }
+        .onChange(of: catalogue.snapshot?.accessRevision) { _, _ in
+            activeCatalogueFilterDimension = nil
         }
         .sheet(isPresented: $confirmsLocalClear) {
             NavigationStack {
@@ -207,9 +207,16 @@ private struct InterMEDHome: View {
                     snapshot: snapshot,
                     dimension: dimension,
                     query: query,
+                    accessIsCurrent: {
+                        catalogue.snapshot?.accessRevision == snapshot.accessRevision
+                            && catalogue.snapshot?.isCurrentlyAccessible == true
+                    },
                     filters: Binding(
                         get: { catalogue.searchFilters },
-                        set: { catalogue.updateSearchFilters($0, query: query) }
+                        set: {
+                            catalogue.updateSearchFilters($0, query: query,
+                                                          sourceAccessRevision: snapshot.accessRevision)
+                        }
                     )
                 )
             }
@@ -328,14 +335,15 @@ private struct InterMEDHome: View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.medium))
+                .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             Text(catalogue.snapshot?.isDemo == true
                  ? "Date demonstrative. Nu pentru uz clinic."
                  : "Versiune de dezvoltare. Nu pentru uz clinic.")
                 .font(.caption.weight(.medium))
+                .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(.orange)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal)
         .padding(.top, 2)
@@ -710,24 +718,11 @@ private struct InterMEDHome: View {
 
     private func medicineRowTitle(_ medicine: NativeMedicine) -> String {
         guard let strength = nonEmpty(medicine.strength),
-              !sourceTextContainsEquivalentStrength(medicine.name, strength: strength) else {
+              CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(sourceName: medicine.name,
+                                                                            exactStrength: strength) else {
             return medicine.name
         }
         return medicine.name + " · " + strength
-    }
-
-    private func sourceTextContainsEquivalentStrength(_ source: String, strength: String) -> Bool {
-        func compactAlphanumeric(_ value: String) -> String {
-            String(CatalogueSearchIndex.normalize(value).unicodeScalars.filter { scalar in
-                CharacterSet.alphanumerics.contains(scalar)
-            })
-        }
-        let compactStrength = compactAlphanumeric(strength)
-        return !compactStrength.isEmpty && compactAlphanumeric(source).contains(compactStrength)
-    }
-
-    private func sourceTextContainsExactStrength(_ source: String, strength: String) -> Bool {
-        !strength.isEmpty && source.range(of: strength, options: .literal) != nil
     }
 
     private func rowRequiredFieldText(_ label: String, state: CatalogueDisplayField?, fallbackValue: String? = nil) -> String {
@@ -750,7 +745,8 @@ private struct InterMEDHome: View {
                                                reference: CatalogueRowReferences.Label?) -> String {
         var parts = [medicine.name]
         if let strength = nonEmpty(medicine.strength),
-           !sourceTextContainsExactStrength(medicine.name, strength: strength) {
+           CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(sourceName: medicine.name,
+                                                                         exactStrength: strength) {
             parts.append("Concentrație: \(strength)")
         }
         if let ingredient = nonEmpty(medicine.ingredient) { parts.append("DCI: \(ingredient)") }
@@ -1719,34 +1715,37 @@ private struct CatalogueFilterDimensionSheet: View {
     }
 
     private struct FacetRequest: Hashable {
-        let generation: String
+        let generation: [UInt8]
+        let accessRevision: UUID
         let dimension: String
-        let query: String
-        let activeSubstance: String?
-        let strength: String?
-        let form: String?
+        let query: [UInt8]
+        let activeSubstance: [UInt8]?
+        let strength: [UInt8]?
+        let form: [UInt8]?
     }
 
     let snapshot: NativeCatalogueSnapshot
     let dimension: CatalogueFilterDimension
     @Environment(\.dismiss) private var dismiss
     let query: String
+    let accessIsCurrent: @MainActor () -> Bool
     @Binding var filters: CatalogueSearchFilters
     @State private var choiceQuery = ""
     @State private var availableValues: [String]?
     @State private var availableValuesRequest: FacetRequest?
 
     private var facetRequest: FacetRequest {
-        FacetRequest(generation: snapshot.version,
+        FacetRequest(generation: Array(snapshot.version.utf8),
+                     accessRevision: snapshot.accessRevision,
                      dimension: dimension.rawValue,
-                     query: CatalogueSearchIndex.normalize(query),
-                     activeSubstance: filters.activeSubstance,
-                     strength: filters.strength,
-                     form: filters.form)
+                     query: Array(CatalogueSearchIndex.normalize(query).utf8),
+                     activeSubstance: filters.activeSubstance.map { Array($0.utf8) },
+                     strength: filters.strength.map { Array($0.utf8) },
+                     form: filters.form.map { Array($0.utf8) })
     }
 
     private var currentAvailableValues: [String]? {
-        guard availableValuesRequest == facetRequest else { return nil }
+        guard accessIsCurrent(), snapshot.isCurrentlyAccessible, availableValuesRequest == facetRequest else { return nil }
         return availableValues
     }
 
@@ -1799,7 +1798,7 @@ private struct CatalogueFilterDimensionSheet: View {
                 } onCancel: {
                     computation.cancel()
                 }
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, accessIsCurrent(), snapshot.isCurrentlyAccessible else { return }
                 availableValues = values
                 availableValuesRequest = request
             }
@@ -1846,6 +1845,10 @@ private struct CatalogueFilterDimensionSheet: View {
     private func filterChoiceRow(_ value: String) -> some View {
         let selected = filters.value(for: dimension).map { catalogueLiteralTextEquals($0, value) } == true
         return Button {
+            guard accessIsCurrent(), snapshot.isCurrentlyAccessible else {
+                dismiss()
+                return
+            }
             var next = filters
             next.set(selected ? nil : value, for: dimension)
             filters = next

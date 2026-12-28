@@ -25,6 +25,62 @@ final class CataloguePresentationSearchTests: XCTestCase {
         }
     }
 
+    func testExactStrengthPresentationRequiresByteExactTerminalCompleteMatch() {
+        let misleading: [(source: String, strength: String)] = [
+            ("Fictional 150 mg", "50 mg"),
+            ("Fictional 1.5 mg", "15 mg"),
+            ("Fictional 50 mg/5 ml", "50 mg"),
+            ("Fictional 50 mg + 5 ml", "50 mg"),
+            ("Fictional 10 mg + 50 mg", "50 mg"),
+            ("Fictional 10 mg / 50 mg", "50 mg"),
+            ("Fictional 10 mg / 50 mg/ml", "50 mg/ml"),
+            ("Fictional 1.5 mg + 15 mg", "15 mg"),
+            ("Fictional 50mg", "50 mg"),
+            ("Fictional 50 mg comprimate", "50 mg")
+        ]
+        for fixture in misleading {
+            XCTAssertTrue(
+                CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(
+                    sourceName: fixture.source,
+                    exactStrength: fixture.strength
+                ),
+                "\(fixture.source) must not suppress \(fixture.strength)"
+            )
+        }
+
+        let exact: [(source: String, strength: String)] = [
+            ("Fictional 50 mg", "50 mg"),
+            ("Fictionalmos 500 mg", "500 mg"),
+            ("Fictional (50 mg)", "50 mg"),
+            ("Fictional 50 mg.", "50 mg"),
+            ("50 mg", "50 mg")
+        ]
+        for fixture in exact {
+            XCTAssertFalse(
+                CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(
+                    sourceName: fixture.source,
+                    exactStrength: fixture.strength
+                ),
+                "\(fixture.source) already ends with the complete exact strength \(fixture.strength)"
+            )
+        }
+    }
+
+    func testExactStrengthPresentationDoesNotInferCanonicalOrPunctuationEquality() {
+        let composedStrength = "20 unități fictive"
+        let decomposedStrength = "20 unita\u{306}t\u{326}i fictive"
+        XCTAssertEqual(composedStrength, decomposedStrength)
+        XCTAssertFalse(composedStrength.utf8.elementsEqual(decomposedStrength.utf8))
+        XCTAssertTrue(CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(
+            sourceName: "Fictional " + composedStrength,
+            exactStrength: decomposedStrength
+        ))
+        XCTAssertTrue(CatalogueStrengthPresentation.shouldDisplayStrengthSeparately(
+            sourceName: "Fictional 50-mg",
+            exactStrength: "50 mg"
+        ))
+    }
+
     func testExactStrengthNumberUnitAndDenominatorBasisAreNotConflated() throws {
         let index = try CatalogueSearchIndex([
             presentation(id: "five", strength: "5 mg", form: "comprimate"),

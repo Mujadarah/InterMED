@@ -34,8 +34,12 @@ public struct NativeApprovedCatalogue: Sendable {
         self.display = display
     }
 
+    public var isCurrentlyValid: Bool {
+        clock() < validUntil
+    }
+
     public var filterFacets: CatalogueFilterFacets {
-        guard clock() < validUntil else { return CatalogueFilterFacets() }
+        guard isCurrentlyValid else { return CatalogueFilterFacets() }
         return display.catalogueIndex.filterFacets
     }
 

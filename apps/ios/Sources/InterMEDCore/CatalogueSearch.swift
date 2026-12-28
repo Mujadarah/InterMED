@@ -90,6 +90,12 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
     public private(set) var strength: String?
     public private(set) var form: String?
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        byteEqual(lhs.activeSubstance, rhs.activeSubstance)
+            && byteEqual(lhs.strength, rhs.strength)
+            && byteEqual(lhs.form, rhs.form)
+    }
+
     public init(activeSubstance: String? = nil, strength: String? = nil, form: String? = nil) {
         self.activeSubstance = Self.usable(activeSubstance)
         self.strength = Self.usable(strength)
@@ -122,6 +128,14 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
         }
     }
 
+    private static func byteEqual(_ lhs: String?, _ rhs: String?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
+        default: return false
+        }
+    }
+
     private static func usable(_ value: String?) -> String? {
         guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return value
@@ -131,6 +145,73 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
 enum CatalogueLiteralText {
     static func equals(_ lhs: String, _ rhs: String) -> Bool {
         lhs.utf8.elementsEqual(rhs.utf8)
+    }
+}
+
+/// Decides only whether a byte-identical strength already appears as a complete
+/// terminal strength in the source name. Anything uncertain remains visible separately.
+public enum CatalogueStrengthPresentation {
+    public static func shouldDisplayStrengthSeparately(sourceName: String, exactStrength: String) -> Bool {
+        guard !exactStrength.isEmpty else { return false }
+        return !containsByteExactTerminalStrength(sourceName: sourceName, exactStrength: exactStrength)
+    }
+
+    private static func containsByteExactTerminalStrength(sourceName: String, exactStrength: String) -> Bool {
+        let source = Array(sourceName.utf8)
+        let strength = Array(exactStrength.utf8)
+        guard !strength.isEmpty, source.count >= strength.count else { return false }
+        for start in 0...(source.count - strength.count) {
+            let end = start + strength.count
+            guard source[start..<end].elementsEqual(strength),
+                  hasSafeLeadingBoundary(source, before: start),
+                  hasOnlyTerminalPadding(source, from: end),
+                  hasNoAmbiguousStrengthContext(source, before: start) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func hasSafeLeadingBoundary(_ bytes: [UInt8], before index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let byte = bytes[index - 1]
+        return isASCIIWhitespace(byte)
+            || byte == UInt8(ascii: "(") || byte == UInt8(ascii: "[") || byte == UInt8(ascii: "{")
+    }
+
+    private static func hasNoAmbiguousStrengthContext(_ bytes: [UInt8], before end: Int) -> Bool {
+        for byte in bytes[..<end] {
+            if isASCIIDigit(byte) || isCombinationSeparator(byte) { return false }
+        }
+        return true
+    }
+
+    private static func hasOnlyTerminalPadding(_ bytes: [UInt8], from start: Int) -> Bool {
+        var index = start
+        while index < bytes.count {
+            let byte = bytes[index]
+            guard isASCIIWhitespace(byte) || isTerminalPunctuation(byte) else { return false }
+            index += 1
+        }
+        return true
+    }
+
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\n")
+            || byte == UInt8(ascii: "\r") || byte == UInt8(ascii: " ")
+    }
+
+    private static func isASCIIDigit(_ byte: UInt8) -> Bool {
+        byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+    }
+
+    private static func isCombinationSeparator(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "+") || byte == UInt8(ascii: "/") || byte == UInt8(ascii: "-")
+            || byte == UInt8(ascii: ",") || byte == UInt8(ascii: ";") || byte == UInt8(ascii: ":")
+    }
+
+    private static func isTerminalPunctuation(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: ".") || byte == UInt8(ascii: ")")
+            || byte == UInt8(ascii: "]") || byte == UInt8(ascii: "}")
     }
 }
 

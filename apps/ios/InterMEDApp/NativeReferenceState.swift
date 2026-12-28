@@ -47,7 +47,8 @@ private final class FixtureControlRegistry: @unchecked Sendable {
 private struct ActiveCatalogueSearchContext: Equatable {
     let normalizedQuery: String
     let filters: CatalogueSearchFilters
-    let generation: String
+    let generation: [UInt8]
+    let accessRevision: UUID
 }
 
 @MainActor
@@ -452,7 +453,10 @@ final class NativeReferenceState {
         }
     }
 
-    func updateSearchFilters(_ filters: CatalogueSearchFilters, query: String) {
+    func updateSearchFilters(_ filters: CatalogueSearchFilters, query: String,
+                             sourceAccessRevision: UUID? = nil) {
+        guard let snapshot, snapshot.isCurrentlyAccessible,
+              sourceAccessRevision == nil || sourceAccessRevision == snapshot.accessRevision else { return }
         searchFilters = filters
         search(query)
     }
@@ -470,7 +474,8 @@ final class NativeReferenceState {
         guard let snapshot, !normalizedQuery.isEmpty || !filters.isEmpty else { return }
         let context = ActiveCatalogueSearchContext(normalizedQuery: normalizedQuery,
                                                    filters: filters,
-                                                   generation: snapshot.version)
+                                                   generation: Array(snapshot.version.utf8),
+                                                   accessRevision: snapshot.accessRevision)
         activeSearchContext = context
         isSearching = true
         searchTask = Task { [weak self] in
@@ -484,7 +489,10 @@ final class NativeReferenceState {
             }
             guard !Task.isCancelled, let self, self.searchRequest == request else { return }
             guard self.activeSearchContext == context,
-                  self.snapshot?.version == context.generation else {
+                  let currentSnapshot = self.snapshot,
+                  currentSnapshot.isCurrentlyAccessible,
+                  currentSnapshot.accessRevision == context.accessRevision,
+                  currentSnapshot.version.utf8.elementsEqual(context.generation) else {
                 self.activeSearchContext = nil
                 self.results = nil
                 self.isSearching = false
@@ -599,14 +607,17 @@ struct NativeMedicine: Identifiable, Sendable {
 /// The demonstration is compiled separately from any approved local catalogue.
 struct NativeCatalogueSnapshot: Sendable {
     let version: String
+    let accessRevision: UUID
     let approved: NativeApprovedCatalogue?
     private let demoIndex: CatalogueSearchIndex?
     private let medicines: [CatalogueProductIdentity: NativeMedicine]
 
     var isDemo: Bool { approved == nil }
+    var isCurrentlyAccessible: Bool { approved?.isCurrentlyValid ?? true }
 
     init(version: String, medicines: [NativeMedicine]) throws {
         self.version = version
+        accessRevision = UUID()
         approved = nil
         demoIndex = try CatalogueSearchIndex(medicines.map(\.searchRecord))
         self.medicines = Dictionary(uniqueKeysWithValues: medicines.map { ($0.rowIdentity, $0) })
@@ -614,6 +625,7 @@ struct NativeCatalogueSnapshot: Sendable {
 
     init(_ approved: NativeApprovedCatalogue) {
         version = approved.manifest.version
+        accessRevision = UUID()
         self.approved = approved
         demoIndex = nil
         medicines = [:]

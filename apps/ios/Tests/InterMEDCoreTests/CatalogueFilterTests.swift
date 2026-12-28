@@ -33,6 +33,18 @@ final class CatalogueFilterTests: XCTestCase {
         XCTAssertEqual(decomposedOnly.total, 1)
     }
 
+    func testFilterEqualityPreservesByteDistinctSelectedValues() {
+        let composed = "Șirexină"
+        let decomposed = "S\u{0326}irexina\u{0306}"
+        XCTAssertEqual(composed, decomposed, "The fixture pair must be canonically equivalent Swift strings.")
+        XCTAssertFalse(composed.utf8.elementsEqual(decomposed.utf8), "The fixture pair must remain byte-distinct.")
+
+        XCTAssertNotEqual(CatalogueSearchFilters(activeSubstance: composed),
+                          CatalogueSearchFilters(activeSubstance: decomposed))
+        XCTAssertEqual(CatalogueSearchFilters(activeSubstance: composed),
+                       CatalogueSearchFilters(activeSubstance: composed))
+    }
+
     func testFiltersIntersectExactSourceValuesWithoutCollapsingDuplicateRows() throws {
         let index = try CatalogueSearchIndex([
             record(id: "twin-a", activeSubstance: "Șirexină", strength: "10 mg", form: "Comprimat"),
