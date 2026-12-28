@@ -24,6 +24,71 @@ The existing gated live provider, native app behavior, Appwrite runtime,
 release pipeline, permissions, signing, and production clinical behavior are
 unchanged.
 
+## Private fictional review exercise for Denis
+
+Use the [repository toolchain](DEVELOPMENT.md) on macOS or Linux. This exercise
+rebuilds the existing registry and hashes its canonical review export using
+only four bundled fictional documents. It accepts no PDFs, manifests, previous
+exports or network sources. Do not enter real names, patient data or source
+text. Use a private, local, unsynced folder outside the checkout. Windows
+remains unsupported.
+
+From the repository root, start an empty session and open `queue.json` in a
+private local editor. Keep the same shell and folder for subsequent commands.
+
+```sh
+umask 077
+work=$(mktemp -d "$HOME/rcp-review.XXXXXXXX")
+work=$(cd "$work" && pwd -P)
+node scripts/rcp-review.ts show "$work"
+```
+
+1. Find `fictional-a` in `cards`. Check the exact product, CIM, full APP
+   (`authorizationNumber`), strength, form, route, version, hash and target span
+   in `source`. Compare the §4.5 locator and occurrence with `evidence.exactExcerpt`.
+   Inspect qualifiers, direction and role reasons. A draft synthesis cannot
+   replace the source. Hold if the excerpt or identity is insufficient.
+2. Follow `otherSources` to the separate scoped negative for `fictional-b`.
+   Review the uncertain exclusion (`fictional-c`) and the unverified ingredient
+   (`fictional-d`) independently. No pair or missing row establishes safety.
+3. Copy the chosen card's `token` into one JSON object on standard input.
+   The token binds the frozen batch, original candidate or exclusion ID,
+   document review identity and crosswalk version. Use a fictional reviewer
+   and a specific reason. The command records UTC time.
+
+```sh
+node scripts/rcp-review.ts decide "$work" <<'JSON'
+{"token":"PASTE_ONE_TOKEN_HERE","outcome":"hold","reviewer":"Reviewer A","reason":"Verify the scope of the fictional claim"}
+JSON
+```
+
+Reload the file. `faithful` records extraction fidelity only, `reject` a
+mismatch and `hold` unresolved questions. All are final for that row in this
+exercise. None changes product mapping, role, source rights, clinical approval,
+selection or activation. There is no bulk operation.
+
+Run each step separately and reload after each one.
+
+```sh
+node scripts/rcp-review.ts advance "$work"  # retrieval clock only
+node scripts/rcp-review.ts advance "$work"  # new version and hash for fictional-a
+```
+
+The first step preserves decisions and tokens. The second invalidates old
+batch tokens. A reviewed A returns for re-review with change reasons and the
+old key under `replaced`. Review links are document-level and never infer
+equivalent mentions. Unchanged rows retain their outcomes. Inspect `history`
+for prior sources and decisions. There is no rollback command.
+
+The owner-only directory (0700) contains a disposable view and numbered,
+exclusive-create event files (0600). `show` reconstructs the view and checks
+event digests, sequence and exact bindings. After an interrupted write verify
+history before retrying. If a lock remains, first confirm no reviewer process
+is running. Preserve a damaged folder and start a fresh fictional session.
+Never edit events. This local exercise trusts the operator and system clock.
+It cannot authenticate reviewers or detect a directory owner rewriting or
+removing history. Keep files and excerpts out of Git, logs and CI artifacts.
+
 ## Official public source endpoints
 
 The bounded pilot uses only these public official source families:
