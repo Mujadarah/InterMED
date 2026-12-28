@@ -15,8 +15,10 @@ public struct CatalogueProductIdentity: Hashable, Sendable {
     }
 }
 
-public enum CatalogueFilterDimension: String, CaseIterable, Equatable, Sendable {
+public enum CatalogueFilterDimension: String, CaseIterable, Equatable, Identifiable, Sendable {
     case activeSubstance, strength, form
+
+    public var id: String { rawValue }
 }
 
 public struct CatalogueFilterFacets: Equatable, Sendable {
@@ -776,12 +778,7 @@ public struct CatalogueSearchIndex: Sendable {
         formTokensByEntry = sortedEntries.map(\.formTokens)
     }
 
-    /// Keep a bounded visible list while counting every matching candidate.
-    public func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters(),
-                       limit: Int = 50) -> CatalogueSearchResults {
-        let query = Self.normalize(query)
-        guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
-        let limit = min(50, max(0, limit))
+    private static func makeStructuredQuery(for query: String) -> StructuredQuery {
         let lexicalAnalysis = Self.lexicalTokenAnalysis(query)
         let structuredTokens = lexicalAnalysis.tokens
         let letterAttachedNumberIndexes = lexicalAnalysis.letterAttachedNumberIndexes
@@ -799,28 +796,95 @@ public struct CatalogueSearchIndex: Sendable {
         }
         let requiresStrength = hasRecognizedStrength || !unsupportedStrengthNumberIndexes.isEmpty
         let formTokenIndexes = Self.formTokenIndexes(tokens: structuredTokens)
-        let formConstrainedTokenIndexes = formTokenIndexes.constrained
-        let formConnectorTokenIndexes = formTokenIndexes.connectors
+        return StructuredQuery(text: query, tokens: structuredTokens,
+                               requiresStrength: requiresStrength,
+                               letterAttachedNumberIndexes: letterAttachedNumberIndexes,
+                               hasRecognizedStrength: hasRecognizedStrength,
+                               unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
+                               formConstrainedTokenIndexes: formTokenIndexes.constrained,
+                               formConnectorTokenIndexes: formTokenIndexes.connectors)
+    }
+
+    private func matchesStructuredEntry(at index: Int, structuredQuery: StructuredQuery,
+                                        matchContext: StructuredMatchContext) -> Bool {
+        let entry = entries[index]
+        let structured = entry.matchStructured(tokens: structuredQuery.tokens,
+                                               requiresStrength: structuredQuery.requiresStrength,
+                                               strengthTokens: strengthTokensByEntry[index],
+                                               formTokens: formTokensByEntry[index],
+                                               context: matchContext)
+        if structured.matched { return true }
+        guard !structuredQuery.requiresStrength, structuredQuery.formConstrainedTokenIndexes.isEmpty else { return false }
+        return entry.rank(for: structuredQuery.text) != nil
+    }
+
+    /// All entries matching the same query/filter rules as search, without the visible-result cap.
+    private func matchingEntryIndexes(query rawQuery: String, filters: CatalogueSearchFilters) -> [Int] {
+        let query = Self.normalize(rawQuery)
+        guard !query.isEmpty || !filters.isEmpty else {
+            return entries.indices.filter { entries[$0].matches(filters) }
+        }
+        let structuredQuery = Self.makeStructuredQuery(for: query)
+        let usesStructuredQuery = query.split(separator: " ").count > 1
+        let matchContext = StructuredMatchContext(
+            formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+            formConnectorTokenIndexes: structuredQuery.formConnectorTokenIndexes,
+            letterAttachedNumberIndexes: structuredQuery.letterAttachedNumberIndexes,
+            hasRecognizedStrength: structuredQuery.hasRecognizedStrength,
+            unsupportedStrengthNumberIndexes: structuredQuery.unsupportedStrengthNumberIndexes
+        )
+
+        if !usesStructuredQuery {
+            var legacyIndexes: [Int] = []
+            legacyIndexes.reserveCapacity(entries.count)
+            for (index, entry) in entries.enumerated() {
+                if index.isMultiple(of: 64), Task.isCancelled { return [] }
+                guard entry.matches(filters) else { continue }
+                if query.isEmpty || entry.rank(for: query) != nil { legacyIndexes.append(index) }
+            }
+            if !legacyIndexes.isEmpty || !structuredQuery.requiresStrength { return legacyIndexes }
+        }
+
+        var matches: [Int] = []
+        for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled { return [] }
+            guard entry.matches(filters) else { continue }
+            if matchesStructuredEntry(at: index, structuredQuery: structuredQuery, matchContext: matchContext) {
+                matches.append(index)
+            }
+        }
+        return matches
+    }
+
+    /// Exact facet values available in the full match set for the current query and other dimensions.
+    public func availableFilterValues(for dimension: CatalogueFilterDimension, query: String,
+                                      filters: CatalogueSearchFilters) -> [String] {
+        var scopedFilters = filters
+        scopedFilters.set(nil, for: dimension)
+        let values = matchingEntryIndexes(query: query, filters: scopedFilters).compactMap { index -> String? in
+            switch dimension {
+            case .activeSubstance: return entries[index].activeSubstance
+            case .strength: return entries[index].strength
+            case .form: return entries[index].form
+            }
+        }
+        return Self.sortedUniqueFacetEntries(values).map(\.value)
+    }
+
+    /// Keep a bounded visible list while counting every matching candidate.
+    public func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters(),
+                       limit: Int = 50) -> CatalogueSearchResults {
+        let query = Self.normalize(query)
+        guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
+        let limit = min(50, max(0, limit))
+        let structuredQuery = Self.makeStructuredQuery(for: query)
         guard query.split(separator: " ").count > 1 else {
             // Exact codes and established single-term text hits keep priority;
             // otherwise a compact numeric+unit query is an exact strength query.
             let legacy = searchSingleTerm(query, filters: filters, limit: limit)
-            guard legacy.total == 0, requiresStrength else { return legacy }
-            let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens, requiresStrength: true,
-                                                  letterAttachedNumberIndexes: letterAttachedNumberIndexes,
-                                                  hasRecognizedStrength: hasRecognizedStrength,
-                                                  unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                                  formConstrainedTokenIndexes: formConstrainedTokenIndexes,
-                                                  formConnectorTokenIndexes: formConnectorTokenIndexes)
+            guard legacy.total == 0, structuredQuery.requiresStrength else { return legacy }
             return searchStructured(structuredQuery, filters: filters, limit: limit)
         }
-        let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens,
-                                              requiresStrength: requiresStrength,
-                                              letterAttachedNumberIndexes: letterAttachedNumberIndexes,
-                                              hasRecognizedStrength: hasRecognizedStrength,
-                                              unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                              formConstrainedTokenIndexes: formConstrainedTokenIndexes,
-                                              formConnectorTokenIndexes: formConnectorTokenIndexes)
         return searchStructured(structuredQuery, filters: filters, limit: limit)
     }
 

@@ -48,6 +48,12 @@ public struct NativeApprovedCatalogue: Sendable {
         return display.catalogueIndex.search(query, filters: filters)
     }
 
+    public func availableFilterValues(for dimension: CatalogueFilterDimension, query: String,
+                                      filters: CatalogueSearchFilters) -> [String] {
+        guard clock() < validUntil else { return [] }
+        return display.catalogueIndex.availableFilterValues(for: dimension, query: query, filters: filters)
+    }
+
     public func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {
         guard clock() < validUntil else { return .notCheckable }
         return NativeFavoriteAvailability(checked: true, sourceStatus: display.record(id: id)?.status)

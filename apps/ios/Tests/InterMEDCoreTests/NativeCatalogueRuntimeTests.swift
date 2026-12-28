@@ -320,6 +320,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let catalogue = try XCTUnwrap(initial)
         XCTAssertEqual(catalogue.validUntil, sessionExpiry)
         XCTAssertEqual(catalogue.search("FICT-CIM-0001").matches.count, 1)
+        XCTAssertEqual(catalogue.availableFilterValues(for: .strength, query: "", filters: CatalogueSearchFilters()), ["500 mg"])
         let signedOut = NativeCatalogueRuntime(directory: directory, grants: [grant],
                                                loader: NoDownloadExpected(), clock: { clock.now },
                                                privateAccessUntil: { nil })
@@ -327,6 +328,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertNil(unavailable)
         clock.advance(to: sessionExpiry)
         XCTAssertTrue(catalogue.search("FICT-CIM-0001").matches.isEmpty)
+        XCTAssertTrue(catalogue.availableFilterValues(for: .strength, query: "", filters: CatalogueSearchFilters()).isEmpty)
         let expired = try await first.openOrDownload()
         XCTAssertNil(expired)
     }

@@ -13,6 +13,54 @@ struct InterMEDApp: App {
     }
 }
 
+private struct WrapFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 6
+
+    private func measuredSize(of subview: Subviews.Element, width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard width.isFinite else { return ideal }
+        return subview.sizeThatFits(ProposedViewSize(width: min(ideal.width, width), height: nil))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxX: CGFloat = 0
+        for subview in subviews {
+            let size = measuredSize(of: subview, width: width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            maxX = max(maxX, x + size.width)
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return CGSize(width: proposal.width ?? maxX, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = measuredSize(of: subview, width: bounds.width)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+            x += size.width + horizontalSpacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 @MainActor
 private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
@@ -66,6 +114,7 @@ private struct InterMEDHome: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedTab: AppTab = .catalogue
     @State private var catalogue = NativeReferenceState()
     @State private var query = ""
@@ -87,7 +136,7 @@ private struct InterMEDHome: View {
     @State private var documentLinkClockRevision = 0
     @State private var catalogueEmail = ""
     @State private var catalogueCode = ""
-    @State private var showsCatalogueFilters = false
+    @State private var activeCatalogueFilterDimension: CatalogueFilterDimension?
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -120,7 +169,7 @@ private struct InterMEDHome: View {
             if phase == .active { Task { await catalogue.clearExpiredCatalogue(query: query) } }
         }
         .onChange(of: catalogue.snapshot == nil) { _, catalogueUnavailable in
-            if catalogueUnavailable { showsCatalogueFilters = false }
+            if catalogueUnavailable { activeCatalogueFilterDimension = nil }
         }
         .sheet(isPresented: $confirmsLocalClear) {
             NavigationStack {
@@ -152,10 +201,12 @@ private struct InterMEDHome: View {
                 }
             }
         }
-        .sheet(isPresented: $showsCatalogueFilters) {
+        .sheet(item: $activeCatalogueFilterDimension) { dimension in
             if let snapshot = catalogue.snapshot {
-                CatalogueFilterSheet(
-                    facets: snapshot.filterFacets,
+                CatalogueFilterDimensionSheet(
+                    snapshot: snapshot,
+                    dimension: dimension,
+                    query: query,
                     filters: Binding(
                         get: { catalogue.searchFilters },
                         set: { catalogue.updateSearchFilters($0, query: query) }
@@ -208,6 +259,7 @@ private struct InterMEDHome: View {
         NavigationStack(path: $route) {
             searchableCatalogueList
                 .navigationTitle("Medicamente")
+                .navigationBarTitleDisplayMode(catalogueSearchFocused || !query.isEmpty ? .inline : .automatic)
                 .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
                     let id = routeID.rawValue
                     if let medicine = catalogue.snapshot?.medicine(id) {
@@ -220,10 +272,15 @@ private struct InterMEDHome: View {
         }
     }
 
+    private var filterChipsScrollWithCatalogue: Bool {
+        dynamicTypeSize.isAccessibilitySize
+    }
+
     private var searchableCatalogueList: some View {
         // Search stays in the catalogue layout instead of entering a system
         // search presentation that can cover tab navigation on iPhone.
         VStack(spacing: 0) {
+            compactDevelopmentWarning
             if catalogue.snapshot != nil {
                 VStack(spacing: 6) {
                     HStack(spacing: 10) {
@@ -254,49 +311,149 @@ private struct InterMEDHome: View {
                     .frame(minHeight: 44)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 10) {
-                            Button {
-                                catalogueSearchFocused = false
-                                showsCatalogueFilters = true
-                            } label: {
-                                Label(filterButtonTitle, systemImage: "line.3.horizontal.decrease.circle")
-                                    .font(.subheadline.weight(.medium))
-                                    .frame(minHeight: 44)
-                            }
-                            .buttonStyle(.bordered)
-                            .accessibilityLabel(filterButtonAccessibilityLabel)
-                            .accessibilityIdentifier("open-catalogue-filters")
-                            Spacer(minLength: 0)
-                            if !catalogue.searchFilters.isEmpty {
-                                Button("Șterge filtrele") {
-                                    catalogue.clearSearchFilters(query: query)
-                                }
-                                .font(.subheadline)
-                                .frame(minHeight: 44)
-                                .accessibilityIdentifier("clear-catalogue-filters")
-                            }
-                        }
-                        if !catalogue.searchFilters.isEmpty {
-                            Text(verbatim: activeFilterSummary)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("catalogue-filter-summary")
-                        }
+                    if !filterChipsScrollWithCatalogue {
+                        catalogueFilterChips
+                            .padding(.horizontal, 4)
                     }
-                    .padding(.horizontal, 4)
                 }
                 .padding(.horizontal)
-                .padding(.top, 4)
-                .padding(.bottom, 8)
+                .padding(.top, 2)
+                .padding(.bottom, 6)
             }
             catalogueList.scrollDismissesKeyboard(.interactively)
         }
     }
 
+    private var compactDevelopmentWarning: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.medium))
+                .accessibilityHidden(true)
+            Text(catalogue.snapshot?.isDemo == true
+                 ? "Date demonstrative. Nu pentru uz clinic."
+                 : "Versiune de dezvoltare. Nu pentru uz clinic.")
+                .font(.caption.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(.orange)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal)
+        .padding(.top, 2)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("catalogue-development-warning")
+    }
+
+    private var catalogueFilterChips: some View {
+        WrapFlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(CatalogueFilterDimension.allCases) { dimension in
+                catalogueFilterChip(dimension)
+            }
+            if !catalogue.searchFilters.isEmpty {
+                Button {
+                    catalogue.clearSearchFilters(query: query)
+                } label: {
+                    Text("Șterge tot")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("clear-catalogue-filters")
+                .accessibilityLabel("Șterge toate filtrele")
+            }
+        }
+    }
+
+    private func catalogueFilterChip(_ dimension: CatalogueFilterDimension) -> some View {
+        let selected = catalogue.searchFilters.value(for: dimension)
+        let missing = catalogue.snapshot.map {
+            catalogue.searchFilters.missingSelections(in: $0.filterFacets).contains(dimension)
+        } == true
+        let zeroMatchSelection = selected != nil && !catalogue.isSearching && catalogue.results?.total == 0
+        let warned = missing || zeroMatchSelection
+        return HStack(spacing: 0) {
+            Button {
+                catalogueSearchFocused = false
+                activeCatalogueFilterDimension = dimension
+            } label: {
+                HStack(spacing: 4) {
+                    let titleText = Text(filterDimensionTitle(dimension))
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(selected == nil ? .secondary : .primary)
+                    let selectedText = Text(verbatim: selected.map { " " + $0 } ?? "")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    (titleText + selectedText)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if warned {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.trailing, selected == nil ? 10 : 2)
+                .padding(.vertical, 8)
+                .frame(minHeight: 44)
+                .frame(maxWidth: 280, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("catalogue-filter-open-\(dimension.rawValue)")
+            .accessibilityLabel("Filtru \(filterDimensionTitle(dimension))")
+            .accessibilityValue(selected ?? "Nicio valoare selectată")
+            .accessibilityHint(catalogueFilterChipHint(missing: missing, zeroMatchSelection: zeroMatchSelection))
+            if selected != nil {
+                Button {
+                    var next = catalogue.searchFilters
+                    next.set(nil, for: dimension)
+                    catalogue.updateSearchFilters(next, query: query)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .buttonStyle(.plain)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .accessibilityLabel("Șterge filtrul \(filterDimensionTitle(dimension))")
+                .accessibilityIdentifier("catalogue-filter-clear-\(dimension.rawValue)")
+            }
+        }
+        .background(
+            selected == nil
+                ? Color(uiColor: .secondarySystemBackground)
+                : warned ? Color.orange.opacity(0.18) : Color.accentColor.opacity(0.16),
+            in: Capsule()
+        )
+    }
+
+    private func catalogueFilterChipHint(missing: Bool, zeroMatchSelection: Bool) -> String {
+        if missing {
+            return "Valoarea nu există în catalogul curent. Rămâne activă până o elimini explicit."
+        }
+        if zeroMatchSelection {
+            return "Combinația de căutare și filtre nu are rezultate. Valoarea rămâne activă până o elimini explicit."
+        }
+        return "Deschide valorile exacte disponibile"
+    }
+
     private var catalogueList: some View {
         List {
+            if filterChipsScrollWithCatalogue, catalogue.snapshot != nil {
+                Section {
+                    catalogueFilterChips
+                        .padding(.horizontal, 4)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                }
+            }
             statusSection
             if let snapshot = catalogue.snapshot {
                 resultsSection(snapshot)
@@ -336,24 +493,6 @@ private struct InterMEDHome: View {
         }
     }
 
-    private var filterButtonTitle: String {
-        let count = catalogue.searchFilters.activeCount
-        return count == 0 ? "Filtre" : "Filtre (\(count))"
-    }
-
-    private var filterButtonAccessibilityLabel: String {
-        let count = catalogue.searchFilters.activeCount
-        return count == 0 ? "Deschide filtrele catalogului" : "Deschide filtrele catalogului, \(count) active"
-    }
-
-    private var activeFilterSummary: String {
-        CatalogueFilterDimension.allCases.compactMap { dimension in
-            catalogue.searchFilters.value(for: dimension).map {
-                filterDimensionTitle(dimension) + ": " + $0
-            }
-        }.joined(separator: " · ")
-    }
-
     private func missingFilterSummary(in snapshot: NativeCatalogueSnapshot) -> String? {
         let missing = catalogue.searchFilters.missingSelections(in: snapshot.filterFacets)
         guard !missing.isEmpty else { return nil }
@@ -374,23 +513,12 @@ private struct InterMEDHome: View {
 
     private var statusSection: some View {
         Section {
-            Label("Versiune de dezvoltare. Nu pentru uz clinic.", systemImage: "info.circle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             if let snapshot = catalogue.snapshot {
-                LabeledContent("Catalog", value: snapshot.version)
-                if snapshot.isDemo {
-                    Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
+                if let approved = snapshot.approved, approved.recoveredPrevious {
+                    Label("Se folosește ultima versiune disponibilă.", systemImage: "clock.arrow.circlepath")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                } else if let approved = snapshot.approved {
-                    Label("Catalog local verificat", systemImage: "internaldrive")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    if approved.recoveredPrevious {
-                        Label("Se folosește ultima versiune disponibilă.", systemImage: "clock.arrow.circlepath")
-                            .font(.footnote)
-                    }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let missing = missingFilterSummary(in: snapshot) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -402,7 +530,25 @@ private struct InterMEDHome: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                DisclosureGroup {
+                    LabeledContent("Catalog", value: snapshot.version)
+                    if snapshot.isDemo {
+                        Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if snapshot.approved != nil {
+                        Label("Catalog local verificat", systemImage: "internaldrive")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } label: {
+                    Text("Stare catalog")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("catalogue-status-disclosure")
             }
         }
     }
@@ -457,6 +603,12 @@ private struct InterMEDHome: View {
                              : "Niciun produs nu corespunde căutării și filtrelor selectate.")
                             .accessibilityIdentifier("catalogue-filtered-empty")
                     } actions: {
+                        if !queryIsEmpty {
+                            Button("Modifică căutarea") {
+                                catalogueSearchFocused = true
+                            }
+                            .accessibilityIdentifier("edit-catalogue-query-empty")
+                        }
                         Button("Șterge filtrele") {
                             catalogue.clearSearchFilters(query: query)
                         }
@@ -506,71 +658,108 @@ private struct InterMEDHome: View {
 
     private func rowReferences(for medicines: [NativeMedicine]) -> [CatalogueProductIdentity: CatalogueRowReferences.Label] {
         let labels = CatalogueRowReferences.labels(medicines.map { medicine in
-            .init(productID: medicine.id,
-                  visibleText: [medicine.name, medicine.rowDescription ?? "",
-                                medicine.fieldState["pack"]?.value ?? "", medicine.cim ?? ""],
-                  sourceReference: medicine.sourceRecord)
+            let substanceAndForm = [nonEmpty(medicine.ingredient), nonEmpty(medicine.form)].compactMap { $0 }
+                .joined(separator: " · ")
+            return .init(productID: medicine.id,
+                         visibleText: [medicineRowTitle(medicine), substanceAndForm,
+                                       rowRequiredFieldText("Ambalaj", state: medicine.fieldState["pack"]),
+                                       rowCIMFieldText(state: medicine.fieldState["cim"], fallbackValue: medicine.cim)],
+                         sourceReference: medicine.sourceRecord)
         })
         return Dictionary(uniqueKeysWithValues: zip(medicines.map(\.rowIdentity), labels))
     }
 
     private func medicineRow(_ medicine: NativeMedicine, reference: CatalogueRowReferences.Label?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: medicine.name)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: medicineRowTitle(medicine))
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let ingredient = nonEmpty(medicine.ingredient) {
-                Text(verbatim: ingredient)
+            let substanceAndForm = [nonEmpty(medicine.ingredient), nonEmpty(medicine.form)].compactMap { $0 }
+            if !substanceAndForm.isEmpty {
+                Text(verbatim: substanceAndForm.joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let strength = nonEmpty(medicine.strength) {
-                presentationRowValue("Concentrație", value: strength)
-            }
-            if let form = nonEmpty(medicine.form) {
-                presentationRowValue("Formă farmaceutică", value: form)
-            }
-            if let pack = medicine.fieldState["pack"]?.value {
-                Text(verbatim: pack)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let cim = medicine.cim {
-                Text("CIM: \(cim)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(verbatim: rowRequiredFieldText("Ambalaj", state: medicine.fieldState["pack"]))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: rowCIMFieldText(state: medicine.fieldState["cim"], fallbackValue: medicine.cim))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
             if let source = reference?.source {
                 Text("Referință sursă: \(source)")
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let exact = reference?.exact {
                 Text("ID produs: \(exact)")
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(medicineRowAccessibilityLabel(medicine, reference: reference))
     }
 
-    private func presentationRowValue(_ title: LocalizedStringKey, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Text(verbatim: value)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
+    private func medicineRowTitle(_ medicine: NativeMedicine) -> String {
+        guard let strength = nonEmpty(medicine.strength),
+              !sourceTextContainsEquivalentStrength(medicine.name, strength: strength) else {
+            return medicine.name
         }
+        return medicine.name + " · " + strength
+    }
+
+    private func sourceTextContainsEquivalentStrength(_ source: String, strength: String) -> Bool {
+        func compactAlphanumeric(_ value: String) -> String {
+            String(CatalogueSearchIndex.normalize(value).unicodeScalars.filter { scalar in
+                CharacterSet.alphanumerics.contains(scalar)
+            })
+        }
+        let compactStrength = compactAlphanumeric(strength)
+        return !compactStrength.isEmpty && compactAlphanumeric(source).contains(compactStrength)
+    }
+
+    private func sourceTextContainsExactStrength(_ source: String, strength: String) -> Bool {
+        !strength.isEmpty && source.range(of: strength, options: .literal) != nil
+    }
+
+    private func rowRequiredFieldText(_ label: String, state: CatalogueDisplayField?, fallbackValue: String? = nil) -> String {
+        if let value = state?.value ?? fallbackValue, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return value
+        }
+        if case .unknown? = state { return "\(label) necunoscut conform sursei" }
+        return "\(label) indisponibil în catalogul local"
+    }
+
+    private func rowCIMFieldText(state: CatalogueDisplayField?, fallbackValue: String?) -> String {
+        if let value = state?.value ?? fallbackValue, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "CIM: " + value
+        }
+        if case .unknown? = state { return "CIM necunoscut conform sursei" }
+        return "CIM indisponibil în catalogul local"
+    }
+
+    private func medicineRowAccessibilityLabel(_ medicine: NativeMedicine,
+                                               reference: CatalogueRowReferences.Label?) -> String {
+        var parts = [medicine.name]
+        if let strength = nonEmpty(medicine.strength),
+           !sourceTextContainsExactStrength(medicine.name, strength: strength) {
+            parts.append("Concentrație: \(strength)")
+        }
+        if let ingredient = nonEmpty(medicine.ingredient) { parts.append("DCI: \(ingredient)") }
+        if let form = nonEmpty(medicine.form) { parts.append("Formă farmaceutică: \(form)") }
+        parts.append(rowRequiredFieldText("Ambalaj", state: medicine.fieldState["pack"]))
+        parts.append(rowCIMFieldText(state: medicine.fieldState["cim"], fallbackValue: medicine.cim))
+        if let source = reference?.source { parts.append("Referință sursă: \(source)") }
+        if let exact = reference?.exact { parts.append("ID produs: \(exact)") }
+        return parts.joined(separator: ", ")
     }
 
     private func unavailableCatalogueDetail(hasSnapshot: Bool) -> some View {
@@ -1523,95 +1712,135 @@ private struct InterMEDHome: View {
 }
 
 
-private struct CatalogueFilterSheet: View {
-    let facets: CatalogueFilterFacets
-    @Binding var filters: CatalogueSearchFilters
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Text("Valorile provin exact din catalogul activ. Câmpurile lipsă rămân indisponibile și nu sunt înlocuite.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Section("Dimensiuni de filtrare") {
-                    ForEach(CatalogueFilterDimension.allCases, id: \.self) { dimension in
-                        NavigationLink {
-                            CatalogueFilterPicker(facets: facets, dimension: dimension, filters: $filters)
-                        } label: {
-                            filterOverviewRow(for: dimension)
-                        }
-                        .accessibilityIdentifier("catalogue-filter-open-\(dimension.rawValue)")
-                        .accessibilityValue(filters.value(for: dimension) ?? "Nicio valoare selectată")
-                    }
-                }
-                if !filters.isEmpty {
-                    Section {
-                        Button("Șterge toate filtrele") {
-                            filters = CatalogueSearchFilters()
-                        }
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier("clear-catalogue-filters-sheet")
-                    }
-                }
-            }
-            .navigationTitle("Filtre catalog")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Gata") { dismiss() }
-                        .accessibilityIdentifier("close-catalogue-filters")
-                }
-            }
-        }
-    }
-
-    private func filterOverviewRow(for dimension: CatalogueFilterDimension) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(catalogueFilterDimensionTitle(dimension))
-            Text(verbatim: filters.value(for: dimension) ?? "Nicio valoare selectată")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 44)
-    }
-}
-
-private struct CatalogueFilterPicker: View {
+private struct CatalogueFilterDimensionSheet: View {
     private struct Choice: Identifiable {
         let value: String
         var id: [UInt8] { Array(value.utf8) }
     }
 
-    let facets: CatalogueFilterFacets
+    private struct FacetRequest: Hashable {
+        let generation: String
+        let dimension: String
+        let query: String
+        let activeSubstance: String?
+        let strength: String?
+        let form: String?
+    }
+
+    let snapshot: NativeCatalogueSnapshot
     let dimension: CatalogueFilterDimension
-    @Binding var filters: CatalogueSearchFilters
     @Environment(\.dismiss) private var dismiss
+    let query: String
+    @Binding var filters: CatalogueSearchFilters
     @State private var choiceQuery = ""
+    @State private var availableValues: [String]?
+    @State private var availableValuesRequest: FacetRequest?
+
+    private var facetRequest: FacetRequest {
+        FacetRequest(generation: snapshot.version,
+                     dimension: dimension.rawValue,
+                     query: CatalogueSearchIndex.normalize(query),
+                     activeSubstance: filters.activeSubstance,
+                     strength: filters.strength,
+                     form: filters.form)
+    }
+
+    private var currentAvailableValues: [String]? {
+        guard availableValuesRequest == facetRequest else { return nil }
+        return availableValues
+    }
 
     var body: some View {
-        List {
-            let allValues = facets.values(for: dimension)
-            let visibleValues = facets.values(for: dimension, matching: choiceQuery)
-            if allValues.isEmpty {
-                Text("Nicio valoare disponibilă în catalog.")
-                    .foregroundStyle(.secondary)
-            } else if visibleValues.isEmpty {
-                Text("Nicio valoare nu corespunde căutării.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(visibleValues.map(Choice.init(value:))) { choice in
-                    filterChoiceRow(choice.value)
+        NavigationStack {
+            List {
+                Section {
+                    Text("Valorile provin exact din catalogul activ pentru căutarea și celelalte filtre curente. Câmpurile lipsă nu sunt înlocuite.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let warning = selectedValueWarning {
+                    Section {
+                        Label(warning, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("catalogue-filter-selected-warning")
+                    }
+                }
+                Section {
+                    if currentAvailableValues == nil {
+                        ProgressView("Se calculează valorile exacte")
+                    } else if visibleChoices.isEmpty {
+                        Text(emptyChoicesText)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ForEach(visibleChoices) { choice in
+                            filterChoiceRow(choice.value)
+                        }
+                    }
                 }
             }
+            .navigationTitle(catalogueFilterDimensionTitle(dimension))
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $choiceQuery, prompt: "Caută valori de filtru")
+            .task(id: facetRequest) {
+                let request = facetRequest
+                let snapshot = snapshot
+                let dimension = dimension
+                let query = query
+                let filters = filters
+                let computation = Task.detached(priority: .userInitiated) {
+                    snapshot.availableFilterValues(for: dimension, query: query, filters: filters) ?? []
+                }
+                let values = await withTaskCancellationHandler {
+                    await computation.value
+                } onCancel: {
+                    computation.cancel()
+                }
+                guard !Task.isCancelled else { return }
+                availableValues = values
+                availableValuesRequest = request
+            }
         }
-        .navigationTitle(catalogueFilterDimensionTitle(dimension))
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $choiceQuery, prompt: "Caută valori de filtru")
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var selectedValueWarning: String? {
+        guard let selected = filters.value(for: dimension), let availableValues = currentAvailableValues else { return nil }
+        let catalogueValues = snapshot.filterFacets.values(for: dimension)
+        if !catalogueValues.contains(where: { catalogueLiteralTextEquals($0, selected) }) {
+            return "Valoarea selectată nu există în catalogul curent. Rămâne activă până o elimini explicit."
+        }
+        if !availableValues.contains(where: { catalogueLiteralTextEquals($0, selected) }) {
+            return "Valoarea selectată nu are potriviri pentru căutarea și celelalte filtre. Rămâne activă până o elimini explicit."
+        }
+        return nil
+    }
+
+    private var visibleChoices: [Choice] {
+        guard let availableValues = currentAvailableValues else { return [] }
+        var values = availableValues.filter(matchesChoiceQuery)
+        if let selected = filters.value(for: dimension),
+           !values.contains(where: { catalogueLiteralTextEquals($0, selected) }) {
+            values.insert(selected, at: 0)
+        }
+        return values.map(Choice.init(value:))
+    }
+
+    private var emptyChoicesText: String {
+        if currentAvailableValues?.isEmpty == true {
+            return "Nicio valoare disponibilă pentru căutarea și celelalte filtre curente."
+        }
+        return "Nicio valoare nu corespunde căutării din această listă."
+    }
+
+    private func matchesChoiceQuery(_ value: String) -> Bool {
+        let normalizedQuery = CatalogueSearchIndex.normalize(choiceQuery)
+        return normalizedQuery.isEmpty
+            || CatalogueSearchIndex.normalize(value).range(of: normalizedQuery, options: .literal) != nil
     }
 
     private func filterChoiceRow(_ value: String) -> some View {
@@ -1623,10 +1852,17 @@ private struct CatalogueFilterPicker: View {
             dismiss()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(verbatim: value)
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: value)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if selected, selectedValueWarning != nil {
+                        Text("Selectat; atenție la disponibilitate")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
                 Spacer(minLength: 0)
                 if selected {
                     Image(systemName: "checkmark")
