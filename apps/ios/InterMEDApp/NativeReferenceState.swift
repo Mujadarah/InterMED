@@ -2,6 +2,48 @@ import Foundation
 import InterMEDCore
 import Observation
 
+#if DEBUG && targetEnvironment(simulator)
+private final class FixtureControlTarget: @unchecked Sendable {
+    let handler: @Sendable @MainActor () -> Void
+
+    init(handler: @escaping @Sendable @MainActor () -> Void) {
+        self.handler = handler
+    }
+}
+
+private let fixtureControlCallback: CFNotificationCallback = { _, observer, _, _, _ in
+    guard let observer else { return }
+    let target = Unmanaged<FixtureControlTarget>.fromOpaque(observer).takeUnretainedValue()
+    Task { @MainActor in target.handler() }
+}
+
+private final class FixtureControlRegistry: @unchecked Sendable {
+    static let shared = FixtureControlRegistry()
+    private let lock = NSLock()
+    private var targets: [String: FixtureControlTarget] = [:]
+
+    func register(controlID: String, action: String, handler: @escaping @Sendable @MainActor () -> Void) {
+        let name = "org.intermed.reference.development.test-control.\(controlID).\(action)"
+        lock.lock()
+        if targets[name] != nil {
+            lock.unlock()
+            return
+        }
+        let target = FixtureControlTarget(handler: handler)
+        targets[name] = target
+        lock.unlock()
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(target).toOpaque(),
+            fixtureControlCallback,
+            name as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+}
+#endif
+
 @MainActor
 @Observable
 final class NativeReferenceState {
@@ -30,6 +72,9 @@ final class NativeReferenceState {
     #if DEBUG && targetEnvironment(simulator)
     private var sessionLifecycleFixtureActive = false
     private var damageFixtureSlotOnRefresh: URL?
+    private var controlledCatalogueExpiryDeadline: Date?
+    private var controlledDirectLinkDeadline: Date?
+    var directLinkDeadlineOverride: Date? { controlledDirectLinkDeadline }
     #endif
     private(set) var hasPrivateSession = false
     private(set) var sentCatalogueCodeAddress: String?
@@ -75,16 +120,39 @@ final class NativeReferenceState {
             let slot = directory.appendingPathComponent("catalogue-v1-a.json")
             if mode == "cold-damage" { try? Data("corrupt".utf8).write(to: slot, options: .atomic) }
             if mode == "warm-damage" { damageFixtureSlotOnRefresh = slot }
-            let validUntil = mode == "expiring" ? Date().addingTimeInterval(18) : .distantFuture
+            let controlID = environment["INTERMED_TEST_CONTROL_ID"]
+            let controlledExpiry = controlID != nil
+            let validUntil = mode == "expiring"
+                ? (controlledExpiry ? RecoveryFixtureTestControl.controlledCatalogueAccessDeadline : Date().addingTimeInterval(18))
+                : .distantFuture
             runtime = try? NativeCatalogueRuntime.recoveryFixture(
                 directory: directory,
                 failFirstDownload: mode != "online" && mode != "expiring",
                 validUntil: validUntil,
                 includeDirectLinkProduct: environment["INTERMED_TEST_DIRECT_LINK_FIXTURE"] == "1",
-                includeExpiringSharedDirectLinkPeer: environment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] == "1"
+                includeExpiringSharedDirectLinkPeer: environment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] == "1",
+                includeRefreshGeneration: environment["INTERMED_TEST_RECOVERY_REFRESH_GENERATION"] == "1"
             )
             usesRecoveryFixture = true
             hasPrivateSession = true
+            if let controlID {
+                if mode == "expiring" {
+                    FixtureControlRegistry.shared.register(controlID: controlID, action: "catalogue-expiry") { [weak self] in
+                        guard let self else { return }
+                        let realDeadline = Date().addingTimeInterval(2)
+                        controlledCatalogueExpiryDeadline = realDeadline
+                        RecoveryFixtureTestControl.expireCatalogueAccess(at: realDeadline)
+                    }
+                }
+                if environment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] == "1" {
+                    FixtureControlRegistry.shared.register(controlID: controlID, action: "direct-link-peer-expiry") { [weak self] in
+                        guard let self else { return }
+                        let realDeadline = Date().addingTimeInterval(2)
+                        controlledDirectLinkDeadline = realDeadline
+                        RecoveryFixtureTestControl.expireSharedDirectLinkPeer(at: realDeadline)
+                    }
+                }
+            }
             return
         }
         #endif
@@ -304,7 +372,15 @@ final class NativeReferenceState {
         return approved
     }
 
-    var catalogueDeadline: Date? { officialSnapshot?.approved?.validUntil }
+    var catalogueDeadline: Date? {
+        let actualDeadline = officialSnapshot?.approved?.validUntil
+        #if DEBUG && targetEnvironment(simulator)
+        guard let controlledCatalogueExpiryDeadline else { return actualDeadline }
+        return min(actualDeadline ?? .distantFuture, controlledCatalogueExpiryDeadline)
+        #else
+        return actualDeadline
+        #endif
+    }
 
     private var privateSessionIsActive: Bool {
         get async {

@@ -679,11 +679,17 @@ private struct InterMEDHome: View {
 
     private func nextDirectLinkDeadline(for medicine: NativeMedicine) -> Date? {
         let now = Date()
-        return medicine.regulatoryDocuments.flatMap { document -> [Date] in
+        var deadlines = medicine.regulatoryDocuments.flatMap { document -> [Date] in
             guard case .verifiedAuthorized(_, _, _, let approvalExpiresAt, let freshnessExpiresAt) =
                     document.directLinkResolution else { return [] }
             return [approvalExpiresAt, freshnessExpiresAt].filter { $0 > now }
-        }.min()
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if let override = catalogue.directLinkDeadlineOverride, override > now {
+            deadlines.append(override)
+        }
+        #endif
+        return deadlines.min()
     }
 
     private func officialDocumentsSection(_ medicine: NativeMedicine) -> some View {
