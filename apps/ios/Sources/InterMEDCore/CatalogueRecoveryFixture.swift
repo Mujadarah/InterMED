@@ -19,6 +19,20 @@ private final class RecoveryFixtureClock: @unchecked Sendable {
         transition = (realDeadline, controlledDeadline.timeIntervalSince(realDeadline))
         lock.unlock()
     }
+
+    /// Converts a controlled-clock deadline to the wall-clock instant when the
+    /// fixture clock reaches or jumps past it. Missing source deadlines stay absent at call sites.
+    func wallClockDeadline(for sourceDeadline: Date) -> Date {
+        guard sourceDeadline != .distantFuture else { return .distantFuture }
+        lock.lock()
+        let activeTransition = transition
+        lock.unlock()
+        guard let activeTransition else { return sourceDeadline }
+        let controlledDeadline = activeTransition.realDeadline.addingTimeInterval(activeTransition.offset)
+        if sourceDeadline < activeTransition.realDeadline { return sourceDeadline }
+        if sourceDeadline <= controlledDeadline { return activeTransition.realDeadline }
+        return activeTransition.realDeadline.addingTimeInterval(sourceDeadline.timeIntervalSince(controlledDeadline))
+    }
 }
 
 private enum RecoveryFixtureDeadline {
@@ -33,6 +47,10 @@ private enum RecoveryFixtureDeadline {
 /// injected clock; production catalogue clocks and schedulers are unchanged.
 public enum RecoveryFixtureTestControl {
     public static var controlledCatalogueAccessDeadline: Date { RecoveryFixtureDeadline.catalogueAccess }
+
+    public static func wallClockDeadline(for sourceDeadline: Date) -> Date {
+        RecoveryFixtureClock.shared.wallClockDeadline(for: sourceDeadline)
+    }
 
     public static func expireSharedDirectLinkPeer(at realDeadline: Date) {
         RecoveryFixtureClock.shared.align(controlledDeadline: RecoveryFixtureDeadline.sharedPeerApproval,

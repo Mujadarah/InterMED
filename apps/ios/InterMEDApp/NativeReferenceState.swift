@@ -72,9 +72,7 @@ final class NativeReferenceState {
     #if DEBUG && targetEnvironment(simulator)
     private var sessionLifecycleFixtureActive = false
     private var damageFixtureSlotOnRefresh: URL?
-    private var controlledCatalogueExpiryDeadline: Date?
-    private var controlledDirectLinkDeadline: Date?
-    var directLinkDeadlineOverride: Date? { controlledDirectLinkDeadline }
+    private(set) var controlledFixtureClockRevision = 0
     #endif
     private(set) var hasPrivateSession = false
     private(set) var sentCatalogueCodeAddress: String?
@@ -140,16 +138,16 @@ final class NativeReferenceState {
                     FixtureControlRegistry.shared.register(controlID: controlID, action: "catalogue-expiry") { [weak self] in
                         guard let self else { return }
                         let realDeadline = Date().addingTimeInterval(2)
-                        controlledCatalogueExpiryDeadline = realDeadline
                         RecoveryFixtureTestControl.expireCatalogueAccess(at: realDeadline)
+                        controlledFixtureClockRevision += 1
                     }
                 }
                 if environment["INTERMED_TEST_SHARED_DIRECT_LINK_EXPIRY"] == "1" {
                     FixtureControlRegistry.shared.register(controlID: controlID, action: "direct-link-peer-expiry") { [weak self] in
                         guard let self else { return }
                         let realDeadline = Date().addingTimeInterval(2)
-                        controlledDirectLinkDeadline = realDeadline
                         RecoveryFixtureTestControl.expireSharedDirectLinkPeer(at: realDeadline)
+                        controlledFixtureClockRevision += 1
                     }
                 }
             }
@@ -375,8 +373,9 @@ final class NativeReferenceState {
     var catalogueDeadline: Date? {
         let actualDeadline = officialSnapshot?.approved?.validUntil
         #if DEBUG && targetEnvironment(simulator)
-        guard let controlledCatalogueExpiryDeadline else { return actualDeadline }
-        return min(actualDeadline ?? .distantFuture, controlledCatalogueExpiryDeadline)
+        _ = controlledFixtureClockRevision
+        guard let actualDeadline else { return nil }
+        return RecoveryFixtureTestControl.wallClockDeadline(for: actualDeadline)
         #else
         return actualDeadline
         #endif

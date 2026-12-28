@@ -682,14 +682,13 @@ private struct InterMEDHome: View {
         var deadlines = medicine.regulatoryDocuments.flatMap { document -> [Date] in
             guard case .verifiedAuthorized(_, _, _, let approvalExpiresAt, let freshnessExpiresAt) =
                     document.directLinkResolution else { return [] }
-            return [approvalExpiresAt, freshnessExpiresAt].filter { $0 > now }
+            return [approvalExpiresAt, freshnessExpiresAt]
         }
         #if DEBUG && targetEnvironment(simulator)
-        if let override = catalogue.directLinkDeadlineOverride, override > now {
-            deadlines.append(override)
-        }
+        _ = catalogue.controlledFixtureClockRevision
+        deadlines = deadlines.map { RecoveryFixtureTestControl.wallClockDeadline(for: $0) }
         #endif
-        return deadlines.min()
+        return deadlines.filter { $0 > now }.min()
     }
 
     private func officialDocumentsSection(_ medicine: NativeMedicine) -> some View {
