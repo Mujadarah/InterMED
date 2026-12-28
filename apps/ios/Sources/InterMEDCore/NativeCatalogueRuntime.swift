@@ -34,8 +34,12 @@ public struct NativeApprovedCatalogue: Sendable {
         self.display = display
     }
 
+    public var isCurrentlyValid: Bool {
+        clock() < validUntil
+    }
+
     public var filterFacets: CatalogueFilterFacets {
-        guard clock() < validUntil else { return CatalogueFilterFacets() }
+        guard isCurrentlyValid else { return CatalogueFilterFacets() }
         return display.catalogueIndex.filterFacets
     }
 
@@ -46,6 +50,12 @@ public struct NativeApprovedCatalogue: Sendable {
     public func search(_ query: String, filters: CatalogueSearchFilters) -> CatalogueSearchResults {
         guard clock() < validUntil else { return CatalogueSearchResults(matches: [], total: 0) }
         return display.catalogueIndex.search(query, filters: filters)
+    }
+
+    public func availableFilterValues(for dimension: CatalogueFilterDimension, query: String,
+                                      filters: CatalogueSearchFilters) -> [String] {
+        guard clock() < validUntil else { return [] }
+        return display.catalogueIndex.availableFilterValues(for: dimension, query: query, filters: filters)
     }
 
     public func favoriteAvailability(_ id: String) -> NativeFavoriteAvailability {

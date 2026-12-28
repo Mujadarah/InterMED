@@ -40,6 +40,15 @@ final class CataloguePresentationBenchmarkTests: XCTestCase {
         }
         let controlSamples = measure("amoxicilina")
         let structuredSamples = measure("amoxicilina 500mg comprimate")
+        let structuredQuery = "amoxicilina 500mg comprimate"
+        var facetSamples: [Double] = []
+        for _ in 0..<9 {
+            let started = clock.now
+            let values = index.availableFilterValues(for: .strength, query: structuredQuery, filters: CatalogueSearchFilters())
+            let duration = started.duration(to: clock.now).components
+            facetSamples.append(Double(duration.seconds) + Double(duration.attoseconds) / 1e18)
+            XCTAssertEqual(values, ["500 mg"])
+        }
         let queriedResident = Self.residentBytes()
         func summary(_ samples: [Double]) -> String {
             let formatted = samples.map { String(format: "%.4f", $0) }.joined(separator: ", ")
@@ -48,6 +57,7 @@ final class CataloguePresentationBenchmarkTests: XCTestCase {
         }
         print("PRESENTATION_SEARCH_CONTROL products=\(count) \(summary(controlSamples))")
         print("PRESENTATION_SEARCH_BENCHMARK products=\(count) \(summary(structuredSamples))")
+        print("PRESENTATION_FACET_BENCHMARK products=\(count) \(summary(facetSamples))")
         print("PRESENTATION_SEARCH_MEMORY products=\(count) empty_bytes=\(emptyResident ?? 0) indexed_bytes=\(indexedResident ?? 0) queried_bytes=\(queriedResident ?? 0)")
     }
 

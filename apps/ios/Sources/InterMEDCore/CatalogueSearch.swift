@@ -15,8 +15,10 @@ public struct CatalogueProductIdentity: Hashable, Sendable {
     }
 }
 
-public enum CatalogueFilterDimension: String, CaseIterable, Equatable, Sendable {
+public enum CatalogueFilterDimension: String, CaseIterable, Equatable, Identifiable, Sendable {
     case activeSubstance, strength, form
+
+    public var id: String { rawValue }
 }
 
 public struct CatalogueFilterFacets: Equatable, Sendable {
@@ -88,6 +90,12 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
     public private(set) var strength: String?
     public private(set) var form: String?
 
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        byteEqual(lhs.activeSubstance, rhs.activeSubstance)
+            && byteEqual(lhs.strength, rhs.strength)
+            && byteEqual(lhs.form, rhs.form)
+    }
+
     public init(activeSubstance: String? = nil, strength: String? = nil, form: String? = nil) {
         self.activeSubstance = Self.usable(activeSubstance)
         self.strength = Self.usable(strength)
@@ -120,6 +128,14 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
         }
     }
 
+    private static func byteEqual(_ lhs: String?, _ rhs: String?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil): return true
+        case let (left?, right?): return left.utf8.elementsEqual(right.utf8)
+        default: return false
+        }
+    }
+
     private static func usable(_ value: String?) -> String? {
         guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return value
@@ -129,6 +145,92 @@ public struct CatalogueSearchFilters: Equatable, Sendable {
 enum CatalogueLiteralText {
     static func equals(_ lhs: String, _ rhs: String) -> Bool {
         lhs.utf8.elementsEqual(rhs.utf8)
+    }
+}
+
+/// Decides only whether a byte-identical strength already appears as a complete
+/// terminal strength in the source name. Anything uncertain remains visible separately.
+public enum CatalogueStrengthPresentation {
+    public static func shouldDisplayStrengthSeparately(sourceName: String, exactStrength: String) -> Bool {
+        guard !exactStrength.isEmpty else { return false }
+        return !containsByteExactTerminalStrength(sourceName: sourceName, exactStrength: exactStrength)
+    }
+
+    private static func containsByteExactTerminalStrength(sourceName: String, exactStrength: String) -> Bool {
+        let source = Array(sourceName.utf8)
+        let strength = Array(exactStrength.utf8)
+        guard hasSimpleIntegerUnitShape(strength), source.count >= strength.count else { return false }
+        for start in 0...(source.count - strength.count) {
+            let end = start + strength.count
+            guard source[start..<end].elementsEqual(strength),
+                  hasSafeLeadingBoundary(source, before: start),
+                  hasOnlyTerminalPadding(source, from: end),
+                  hasNoAmbiguousStrengthContext(source, before: start) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private static func hasSafeLeadingBoundary(_ bytes: [UInt8], before index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let byte = bytes[index - 1]
+        return isASCIIWhitespace(byte)
+            || byte == UInt8(ascii: "(") || byte == UInt8(ascii: "[") || byte == UInt8(ascii: "{")
+    }
+
+    private static func hasSimpleIntegerUnitShape(_ strength: [UInt8]) -> Bool {
+        var index = 0
+        guard index < strength.count, isASCIIDigit(strength[index]) else { return false }
+        while index < strength.count, isASCIIDigit(strength[index]) { index += 1 }
+        guard index < strength.count, strength[index] == UInt8(ascii: " ") else { return false }
+        index += 1
+        guard index < strength.count else { return false }
+        while index < strength.count {
+            guard isASCIIAlphabetic(strength[index]) else { return false }
+            index += 1
+        }
+        return true
+    }
+
+    private static func hasNoAmbiguousStrengthContext(_ bytes: [UInt8], before end: Int) -> Bool {
+        for byte in bytes[..<end] {
+            if isASCIIDigit(byte) || isCombinationSeparator(byte) { return false }
+        }
+        return true
+    }
+
+    private static func hasOnlyTerminalPadding(_ bytes: [UInt8], from start: Int) -> Bool {
+        var index = start
+        while index < bytes.count {
+            let byte = bytes[index]
+            guard isASCIIWhitespace(byte) || isTerminalPunctuation(byte) else { return false }
+            index += 1
+        }
+        return true
+    }
+
+    private static func isASCIIWhitespace(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "\t") || byte == UInt8(ascii: "\n")
+            || byte == UInt8(ascii: "\r") || byte == UInt8(ascii: " ")
+    }
+
+    private static func isASCIIDigit(_ byte: UInt8) -> Bool {
+        byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9")
+    }
+
+    private static func isASCIIAlphabetic(_ byte: UInt8) -> Bool {
+        (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
+            || (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
+    }
+
+    private static func isCombinationSeparator(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: "+") || byte == UInt8(ascii: "/") || byte == UInt8(ascii: "-")
+            || byte == UInt8(ascii: ",") || byte == UInt8(ascii: ";") || byte == UInt8(ascii: ":")
+    }
+
+    private static func isTerminalPunctuation(_ byte: UInt8) -> Bool {
+        byte == UInt8(ascii: ".") || byte == UInt8(ascii: ")")
+            || byte == UInt8(ascii: "]") || byte == UInt8(ascii: "}")
     }
 }
 
@@ -776,12 +878,7 @@ public struct CatalogueSearchIndex: Sendable {
         formTokensByEntry = sortedEntries.map(\.formTokens)
     }
 
-    /// Keep a bounded visible list while counting every matching candidate.
-    public func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters(),
-                       limit: Int = 50) -> CatalogueSearchResults {
-        let query = Self.normalize(query)
-        guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
-        let limit = min(50, max(0, limit))
+    private static func makeStructuredQuery(for query: String) -> StructuredQuery {
         let lexicalAnalysis = Self.lexicalTokenAnalysis(query)
         let structuredTokens = lexicalAnalysis.tokens
         let letterAttachedNumberIndexes = lexicalAnalysis.letterAttachedNumberIndexes
@@ -799,28 +896,95 @@ public struct CatalogueSearchIndex: Sendable {
         }
         let requiresStrength = hasRecognizedStrength || !unsupportedStrengthNumberIndexes.isEmpty
         let formTokenIndexes = Self.formTokenIndexes(tokens: structuredTokens)
-        let formConstrainedTokenIndexes = formTokenIndexes.constrained
-        let formConnectorTokenIndexes = formTokenIndexes.connectors
+        return StructuredQuery(text: query, tokens: structuredTokens,
+                               requiresStrength: requiresStrength,
+                               letterAttachedNumberIndexes: letterAttachedNumberIndexes,
+                               hasRecognizedStrength: hasRecognizedStrength,
+                               unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
+                               formConstrainedTokenIndexes: formTokenIndexes.constrained,
+                               formConnectorTokenIndexes: formTokenIndexes.connectors)
+    }
+
+    private func matchesStructuredEntry(at index: Int, structuredQuery: StructuredQuery,
+                                        matchContext: StructuredMatchContext) -> Bool {
+        let entry = entries[index]
+        let structured = entry.matchStructured(tokens: structuredQuery.tokens,
+                                               requiresStrength: structuredQuery.requiresStrength,
+                                               strengthTokens: strengthTokensByEntry[index],
+                                               formTokens: formTokensByEntry[index],
+                                               context: matchContext)
+        if structured.matched { return true }
+        guard !structuredQuery.requiresStrength, structuredQuery.formConstrainedTokenIndexes.isEmpty else { return false }
+        return entry.rank(for: structuredQuery.text) != nil
+    }
+
+    /// All entries matching the same query/filter rules as search, without the visible-result cap.
+    private func matchingEntryIndexes(query rawQuery: String, filters: CatalogueSearchFilters) -> [Int] {
+        let query = Self.normalize(rawQuery)
+        guard !query.isEmpty || !filters.isEmpty else {
+            return entries.indices.filter { entries[$0].matches(filters) }
+        }
+        let structuredQuery = Self.makeStructuredQuery(for: query)
+        let usesStructuredQuery = query.split(separator: " ").count > 1
+        let matchContext = StructuredMatchContext(
+            formConstrainedTokenIndexes: structuredQuery.formConstrainedTokenIndexes,
+            formConnectorTokenIndexes: structuredQuery.formConnectorTokenIndexes,
+            letterAttachedNumberIndexes: structuredQuery.letterAttachedNumberIndexes,
+            hasRecognizedStrength: structuredQuery.hasRecognizedStrength,
+            unsupportedStrengthNumberIndexes: structuredQuery.unsupportedStrengthNumberIndexes
+        )
+
+        if !usesStructuredQuery {
+            var legacyIndexes: [Int] = []
+            legacyIndexes.reserveCapacity(entries.count)
+            for (index, entry) in entries.enumerated() {
+                if index.isMultiple(of: 64), Task.isCancelled { return [] }
+                guard entry.matches(filters) else { continue }
+                if query.isEmpty || entry.rank(for: query) != nil { legacyIndexes.append(index) }
+            }
+            if !legacyIndexes.isEmpty || !structuredQuery.requiresStrength { return legacyIndexes }
+        }
+
+        var matches: [Int] = []
+        for (index, entry) in entries.enumerated() {
+            if index.isMultiple(of: 64), Task.isCancelled { return [] }
+            guard entry.matches(filters) else { continue }
+            if matchesStructuredEntry(at: index, structuredQuery: structuredQuery, matchContext: matchContext) {
+                matches.append(index)
+            }
+        }
+        return matches
+    }
+
+    /// Exact facet values available in the full match set for the current query and other dimensions.
+    public func availableFilterValues(for dimension: CatalogueFilterDimension, query: String,
+                                      filters: CatalogueSearchFilters) -> [String] {
+        var scopedFilters = filters
+        scopedFilters.set(nil, for: dimension)
+        let values = matchingEntryIndexes(query: query, filters: scopedFilters).compactMap { index -> String? in
+            switch dimension {
+            case .activeSubstance: return entries[index].activeSubstance
+            case .strength: return entries[index].strength
+            case .form: return entries[index].form
+            }
+        }
+        return Self.sortedUniqueFacetEntries(values).map(\.value)
+    }
+
+    /// Keep a bounded visible list while counting every matching candidate.
+    public func search(_ query: String, filters: CatalogueSearchFilters = CatalogueSearchFilters(),
+                       limit: Int = 50) -> CatalogueSearchResults {
+        let query = Self.normalize(query)
+        guard !query.isEmpty || !filters.isEmpty else { return CatalogueSearchResults(matches: [], total: 0) }
+        let limit = min(50, max(0, limit))
+        let structuredQuery = Self.makeStructuredQuery(for: query)
         guard query.split(separator: " ").count > 1 else {
             // Exact codes and established single-term text hits keep priority;
             // otherwise a compact numeric+unit query is an exact strength query.
             let legacy = searchSingleTerm(query, filters: filters, limit: limit)
-            guard legacy.total == 0, requiresStrength else { return legacy }
-            let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens, requiresStrength: true,
-                                                  letterAttachedNumberIndexes: letterAttachedNumberIndexes,
-                                                  hasRecognizedStrength: hasRecognizedStrength,
-                                                  unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                                  formConstrainedTokenIndexes: formConstrainedTokenIndexes,
-                                                  formConnectorTokenIndexes: formConnectorTokenIndexes)
+            guard legacy.total == 0, structuredQuery.requiresStrength else { return legacy }
             return searchStructured(structuredQuery, filters: filters, limit: limit)
         }
-        let structuredQuery = StructuredQuery(text: query, tokens: structuredTokens,
-                                              requiresStrength: requiresStrength,
-                                              letterAttachedNumberIndexes: letterAttachedNumberIndexes,
-                                              hasRecognizedStrength: hasRecognizedStrength,
-                                              unsupportedStrengthNumberIndexes: unsupportedStrengthNumberIndexes,
-                                              formConstrainedTokenIndexes: formConstrainedTokenIndexes,
-                                              formConnectorTokenIndexes: formConnectorTokenIndexes)
         return searchStructured(structuredQuery, filters: filters, limit: limit)
     }
 

@@ -534,15 +534,29 @@ final class InterMEDUITests: XCTestCase {
         let query = "amoxicilina 500mg comprimate"
         search.typeText(query + "\n")
 
-        let selected = app.buttons["catalogue-product-demo-presentation-pack-10"]
-        for _ in 0..<5 where !selected.isHittable { app.swipeUp() }
-        XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let controlBounds = CGRect(x: 20, y: 200, width: 320, height: 240)
+        let clippedSliver = CGRect(x: 20, y: 430, width: 320, height: 160)
+        let horizontallyOutside = CGRect(x: 340, y: 200, width: 100, height: 100)
+        XCTAssertNil(Self.visibleRowIntersection(rowFrame: clippedSliver, visibleBounds: controlBounds),
+                     "A clipped row without a minimum visible hit area must not be exposed")
+        XCTAssertNil(Self.visibleRowIntersection(rowFrame: horizontallyOutside, visibleBounds: controlBounds),
+                     "A horizontally outside row must not be exposed")
+        XCTAssertNotNil(Self.visibleRowIntersection(rowFrame: CGRect(x: 20, y: 200, width: 320, height: 200),
+                                                    visibleBounds: controlBounds))
+
+        let selected = app.buttons["catalogue-product-demo-presentation-pack-20"]
+        for _ in 0..<5 where !exposesVisibleAreaInContent(selected, app: app) {
+            scrollCatalogueResultsWithinContent(app: app)
+        }
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(exposesVisibleAreaInContent(selected, app: app))
         attachRecoveryScreenshot(app, name: "presentation-search-results-xxxl")
         XCTAssertFalse(app.buttons["catalogue-product-demo-presentation-capsule"].exists)
-        for expected in ["500mg", "COMPR. FILM.", "FICT-CIM-P010"] {
+        for expected in ["500mg", "COMPR. FILM.", "x 20 compr. film.", "FICT-CIM-P020"] {
             XCTAssertTrue(selected.label.contains(expected), selected.label)
         }
-        selected.tap()
+        XCTAssertFalse(selected.label.contains("FICT-CIM-P010"), selected.label)
+        tapVisibleArea(of: selected, app: app)
         XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
         attachRecoveryScreenshot(app, name: "presentation-detail-identity-xxxl")
         let detailStrength = app.descendants(matching: .any)["medication-detail-strength"].firstMatch
@@ -552,6 +566,14 @@ final class InterMEDUITests: XCTestCase {
         for _ in 0..<3 where !detailForm.exists { app.swipeUp() }
         XCTAssertTrue(detailForm.waitForExistence(timeout: 5))
         XCTAssertTrue(detailForm.label.contains("COMPR. FILM."), detailForm.label)
+        let detailCIM = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "FICT-CIM-P020")
+        ).firstMatch
+        for _ in 0..<4 where !detailCIM.exists { app.swipeUp() }
+        XCTAssertTrue(detailCIM.waitForExistence(timeout: 5), "The x20 detail must expose CIM FICT-CIM-P020")
+        XCTAssertFalse(app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS %@", "FICT-CIM-P010")
+        ).firstMatch.exists, "The x10 CIM must not appear in the x20 detail")
 
         let back = app.navigationBars.buttons.matching(
             NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
@@ -560,8 +582,11 @@ final class InterMEDUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, query)
-        for _ in 0..<5 where !selected.isHittable { app.swipeUp() }
-        XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        for _ in 0..<5 where !exposesVisibleAreaInContent(selected, app: app) {
+            scrollCatalogueResultsWithinContent(app: app)
+        }
+        XCTAssertTrue(selected.waitForExistence(timeout: 5))
+        XCTAssertTrue(exposesVisibleAreaInContent(selected, app: app))
     }
 
     @MainActor
@@ -1055,6 +1080,93 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    private func catalogueListFrame(app: XCUIApplication) -> CGRect? {
+        let list = app.collectionViews["catalogue-list"]
+        guard list.exists else { return nil }
+        let frame = list.frame
+        guard !frame.isNull, !frame.isEmpty else { return nil }
+        return frame
+    }
+
+    static func catalogueRowVisibleBounds(listFrame: CGRect, windowFrame: CGRect, navigationBottom: CGFloat?,
+                                          tabTop: CGFloat?, keyboardTop: CGFloat?) -> CGRect? {
+        var top = max(listFrame.minY, windowFrame.minY)
+        var bottom = min(listFrame.maxY, windowFrame.maxY)
+        if let navigationBottom { top = max(top, navigationBottom) }
+        if let tabTop { bottom = min(bottom, tabTop) }
+        if let keyboardTop { bottom = min(bottom, keyboardTop) }
+        let left = max(listFrame.minX, windowFrame.minX)
+        let right = min(listFrame.maxX, windowFrame.maxX)
+        guard right > left, bottom > top else { return nil }
+        return CGRect(x: left, y: top, width: right - left, height: bottom - top)
+    }
+
+    static func visibleRowIntersection(rowFrame: CGRect, visibleBounds: CGRect?) -> CGRect? {
+        guard let visibleBounds else { return nil }
+        let intersection = rowFrame.intersection(visibleBounds)
+        guard !intersection.isNull, !intersection.isEmpty,
+              intersection.width >= 44, intersection.height >= 44 else { return nil }
+        return intersection
+    }
+
+    @MainActor
+    private func catalogueRowVisibleBounds(app: XCUIApplication) -> CGRect? {
+        guard let listFrame = catalogueListFrame(app: app) else { return nil }
+        let windowFrame = app.windows.firstMatch.frame
+        guard !windowFrame.isNull, !windowFrame.isEmpty else { return nil }
+        let navigationBar = app.navigationBars.firstMatch
+        let navigationBottom = navigationBar.exists && !navigationBar.frame.isNull && !navigationBar.frame.isEmpty
+            ? navigationBar.frame.maxY : nil
+        let tabBar = app.tabBars.firstMatch
+        let tabTop = tabBar.exists && !tabBar.frame.isNull && !tabBar.frame.isEmpty
+            ? tabBar.frame.minY : nil
+        let keyboard = app.keyboards.firstMatch
+        let keyboardTop = keyboard.exists && !keyboard.frame.isNull && !keyboard.frame.isEmpty
+            ? keyboard.frame.minY : nil
+        return Self.catalogueRowVisibleBounds(listFrame: listFrame, windowFrame: windowFrame,
+                                              navigationBottom: navigationBottom,
+                                              tabTop: tabTop, keyboardTop: keyboardTop)
+    }
+
+    @MainActor
+    private func catalogueRowVisibleIntersection(_ element: XCUIElement, app: XCUIApplication) -> CGRect? {
+        guard element.exists else { return nil }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else { return nil }
+        return Self.visibleRowIntersection(rowFrame: frame, visibleBounds: catalogueRowVisibleBounds(app: app))
+    }
+
+    @MainActor
+    private func exposesVisibleAreaInContent(_ element: XCUIElement, app: XCUIApplication) -> Bool {
+        catalogueRowVisibleIntersection(element, app: app) != nil
+    }
+
+    @MainActor
+    private func scrollCatalogueResultsWithinContent(app: XCUIApplication, up: Bool = true) {
+        guard let bounds = catalogueRowVisibleBounds(app: app) else {
+            return XCTFail("The identified catalogue list must expose visible bounds before scrolling rows")
+        }
+        let inset = bounds.height * 0.15
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let startY = up ? bounds.maxY - inset : bounds.minY + inset
+        let endY = up ? bounds.minY + inset : bounds.maxY - inset
+        let start = origin.withOffset(CGVector(dx: bounds.midX, dy: startY))
+        let end = origin.withOffset(CGVector(dx: bounds.midX, dy: endY))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.tabBars.buttons["Catalog"].isSelected, "Scrolling the results left Catalog")
+    }
+
+    @MainActor
+    private func tapVisibleArea(of element: XCUIElement, app: XCUIApplication) {
+        XCTAssertTrue(element.exists)
+        guard let intersection = catalogueRowVisibleIntersection(element, app: app) else {
+            return XCTFail("The exact catalogue row must expose a minimum hit area inside the identified list bounds")
+        }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: intersection.midX, dy: intersection.midY)).tap()
+    }
+
+    @MainActor
     private func nudgeContentTowardFullVisibility(_ element: XCUIElement, app: XCUIApplication) {
         guard element.exists else {
             app.swipeUp()
@@ -1078,6 +1190,9 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     private func selectCatalogueFilter(_ app: XCUIApplication, dimension: String, value: String, pickerQuery: String? = nil) {
         let dimensionRow = app.buttons["catalogue-filter-open-" + dimension]
+        for _ in 0..<6 where !dimensionRow.isHittable {
+            scrollCatalogueResultsWithinContent(app: app, up: false)
+        }
         XCTAssertTrue(dimensionRow.wait(for: \.isHittable, toEqual: true, timeout: 5))
         dimensionRow.tap()
         if let pickerQuery {
@@ -1089,7 +1204,24 @@ final class InterMEDUITests: XCTestCase {
         let choice = app.buttons["catalogue-filter-" + dimension + "-" + value]
         XCTAssertTrue(choice.waitForExistence(timeout: 5))
         choice.tap()
+        XCTAssertTrue(app.searchFields["Caută valori de filtru"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(dimensionRow.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertCatalogueFilterSelected(_ app: XCUIApplication, dimension: String, value: String) {
+        let chip = app.buttons["catalogue-filter-open-" + dimension]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertEqual(chip.value as? String, value)
+    }
+
+    @MainActor
+    private func assertCatalogueFiltersCleared(_ app: XCUIApplication) {
+        XCTAssertFalse(app.buttons["clear-catalogue-filters"].exists)
+        for dimension in ["activeSubstance", "strength", "form"] {
+            let chip = app.buttons["catalogue-filter-open-" + dimension]
+            if chip.exists { XCTAssertEqual(chip.value as? String, "Nicio valoare selectată") }
+        }
     }
 
     @MainActor
@@ -1102,17 +1234,11 @@ final class InterMEDUITests: XCTestCase {
 
         openDemoCatalogue(app)
         app.tabBars.buttons["Catalog"].tap()
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "activeSubstance", value: "Șirexină")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină")
 
         app.tabBars.buttons["Stare și setări"].tap()
         let reset = app.buttons["open-local-data-reset"]
@@ -1125,8 +1251,7 @@ final class InterMEDUITests: XCTestCase {
         openDemoCatalogueFromSettings(app)
         app.tabBars.buttons["Catalog"].tap()
 
-        XCTAssertTrue(filtersButton.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFiltersCleared(app)
         XCTAssertFalse(smallProduct.exists)
         XCTAssertFalse(largeProduct.exists)
     }
@@ -1142,17 +1267,11 @@ final class InterMEDUITests: XCTestCase {
 
         openDemoCatalogue(app)
         app.tabBars.buttons["Catalog"].tap()
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "activeSubstance", value: "Șirexină")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină")
 
         app.tabBars.buttons["Stare și setări"].tap()
         let signOut = app.buttons["Deconectează și șterge catalogul local"]
@@ -1162,7 +1281,7 @@ final class InterMEDUITests: XCTestCase {
         let email = app.textFields["E-mailul contului privat"]
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         app.tabBars.buttons["Catalog"].tap()
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFiltersCleared(app)
         XCTAssertFalse(smallProduct.exists)
         XCTAssertFalse(largeProduct.exists)
 
@@ -1178,7 +1297,7 @@ final class InterMEDUITests: XCTestCase {
         app.buttons["Verifică codul"].tap()
         XCTAssertTrue(signOut.waitForExistence(timeout: 5))
         app.tabBars.buttons["Catalog"].tap()
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFiltersCleared(app)
         XCTAssertFalse(smallProduct.exists)
         XCTAssertFalse(largeProduct.exists)
     }
@@ -1199,17 +1318,11 @@ final class InterMEDUITests: XCTestCase {
         search.typeText("sirex")
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
 
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "40 unități fictive")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "40 unități fictive")
         XCTAssertFalse(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
 
@@ -1221,7 +1334,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(app.textFields["E-mailul contului privat"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Catalog"].tap()
 
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFiltersCleared(app)
         XCTAssertFalse(app.staticTexts["Rezultate (1)"].exists)
         XCTAssertFalse(app.staticTexts["Rezultate (2)"].exists)
         XCTAssertFalse(smallProduct.exists)
@@ -1238,9 +1351,6 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_CONTROL_ID"] = controlID
         app.launch()
 
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
         let strengthRow = app.buttons["catalogue-filter-open-strength"]
         let selectedStrength = XCTNSPredicateExpectation(
@@ -1248,10 +1358,13 @@ final class InterMEDUITests: XCTestCase {
             object: strengthRow
         )
         XCTAssertEqual(XCTWaiter.wait(for: [selectedStrength], timeout: 5), .completed)
+        XCTAssertTrue(strengthRow.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        strengthRow.tap()
+        XCTAssertTrue(app.searchFields["Caută valori de filtru"].waitForExistence(timeout: 5))
         postFixtureControl(controlID: controlID, action: "catalogue-expiry")
 
-        XCTAssertTrue(filtersButton.waitForNonExistence(timeout: 15))
-        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(strengthRow.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.searchFields["Caută valori de filtru"].waitForNonExistence(timeout: 5))
         let settings = app.tabBars.buttons["Stare și setări"]
         XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
         settings.tap()
@@ -1277,17 +1390,11 @@ final class InterMEDUITests: XCTestCase {
         search.typeText("sirex")
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
 
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "40 unități fictive")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "40 unități fictive")
         XCTAssertFalse(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
 
@@ -1298,7 +1405,7 @@ final class InterMEDUITests: XCTestCase {
         signOut.tap()
         app.tabBars.buttons["Catalog"].tap()
 
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        assertCatalogueFiltersCleared(app)
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
         XCTAssertTrue(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
@@ -1314,15 +1421,9 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_RECOVERY_REFRESH_GENERATION"] = "1"
         app.launch()
 
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 10))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Concentrație: 10 mg/5 ml"))
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
 
         app.tabBars.buttons["Stare și setări"].tap()
         let initialVersion = app.staticTexts.matching(NSPredicate(format: "label == %@", "Versiune, cache-recovery")).firstMatch
@@ -1337,7 +1438,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         app.tabBars.buttons["Catalog"].tap()
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Concentrație: 10 mg/5 ml"))
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
         XCTAssertTrue(app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}cache-recovery"].exists)
     }
 
@@ -1352,10 +1453,6 @@ final class InterMEDUITests: XCTestCase {
 
         openDemoCatalogue(app)
         app.tabBars.buttons["Catalog"].tap()
-        let filtersButton = app.buttons["open-catalogue-filters"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         let substanceRow = app.buttons["catalogue-filter-open-activeSubstance"]
         let strengthRow = app.buttons["catalogue-filter-open-strength"]
         let formRow = app.buttons["catalogue-filter-open-form"]
@@ -1366,20 +1463,15 @@ final class InterMEDUITests: XCTestCase {
         selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml", pickerQuery: "10 mg/5 ml")
         selectCatalogueFilter(app, dimension: "form", value: "Sirop demonstrativ")
         selectCatalogueFilter(app, dimension: "activeSubstance", value: "Șirexină compusă", pickerQuery: "sirex")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
-        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
 
         let compound = app.buttons["catalogue-product-demo-scale-compound"]
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
         XCTAssertTrue(compound.exists)
         XCTAssertFalse(app.buttons["catalogue-product-demo-scale-000"].exists)
-        let summary = app.staticTexts["catalogue-filter-summary"]
-        XCTAssertTrue(summary.label.contains("DCI: Șirexină compusă"))
-        XCTAssertTrue(summary.label.contains("Concentrație: 10 mg/5 ml"))
-        XCTAssertTrue(summary.label.contains("Formă farmaceutică: Sirop demonstrativ"))
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină compusă")
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
+        assertCatalogueFilterSelected(app, dimension: "form", value: "Sirop demonstrativ")
 
-        filtersButton.tap()
         XCTAssertTrue(strengthRow.wait(for: \.isHittable, toEqual: true, timeout: 5))
         strengthRow.tap()
         let pickerSearch = app.searchFields["Caută valori de filtru"]
@@ -1391,14 +1483,23 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(selectedStrength.isSelected)
         selectedStrength.tap()
         XCTAssertTrue(strengthRow.waitForExistence(timeout: 5))
+        XCTAssertEqual(strengthRow.value as? String, "Nicio valoare selectată")
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină compusă")
+        assertCatalogueFilterSelected(app, dimension: "form", value: "Sirop demonstrativ")
 
-        let clearSheet = app.buttons["clear-catalogue-filters-sheet"]
-        XCTAssertTrue(clearSheet.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        clearSheet.tap()
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
-        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["catalogue-filter-summary"].exists)
+        selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml", pickerQuery: "10 mg/5 ml")
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
+        let clearStrength = app.buttons["catalogue-filter-clear-strength"]
+        XCTAssertTrue(clearStrength.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearStrength.tap()
+        XCTAssertEqual(strengthRow.value as? String, "Nicio valoare selectată")
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină compusă")
+        assertCatalogueFilterSelected(app, dimension: "form", value: "Sirop demonstrativ")
+
+        let clearAll = app.buttons["clear-catalogue-filters"]
+        XCTAssertTrue(clearAll.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearAll.tap()
+        assertCatalogueFiltersCleared(app)
         XCTAssertFalse(compound.exists)
     }
 
@@ -1423,29 +1524,19 @@ final class InterMEDUITests: XCTestCase {
         app.tabBars.buttons["Catalog"].tap()
 
         let search = app.textFields["catalogue-search"]
-        let filtersButton = app.buttons["open-catalogue-filters"]
         let smallProduct = app.buttons["catalogue-product-demo-sirex-20"]
         let largeProduct = app.buttons["catalogue-product-demo-sirex-40"]
         let otherProduct = app.buttons["catalogue-product-demo-fictivol-50"]
-        let closeFilters = app.buttons["close-catalogue-filters"]
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        XCTAssertTrue(filtersButton.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "activeSubstance", value: "Șirexină")
-        XCTAssertTrue(closeFilters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        closeFilters.tap()
-        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Rezultate (2)"].waitForExistence(timeout: 5))
         XCTAssertTrue(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
         XCTAssertFalse(otherProduct.exists)
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("DCI: Șirexină"))
+        assertCatalogueFilterSelected(app, dimension: "activeSubstance", value: "Șirexină")
 
-        filtersButton.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "40 unități fictive")
         selectCatalogueFilter(app, dimension: "form", value: "Capsulă demonstrativă")
-        closeFilters.tap()
-        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
         XCTAssertFalse(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
@@ -1469,8 +1560,8 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(largeProduct.waitForExistence(timeout: 5))
         XCTAssertFalse(smallProduct.exists)
         XCTAssertEqual(search.value as? String, "sirex")
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Concentrație: 40 unități fictive"))
-        XCTAssertTrue(app.staticTexts["catalogue-filter-summary"].label.contains("Formă farmaceutică: Capsulă demonstrativă"))
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "40 unități fictive")
+        assertCatalogueFilterSelected(app, dimension: "form", value: "Capsulă demonstrativă")
 
         app.tabBars.buttons["Favorite"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["favorite-demo-sirex-40"].firstMatch.waitForExistence(timeout: 5))
@@ -1484,10 +1575,13 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(smallProduct.exists)
         XCTAssertTrue(largeProduct.exists)
 
-        filtersButton.tap()
+        let clearSearch = app.buttons["Șterge căutarea"]
+        XCTAssertTrue(clearSearch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearSearch.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "50 unități fictive")
-        closeFilters.tap()
-        XCTAssertTrue(closeFilters.waitForNonExistence(timeout: 5))
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "50 unități fictive")
+        search.tap()
+        search.typeText("sirex\n")
         XCTAssertTrue(app.staticTexts["catalogue-filtered-empty"].waitForExistence(timeout: 5))
         XCTAssertFalse(smallProduct.exists)
         XCTAssertFalse(largeProduct.exists)
@@ -1529,9 +1623,9 @@ final class InterMEDUITests: XCTestCase {
         search.typeText(query + "\n")
 
         let result = app.buttons["catalogue-product-demo-fictivol-50"]
-        for _ in 0..<4 where !result.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !result.isHittable { scrollCatalogueResultsWithinContent(app: app) }
         XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        result.tap()
+        tapVisibleArea(of: result, app: app)
 
         let title = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -1556,52 +1650,49 @@ final class InterMEDUITests: XCTestCase {
         let sibling = app.buttons["catalogue-product-demo-sirex-20"]
         let selected = app.buttons["catalogue-product-demo-sirex-40"]
         XCTAssertTrue(result.waitForNonExistence(timeout: 5))
-        for _ in 0..<4 where !sibling.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !sibling.isHittable { scrollCatalogueResultsWithinContent(app: app) }
         XCTAssertTrue(sibling.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        for _ in 0..<4 where !selected.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !selected.isHittable { scrollCatalogueResultsWithinContent(app: app) }
         XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
 
         let strength = "40 unități fictive"
         let form = "Capsulă demonstrativă"
-        let filters = app.buttons["open-catalogue-filters"]
-        XCTAssertTrue(filters.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        filters.tap()
         for (dimension, value) in [("strength", strength), ("form", form)] {
-            let row = app.buttons["catalogue-filter-open-" + dimension]
-            for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-            selectCatalogueFilter(app, dimension: dimension, value: value)
-            XCTAssertEqual(row.value as? String, value)
+            selectCatalogueFilter(app, dimension: dimension, value: value, pickerQuery: value)
+            assertCatalogueFilterSelected(app, dimension: dimension, value: value)
         }
-        let close = app.buttons["close-catalogue-filters"]
-        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        close.tap()
-        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
 
-        func assertFilteredSelection(checkCount: Bool) {
+        func assertFilteredSelection(checkCount: Bool, rowShouldAlreadyBeVisible: Bool = false) {
             let catalog = app.tabBars.buttons["Catalog"]
             XCTAssertTrue(catalog.wait(for: \.isSelected, toEqual: true, timeout: 5))
             XCTAssertTrue(search.waitForExistence(timeout: 5))
             XCTAssertEqual(search.value as? String, "sirex")
-            let summary = app.staticTexts["catalogue-filter-summary"]
-            XCTAssertTrue(summary.waitForExistence(timeout: 5))
-            XCTAssertTrue(summary.label.contains("Concentrație: " + strength), summary.label)
-            XCTAssertTrue(summary.label.contains("Formă farmaceutică: " + form), summary.label)
 
-            // At XXXL the full collection swipe switched to Favorite. Drag only
-            // through the exposed list between the fixed summary and tab bar.
             func scrollTowardResults() {
-                let list = app.collectionViews.firstMatch.frame
-                let top = max(list.minY, summary.frame.maxY)
-                let bottom = min(list.maxY, app.tabBars.firstMatch.frame.minY)
-                guard bottom > top else { return XCTFail("No exposed catalogue list below the filters") }
-                let inset = (bottom - top) * 0.15
-                let origin = app.coordinate(withNormalizedOffset: .zero)
-                let start = origin.withOffset(CGVector(dx: list.midX, dy: bottom - inset))
-                let end = origin.withOffset(CGVector(dx: list.midX, dy: top + inset))
-                start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
-                XCTAssertTrue(catalog.isSelected, "Scrolling the results left Catalog")
+                scrollCatalogueResultsWithinContent(app: app)
             }
 
+            func assertSelectedRow() {
+                XCTAssertFalse(sibling.exists)
+                for field in ["Șirex 40", strength, form, "FICT-CIM-003"] {
+                    XCTAssertTrue(selected.label.contains(field), selected.label)
+                }
+            }
+
+            if rowShouldAlreadyBeVisible {
+                XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
+                assertSelectedRow()
+                let strengthChip = app.buttons["catalogue-filter-open-strength"]
+                for _ in 0..<6 where !strengthChip.exists {
+                    scrollCatalogueResultsWithinContent(app: app, up: false)
+                }
+                assertCatalogueFilterSelected(app, dimension: "strength", value: strength)
+                assertCatalogueFilterSelected(app, dimension: "form", value: form)
+                return
+            }
+
+            assertCatalogueFilterSelected(app, dimension: "strength", value: strength)
+            assertCatalogueFilterSelected(app, dimension: "form", value: form)
             if checkCount {
                 let count = app.staticTexts["Rezultate (1)"]
                 for _ in 0..<6 where !count.exists { scrollTowardResults() }
@@ -1609,14 +1700,11 @@ final class InterMEDUITests: XCTestCase {
             }
             for _ in 0..<4 where !selected.exists || !selected.isHittable { scrollTowardResults() }
             XCTAssertTrue(selected.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            XCTAssertFalse(sibling.exists)
-            for field in ["Șirex 40", strength, form, "FICT-CIM-003"] {
-                XCTAssertTrue(selected.label.contains(field), selected.label)
-            }
+            assertSelectedRow()
         }
 
         assertFilteredSelection(checkCount: true)
-        selected.tap()
+        tapVisibleArea(of: selected, app: app)
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Șirex 40")
         let identity = app.staticTexts["anmdmr-reference-product-identity"]
@@ -1631,7 +1719,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
         XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
         back.tap()
-        assertFilteredSelection(checkCount: false)
+        assertFilteredSelection(checkCount: false, rowShouldAlreadyBeVisible: true)
 
         // The demo closes on relaunch. The exact saved ID must survive independently.
         app.terminate()
