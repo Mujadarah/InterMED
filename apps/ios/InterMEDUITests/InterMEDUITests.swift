@@ -50,6 +50,21 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(email.waitForExistence(timeout: 10))
         email.tap()
         email.typeText(firstAddress)
+        let firstAddressReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", firstAddress),
+            object: email
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [firstAddressReady], timeout: 5),
+            .completed,
+            "Email field did not finish receiving the first address before Send; observed \(String(describing: email.value))"
+        )
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                      "Send must be enabled after the complete first address is visible")
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "Send must be hittable after the complete first address is visible")
+        XCTAssertEqual(email.value as? String, firstAddress,
+                       "Email field must still contain the complete first address at the Send tap boundary")
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(firstAddress)."].exists)
@@ -70,6 +85,21 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         email.tap()
         email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: firstAddress.count) + secondAddress)
+        let secondAddressReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", secondAddress),
+            object: email
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [secondAddressReady], timeout: 5),
+            .completed,
+            "Email field did not finish receiving the corrected address before Send; observed \(String(describing: email.value))"
+        )
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                      "Send must be enabled after the complete corrected address is visible")
+        XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "Send must be hittable after the complete corrected address is visible")
+        XCTAssertEqual(email.value as? String, secondAddress,
+                       "Email field must still contain the complete corrected address at the Send tap boundary")
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(secondAddress)."].exists)
