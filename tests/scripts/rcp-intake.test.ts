@@ -20,6 +20,7 @@ import {
   type RcpEvidenceDocumentInput,
 } from '../../scripts/rcp-evidence-core.ts';
 import { intakeLedger } from '../../scripts/rcp-intake.ts';
+import { canonicalJson, hashText } from '../../scripts/rcp-evidence-shared.ts';
 
 const input = fictionalInput('original');
 const a = input.documents[0]!;
@@ -136,6 +137,63 @@ it('distinguishes eligible zero, exclusions, unresolved targets, missing section
   });
 });
 
+it('blocks unsupported combination sources even with no matched candidates', () => {
+  const keys = ['ingredient:alpha', 'ingredient:beta'];
+  const combination = { ...a, sourceProductIngredientKeys: keys };
+  const zero = {
+    ...combination,
+    pages: [
+      { pageNumber: 1, text: body.replace('fictional beta', 'unlisted') },
+    ],
+  };
+  expect(ledger([zero]).rows[0]).toMatchObject({
+    candidateCount: 0,
+    exclusionCount: 0,
+    blockers: ['crosswalk'],
+    action: 'review-source',
+  });
+  const withCandidate = {
+    ...combination,
+    pages: [
+      {
+        pageNumber: 1,
+        text: body.replace('fictional beta', 'fictional gamma'),
+      },
+    ],
+  };
+  expect(ledger([withCandidate]).rows[0]).toMatchObject({
+    candidateCount: 1,
+    blockers: ['crosswalk'],
+    action: 'review-source',
+  });
+});
+
+it('binds row identity to the exact reported section digest for blocked and located rows', () => {
+  const blocked = {
+    ...a,
+    documentId: 'blocked',
+    product: { ...a.product, mappingStatus: 'ambiguous' as const },
+  };
+  const rows = ledger([a, blocked]).rows;
+  expect(
+    rows.find((row) => row.documentId === 'blocked')?.sectionSha256,
+  ).toBeNull();
+  expect(
+    rows.find((row) => row.documentId === a.documentId)?.sectionSha256,
+  ).toMatch(/^[a-f0-9]{64}$/u);
+  for (const {
+    identity,
+    reviewIdentity,
+    crosswalkSha256,
+    sectionSha256,
+  } of rows)
+    expect(identity).toBe(
+      hashText(
+        canonicalJson({ reviewIdentity, crosswalkSha256, sectionSha256 }),
+      ),
+    );
+});
+
 it('binds each source and full crosswalk revision, even for reused document IDs', () => {
   const other = {
     ...a,
@@ -186,15 +244,24 @@ it
     'prior-ledger-link',
     'prior-candidate-link',
     'ledger-rename-error',
+    'prior-ledger-rename-error',
+    'prior-summary-rename-error',
+    'ledger-directory',
+    'ledger-lstat-error',
+    'manifest-collision',
   ])('private pilot output: %s', async (mode) => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'rcp-ledger-')));
-  const manifest = join(dir, 'manifest.json');
   const out = join(dir, 'out');
+  const manifest =
+    mode === 'manifest-collision'
+      ? join(out, 'intake-ledger.json')
+      : join(dir, 'manifest.json');
   const args = process.argv,
     exitCode = process.exitCode;
   const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
   const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
   try {
+    if (mode === 'manifest-collision') await mkdir(out);
     await writeFile(
       manifest,
       JSON.stringify({
@@ -217,10 +284,13 @@ it
       }),
     );
     vi.resetModules();
+    const fetchResource = vi.fn(
+      async () =>
+        new Response('fixture', { status: mode === 'transport' ? 503 : 200 }),
+    );
     vi.doMock('../../scripts/rcp-official-fetch.ts', () => ({
       validateOfficialTransferUrl: () => {},
-      fetchWithValidatedRedirects: async () =>
-        new Response('fixture', { status: mode === 'transport' ? 503 : 200 }),
+      fetchWithValidatedRedirects: fetchResource,
     }));
     vi.doMock('../../packages/importer/src/xlsx-reader.ts', () => ({
       readFirstXlsxWorksheet: async () => ({
@@ -239,8 +309,8 @@ it
         ],
       }),
     }));
-    vi.doMock('node:child_process', () => ({
-      execFile: (
+    const extractPdf = vi.fn(
+      (
         _cmd: string,
         argv: string[],
         _opts: unknown,
@@ -252,7 +322,8 @@ it
           done,
         );
       },
-    }));
+    );
+    vi.doMock('node:child_process', () => ({ execFile: extractPdf }));
     const results = [
       'candidate-review-export.json',
       'intake-ledger.json',
@@ -263,8 +334,11 @@ it
       : mode.endsWith('summary-link')
         ? 'aggregate-summary.json'
         : 'candidate-review-export.json';
+    const renameFailure = mode.endsWith('-rename-error');
     const prior = mode.startsWith('prior-')
-      ? results.filter((name) => name !== hostile)
+      ? renameFailure
+        ? results
+        : results.filter((name) => name !== hostile)
       : [];
     if (mode.endsWith('-link')) {
       await mkdir(out);
@@ -272,13 +346,52 @@ it
       for (const name of prior)
         await writeFile(join(out, name), 'previous-' + name, { mode: 0o600 });
     }
-    if (mode === 'ledger-rename-error') {
+    if (mode === 'ledger-directory') {
+      await mkdir(join(out, 'intake-ledger.json'), { recursive: true });
+    }
+    if (renameFailure && prior.length) {
+      await mkdir(out);
+      for (const name of prior)
+        await writeFile(join(out, name), 'previous-' + name, { mode: 0o600 });
+    }
+    const initiallyInvalid =
+      mode.endsWith('-link') ||
+      ['ledger-directory', 'ledger-lstat-error', 'manifest-collision'].includes(
+        mode,
+      );
+    if (initiallyInvalid) {
+      await mkdir(join(out, 'source-cache'), { recursive: true });
+      await mkdir(join(out, 'extracted-pages'), { recursive: true });
+      await writeFile(
+        join(out, 'source-cache', 'source-01.bin'),
+        'previous-source',
+      );
+      await writeFile(
+        join(out, 'extracted-pages', 'document-01.json'),
+        'previous-extraction',
+      );
+    }
+    if (renameFailure || mode === 'ledger-lstat-error') {
       vi.doMock('node:fs/promises', async (importOriginal) => {
         const fs = await importOriginal<typeof fsPromises>();
         return {
           ...fs,
+          lstat: async (...args: Parameters<typeof fs.lstat>) => {
+            if (
+              mode === 'ledger-lstat-error' &&
+              args[0] === join(out, 'intake-ledger.json')
+            )
+              throw Object.assign(Error('simulated lstat access failure'), {
+                code: 'EACCES',
+              });
+            return fs.lstat(...args);
+          },
           rename: async (from: string, to: string) => {
-            if (to === join(out, 'intake-ledger.json'))
+            const target =
+              mode === 'prior-summary-rename-error'
+                ? 'aggregate-summary.json'
+                : 'intake-ledger.json';
+            if (renameFailure && to === join(out, target))
               throw Error('simulated rename failure');
             await fs.rename(from, to);
           },
@@ -295,12 +408,42 @@ it
       out,
     ];
     await import('../../scripts/rcp-evidence-pilot.ts');
+    expect(process.exitCode).toBe(mode === 'success' ? 0 : 1);
     const files = (await readdir(out))
       .filter((name) => !['source-cache', 'extracted-pages'].includes(name))
       .sort();
-    if (mode.endsWith('-link')) {
-      expect(stderr.mock.calls[0]?.[0]).toContain('invalid-output-target');
+    if (initiallyInvalid) {
+      expect(fetchResource).not.toHaveBeenCalled();
+      expect(extractPdf).not.toHaveBeenCalled();
+      expect(
+        await readFile(join(out, 'source-cache', 'source-01.bin'), 'utf8'),
+      ).toBe('previous-source');
+      expect(
+        await readFile(
+          join(out, 'extracted-pages', 'document-01.json'),
+          'utf8',
+        ),
+      ).toBe('previous-extraction');
+      expect(stderr.mock.calls[0]?.[0]).toContain(
+        mode === 'ledger-lstat-error' ? 'local-error' : 'invalid-output-target',
+      );
       expect(stdout).not.toHaveBeenCalled();
+      if (mode === 'ledger-directory') {
+        expect(
+          (await stat(join(out, 'intake-ledger.json'))).isDirectory(),
+        ).toBe(true);
+        expect(files).toEqual(['intake-ledger.json']);
+        return;
+      }
+      if (mode === 'ledger-lstat-error') {
+        expect(files).toEqual([]);
+        return;
+      }
+      if (mode === 'manifest-collision') {
+        expect(await readFile(manifest, 'utf8')).toBe(original);
+        expect(files).toEqual(['intake-ledger.json']);
+        return;
+      }
       expect(await readlink(join(out, hostile))).toBe(manifest);
       expect(await readFile(manifest, 'utf8')).toBe(original);
       expect(files).toEqual([...prior, hostile].sort());
@@ -310,10 +453,31 @@ it
         );
       return;
     }
-    if (mode === 'ledger-rename-error') {
+    if (renameFailure) {
       expect(stderr.mock.calls[0]?.[0]).toContain('local-error');
       expect(stdout).not.toHaveBeenCalled();
-      expect(files).toEqual(['candidate-review-export.json']);
+      expect(files).toEqual(
+        prior.length ? [...results].sort() : ['candidate-review-export.json'],
+      );
+      if (prior.length) {
+        expect(
+          await readFile(join(out, 'aggregate-summary.json'), 'utf8'),
+        ).toBe('previous-aggregate-summary.json');
+        if (mode === 'prior-ledger-rename-error')
+          expect(await readFile(join(out, 'intake-ledger.json'), 'utf8')).toBe(
+            'previous-intake-ledger.json',
+          );
+        else
+          expect(
+            JSON.parse(await readFile(join(out, 'intake-ledger.json'), 'utf8'))
+              .rows,
+          ).toHaveLength(1);
+        expect(
+          JSON.parse(
+            await readFile(join(out, 'candidate-review-export.json'), 'utf8'),
+          ),
+        ).toBeTruthy();
+      }
       return;
     }
     if (mode !== 'success') {

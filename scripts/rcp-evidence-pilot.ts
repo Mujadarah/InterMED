@@ -1,7 +1,7 @@
 import { intakeLedger } from './rcp-intake.ts';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFile, rename, rm } from 'node:fs/promises';
+import { readFile, realpath, rename, rm } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -47,6 +47,11 @@ import {
 
 const execFileAsync = promisify(execFile);
 const MAX_MANIFEST_BYTES = 1024 * 1024;
+const PILOT_RESULT_NAMES = [
+  'candidate-review-export.json',
+  'intake-ledger.json',
+  'aggregate-summary.json',
+] as const;
 const MAX_RESOURCE_BYTES = 40 * 1024 * 1024;
 const MAX_EMA_SMS_CSV_BYTES = 64 * 1024 * 1024;
 const MAX_EXTRACTION_JSON_BYTES = 8 * 1024 * 1024;
@@ -1109,20 +1114,15 @@ async function writePilotOutputs(
   const serialized = `${canonicalJson(summary as unknown as CanonicalValue)}\n`;
   // Check the entire set before touching any prior result. Each rename is
   // atomic on its own. Publish the summary last, after both detail files.
-  const outputs = [
-    {
-      name: 'candidate-review-export.json',
-      content: renderCandidateReviewExport(registry),
-    },
-    {
-      name: 'intake-ledger.json',
-      content: canonicalJson(intakeLedger(registry)) + '\n',
-    },
-    { name: 'aggregate-summary.json', content: serialized },
-  ].map(({ name, content }) => ({
+  const contents: Record<(typeof PILOT_RESULT_NAMES)[number], string> = {
+    'candidate-review-export.json': renderCandidateReviewExport(registry),
+    'intake-ledger.json': canonicalJson(intakeLedger(registry)) + '\n',
+    'aggregate-summary.json': serialized,
+  };
+  const outputs = PILOT_RESULT_NAMES.map((name) => ({
     target: resolve(resolvedWorkdir, name),
     staged: resolve(resolvedWorkdir, '.' + name + '-' + randomUUID()),
-    content,
+    content: contents[name],
   }));
   for (const { target } of outputs) await checkPrivateOutputPath(target);
   try {
@@ -1156,6 +1156,20 @@ async function runPilot(
   validateManifestReferences(manifest);
   const { cacheDir, extractionDir } =
     await preparePrivateWorkdirs(resolvedWorkdir);
+  // Reject known invalid results and manifest collisions before network or extraction.
+  const physicalManifest = await realpath(manifestPath);
+  for (const name of PILOT_RESULT_NAMES) {
+    const target = resolve(resolvedWorkdir, name);
+    if (
+      (await checkPrivateOutputPath(target)) &&
+      (await realpath(target)) === physicalManifest
+    ) {
+      failPilot(
+        'invalid-output-target',
+        'Private result must not replace the input manifest',
+      );
+    }
+  }
   const downloads = await downloadRemoteResources(
     collectRemoteSpecs(manifest),
     cacheDir,

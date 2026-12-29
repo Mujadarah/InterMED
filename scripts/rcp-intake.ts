@@ -88,7 +88,8 @@ export function intakeLedger(registry: RcpEvidenceRegistry) {
     if (
       !known(d.crosswalkVersion) ||
       d.crosswalkVersion !== registry.crosswalk.version ||
-      !d.sourceProductIngredientKeys.length ||
+      // Pairing currently requires exactly one source ingredient, even with no matches.
+      d.sourceProductIngredientKeys.length !== 1 ||
       d.sourceProductIngredientKeys.some(
         (key) =>
           !registry.crosswalk.entries.some(
@@ -106,13 +107,14 @@ export function intakeLedger(registry: RcpEvidenceRegistry) {
       !blockers.includes('provenance') &&
       !blockers.includes('target-span') &&
       !blockers.includes('section');
+    const sectionSha256 = located ? d.sectionSha256 : null;
     const term = (candidates[0] ?? exclusions[0])?.locator.sectionTerm;
     return {
       identity: hashText(
         canonicalJson({
           reviewIdentity: d.reviewIdentity,
           crosswalkSha256,
-          sectionSha256: d.sectionSha256,
+          sectionSha256,
         }),
       ),
       documentId: known(d.documentId),
@@ -130,7 +132,7 @@ export function intakeLedger(registry: RcpEvidenceRegistry) {
       sectionStatus: d.sectionStatus,
       sectionStart: located ? section.startPage : null,
       sectionEnd: located ? section.endPage : null,
-      sectionSha256: located ? d.sectionSha256 : null,
+      sectionSha256,
       termId:
         located &&
         term?.system === 'EMA-QRD' &&
