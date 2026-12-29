@@ -706,6 +706,42 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("amoxicilina").matches.map(\.productID), ["valid-combo"])
     }
 
+    func testCombinationAliasRequiresAnExactCompanionButKeepsSourceTextSearchable() throws {
+        let companions = [
+            "/ ACIDUM CLAVULANICUM", "500 mg comprimate", "ACIDUM CLAVULANICUM /",
+            "? ACIDUM CLAVULANICUM", "ACIDUM CLAVULANICUM ?", "mg", "comprimate", "500",
+            "mg comprimate", "500 comprimate", "", "+ ACIDUM CLAVULANICUM"
+        ]
+        for companion in companions {
+            let index = try CatalogueSearchIndex([
+                presentation(id: "source", ingredient: "AMOXICILLINUM + \(companion)",
+                             strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+            ])
+            XCTAssertEqual(index.search("amoxicilina").total, 0, companion)
+            XCTAssertEqual(index.search("amoxicilina 500 mg + 125 mg comprimate").total, 0, companion)
+            XCTAssertEqual(index.search("amoxicillinum").total, 1, companion)
+        }
+    }
+
+    func testUnverifiedCompanionKeepsRawSourceSearchWithoutAliasExpansion() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "fictional", ingredient: "AMOXICILLINUM + FICTIVUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+        ])
+        XCTAssertEqual(index.search("AMOXICILLINUM + FICTIVUM").matches.map(\.productID), ["fictional"])
+        XCTAssertEqual(index.search("amoxicilina").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500 mg + 125 mg comprimate").total, 0)
+    }
+
+    func testExactCompanionSupportsReverseAliasAndNormalizedSpacing() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "reverse", ingredient: "ACIDUM  CLAVULANICUM + Amoxicilină",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+        ])
+        XCTAssertEqual(index.search("amoxicillinum").total, 1)
+        XCTAssertEqual(index.search("amoxicillinum 500 mg + 125 mg comprimate").total, 1)
+    }
+
     private func presentation(id: String, name: String = "Fictional brand", ingredient: String = "Amoxicilină",
                               extraText: [String] = [], strength: String?, form: String?,
                               cim: String? = nil) -> CatalogueSearchRecord {

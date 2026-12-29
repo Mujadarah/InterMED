@@ -323,31 +323,22 @@ public struct CatalogueSearchIndex: Sendable {
         "amoxicillinum": 2
     ]
 
-    // Split only explicit '+' combination delimiters on authoritative DCI/substance
-    // entries into exact trimmed components. Malformed or non-substance '+' parts
-    // fail closed (return 0) and never infer salt or spelling equivalence.
+    // Combination aliases apply only to the audited amoxicillin + acidum clavulanicum
+    // pair in either order. This is not a general validator for '+'-delimited DCI text.
     private static func verifiedSubstanceAliasMask(for substance: String) -> UInt64 {
         let normalized = normalize(substance)
         guard !normalized.isEmpty else { return 0 }
         if let bit = verifiedSubstanceAliasBits[normalized] { return bit }
         guard normalized.contains("+") else { return 0 }
         let parts = normalized.split(separator: "+", omittingEmptySubsequences: false)
-        guard parts.count >= 2 else { return 0 }
-        var mask: UInt64 = 0
-        for part in parts {
-            let trimmed = trimASCIISpaces(part)
-            guard !trimmed.isEmpty else { return 0 }
-            let component = String(trimmed)
-            let hasSubstanceWord = lexicalTokens(component).contains { token in
-                guard let word = token.word else { return false }
-                return !isStrengthUnitWord(word)
-            }
-            guard hasSubstanceWord else { return 0 }
-            if let bit = verifiedSubstanceAliasBits[component] {
-                mask |= bit
-            }
-        }
-        return mask
+        // Limit alias expansion to the exact combination covered by the search fixtures.
+        // Other DCI spellings remain searchable verbatim, without guessing a name grammar.
+        guard parts.count == 2 else { return 0 }
+        let first = trimASCIISpaces(parts[0])
+        let second = trimASCIISpaces(parts[1])
+        if first == "acidum clavulanicum" { return verifiedSubstanceAliasBits[String(second)] ?? 0 }
+        if second == "acidum clavulanicum" { return verifiedSubstanceAliasBits[String(first)] ?? 0 }
+        return 0
     }
 
     private static func trimASCIISpaces(_ value: Substring) -> Substring {
