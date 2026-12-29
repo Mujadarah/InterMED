@@ -49,7 +49,20 @@ final class InterMEDUITests: XCTestCase {
         let verify = app.buttons["Verifică codul"]
         XCTAssertTrue(email.waitForExistence(timeout: 10))
         email.tap()
-        email.typeText(firstAddress)
+        let partialAddress = "first@ex"
+        email.typeText(partialAddress)
+        let partialAddressVisible = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", partialAddress),
+            object: email
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [partialAddressVisible], timeout: 5), .completed)
+        XCTAssertTrue(send.exists)
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertEqual(email.value as? String, partialAddress)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(code.exists)
+        XCTAssertFalse(app.alerts["Codul nu a putut fi trimis"].exists)
+        email.typeText("ample.invalid")
         let firstAddressReady = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", firstAddress),
             object: email
@@ -63,6 +76,7 @@ final class InterMEDUITests: XCTestCase {
                       "Send must be enabled after the complete first address is visible")
         XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Send must be hittable after the complete first address is visible")
+        assertKeyboardLeavesActionVisible(app, send, label: "Trimite cod prin e-mail")
         XCTAssertEqual(email.value as? String, firstAddress,
                        "Email field must still contain the complete first address at the Send tap boundary")
         send.tap()
@@ -76,6 +90,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5),
                       "Verify must become enabled once the secure code input is ready")
         XCTAssertTrue(verify.isEnabled)
+        assertKeyboardLeavesActionVisible(app, verify, label: "Verifică codul")
         change.tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         XCTAssertEqual(email.value as? String, firstAddress)
@@ -100,6 +115,7 @@ final class InterMEDUITests: XCTestCase {
                       "Send must be enabled after the complete corrected address is visible")
         XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Send must be hittable after the complete corrected address is visible")
+        assertKeyboardLeavesActionVisible(app, send, label: "Trimite cod prin e-mail")
         XCTAssertEqual(email.value as? String, secondAddress,
                        "Email field must still contain the complete corrected address at the Send tap boundary")
         send.tap()
@@ -110,6 +126,21 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         XCTAssertEqual(email.value as? String, secondAddress)
         XCTAssertFalse(code.exists)
+    }
+
+    @MainActor
+    private func assertKeyboardLeavesActionVisible(_ app: XCUIApplication, _ button: XCUIElement, label: String) {
+        let keyboard = app.keyboards.element
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Software keyboard must remain present for keyboard-visibility QA")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1,
+                       "Exactly one logical \(label) action must be exposed")
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "\(label) must remain hittable while the keyboard is present")
+        XCTAssertLessThanOrEqual(
+            button.frame.maxY,
+            keyboard.frame.minY + 1,
+            "\(label) must end above the software keyboard; button frame \(button.frame), keyboard frame \(keyboard.frame)"
+        )
     }
 
     @MainActor
@@ -158,6 +189,11 @@ final class InterMEDUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertFalse(verify.isEnabled, "A fresh challenge must not reuse the previous code.")
+        XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(address)."].exists)
+        code.tap()
+        code.typeText("012345")
+        XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(verify.isEnabled)
     }
 
     @MainActor

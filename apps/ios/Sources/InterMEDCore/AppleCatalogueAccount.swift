@@ -42,11 +42,7 @@ public actor AppleCatalogueAccount {
 
     public func sendEmailCode(to email: String) async throws -> String {
         pendingToken = nil
-        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard address.utf8.count <= 254, address.contains("@"),
-              !address.unicodeScalars.contains(where: {
-                  CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)
-              }) else { throw Failure.invalidEmail }
+        guard let address = CatalogueSignIn.address(email) else { throw Failure.invalidEmail }
         let (bytes, _) = try await request("/account/tokens/email", method: "POST",
                                            body: ["userId": Self.accountID, "email": address])
         let token = try JSONDecoder().decode(EmailToken.self, from: bytes)
@@ -57,9 +53,13 @@ public actor AppleCatalogueAccount {
 
     public func cancelPendingEmailCode() { pendingToken = nil }
 
+    /// Local retry state only. Never attest to server validity or disclose the token.
+    public var localEmailChallenge: CatalogueSignIn.LocalChallenge {
+        pendingToken == nil ? .absent : .pending
+    }
+
     public func verifyEmailCode(_ code: String) async throws {
-        guard let token = pendingToken, code.utf8.count == 6,
-              code.utf8.allSatisfy({ (48...57).contains($0) }) else { throw Failure.invalidCode }
+        guard let token = pendingToken, CatalogueSignIn.validCode(code) else { throw Failure.invalidCode }
         let (bytes, response) = try await request("/account/sessions/token", method: "POST",
                                                    body: ["tokenId": token, "secret": code])
         pendingToken = nil
