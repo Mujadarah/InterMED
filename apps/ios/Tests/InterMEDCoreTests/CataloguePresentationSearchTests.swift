@@ -551,6 +551,197 @@ final class CataloguePresentationSearchTests: XCTestCase {
         XCTAssertEqual(index.search("FICT-W00351002").matches.map(\.productID), ["pack-100"])
     }
 
+    func testCombinationAuthoritativeDCIAndVerifiedAliasPreserveExactPackAndAlternateFields() throws {
+        let comboPack10 = CatalogueSearchRecord(
+            productID: "combo-10",
+            commercialName: "Ficticomb 500 mg + 125 mg",
+            searchText: ["AMOXICILLINUM + ACIDUM CLAVULANICUM", "Fictfabrica"],
+            searchCodes: ["FICT-CIM-COMB-10"],
+            substanceText: ["AMOXICILLINUM + ACIDUM CLAVULANICUM"],
+            activeSubstance: "AMOXICILLINUM + ACIDUM CLAVULANICUM",
+            strength: "500 mg + 125 mg",
+            form: "COMPR. FILM."
+        )
+        let comboPack20 = CatalogueSearchRecord(
+            productID: "combo-20",
+            commercialName: "Ficticomb 500 mg + 125 mg",
+            searchText: ["AMOXICILLINUM + ACIDUM CLAVULANICUM", "Fictfabrica"],
+            searchCodes: ["FICT-CIM-COMB-20"],
+            substanceText: ["AMOXICILLINUM + ACIDUM CLAVULANICUM"],
+            activeSubstance: "AMOXICILLINUM + ACIDUM CLAVULANICUM",
+            strength: "500 mg + 125 mg",
+            form: "COMPR. FILM."
+        )
+        let comboSecondPos = presentation(
+            id: "combo-second",
+            name: "Ficticomb Revers 125 mg + 500 mg",
+            ingredient: "ACIDUM CLAVULANICUM+AMOXICILLINUM",
+            strength: "125 mg + 500 mg",
+            form: "COMPR. FILM.",
+            cim: "FICT-CIM-COMB-REV"
+        )
+        let single = presentation(
+            id: "single",
+            name: "Fictionalmos 500 mg",
+            ingredient: "AMOXICILLINUM",
+            strength: "500 mg",
+            form: "COMPR. FILM.",
+            cim: "FICT-CIM-SING-1"
+        )
+        let index = try CatalogueSearchIndex([comboPack20, comboPack10, comboSecondPos, single])
+
+        // Single-term exact authoritative DCI keeps exact single-ingredient rank before combination prefix.
+        let singleTermAuthoritative = index.search("AMOXICILLINUM")
+        XCTAssertEqual(singleTermAuthoritative.matches.first?.productID, "single")
+        XCTAssertEqual(singleTermAuthoritative.matches.first?.rank, .exact)
+        XCTAssertEqual(singleTermAuthoritative.total, 4)
+
+        // Single-term verified EMA SMS alias (with and without diacritics) finds both single and combinations.
+        XCTAssertEqual(Set(index.search("amoxicilina").matches.map(\.productID)),
+                       ["combo-10", "combo-20", "combo-second", "single"])
+        XCTAssertEqual(Set(index.search("AMOXICILINĂ").matches.map(\.productID)),
+                       ["combo-10", "combo-20", "combo-second", "single"])
+
+        // Multi-term exact authoritative DCI and verified Romanian alias match exact combination presentations.
+        for query in [
+            "AMOXICILLINUM 500 mg + 125 mg comprimate",
+            "AMOXICILLINUM + ACIDUM CLAVULANICUM 500 mg + 125 mg comprimate filmate",
+            "amoxicilina 500 mg + 125 mg comprimate",
+            "AMOXICILINĂ 500 mg + 125 mg compr. film.",
+            "amoxicilina + acidum clavulanicum 500 mg + 125 mg comprimate",
+            "Amoxicilină acidum clavulanicum 500 mg + 125 mg comprimate filmate"
+        ] {
+            XCTAssertEqual(index.search(query).matches.map(\.productID), ["combo-10", "combo-20"], query)
+        }
+        XCTAssertEqual(
+            index.search("amoxicilina 125 mg + 500 mg comprimate").matches.map(\.productID),
+            ["combo-second"]
+        )
+        XCTAssertEqual(
+            index.search("amoxicilina acidum clavulanicum").matches.map(\.productID),
+            ["combo-10", "combo-20", "combo-second"]
+        )
+
+        // No made-up alias for unreviewed second component ("clavulanat").
+        XCTAssertEqual(index.search("amoxicilina clavulanat 500 mg + 125 mg comprimate").total, 0)
+
+        // Valid alternate fields (brand, second DCI words, manufacturer) keep matching without regression.
+        XCTAssertEqual(index.search("ficticomb 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["combo-10", "combo-20"])
+        XCTAssertEqual(index.search("acidum clavulanicum 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["combo-10", "combo-20"])
+        XCTAssertEqual(index.search("fictfabrica 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["combo-10", "combo-20"])
+
+        // Exact CIM, verbatim activeSubstance facet, and byte-exact filter remain intact.
+        XCTAssertEqual(index.search("FICT-CIM-COMB-10").matches.map(\.productID), ["combo-10"])
+        XCTAssertEqual(index.search("FICT-CIM-COMB-10").matches.map(\.rank), [.exact])
+        XCTAssertEqual(index.search("FICT-CIM-COMB-20").matches.map(\.productID), ["combo-20"])
+        XCTAssertTrue(index.filterFacets.activeSubstances.contains("AMOXICILLINUM + ACIDUM CLAVULANICUM"))
+        XCTAssertEqual(
+            index.search(
+                "amoxicilina 500 mg + 125 mg comprimate",
+                filters: CatalogueSearchFilters(activeSubstance: "AMOXICILLINUM + ACIDUM CLAVULANICUM")
+            ).matches.map(\.productID),
+            ["combo-10", "combo-20"]
+        )
+    }
+
+    func testCombinationVerifiedAliasRejectsSaltManufacturerLookalikeAndMalformedPlus() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "valid-combo", name: "Ficticomb Valid",
+                         ingredient: "AMOXICILLINUM + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "salt-trihydrate", name: "Ficticomb Trihidrat",
+                         ingredient: "AMOXICILLINUM TRIHYDRATUM + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "salt-sodium", name: "Ficticomb Natricum",
+                         ingredient: "AMOXICILLINUM NATRICUM + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "manufacturer-only", name: "Ficticomb Prod",
+                         ingredient: "FICTICILLINUM + ACIDUM CLAVULANICUM",
+                         extraText: ["Producător AMOXICILLINUM + ACIDUM CLAVULANICUM"],
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "brand-only", name: "Amoxicillinum + Acidum Clavulanicum Fictiv",
+                         ingredient: "FICTICILLINUM + ACIDUM FICTICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "lookalike-spelling", name: "Ficticomb Lookalike",
+                         ingredient: "AMOXICILENAT FICTIV + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "prefixed-component", name: "Ficticomb Prefix",
+                         ingredient: "FICTIV AMOXICILLINUM + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "parenthetical-ambiguous", name: "Ficticomb Paranteza",
+                         ingredient: "AMOXICILLINUM (SARE FICTIVĂ) + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "slash-not-plus", name: "Ficticomb Slash",
+                         ingredient: "AMOXICILLINUM / ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "trailing-plus", name: "Ficticomb Trailing",
+                         ingredient: "AMOXICILLINUM +",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "leading-plus", name: "Ficticomb Leading",
+                         ingredient: "+ AMOXICILLINUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "empty-middle-plus", name: "Ficticomb EmptyMid",
+                         ingredient: "AMOXICILLINUM + + ACIDUM CLAVULANICUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "numeric-plus", name: "Ficticomb Numeric",
+                         ingredient: "AMOXICILLINUM + 500",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "strength-unit-plus", name: "Ficticomb UnitOnly",
+                         ingredient: "AMOXICILLINUM + 500 mg",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM."),
+            presentation(id: "symbol-plus", name: "Ficticomb Symbol",
+                         ingredient: "AMOXICILLINUM + ?",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+        ])
+
+        XCTAssertEqual(index.search("amoxicilina 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["valid-combo"])
+        XCTAssertEqual(index.search("AMOXICILINĂ 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["valid-combo"])
+        XCTAssertEqual(index.search("amoxicillinum 500 mg + 125 mg comprimate").matches.map(\.productID),
+                       ["valid-combo"])
+        XCTAssertEqual(index.search("amoxicilina").matches.map(\.productID), ["valid-combo"])
+    }
+
+    func testCombinationAliasRequiresAnExactCompanionButKeepsSourceTextSearchable() throws {
+        let companions = [
+            "/ ACIDUM CLAVULANICUM", "500 mg comprimate", "ACIDUM CLAVULANICUM /",
+            "? ACIDUM CLAVULANICUM", "ACIDUM CLAVULANICUM ?", "mg", "comprimate", "500",
+            "mg comprimate", "500 comprimate", "", "+ ACIDUM CLAVULANICUM"
+        ]
+        for companion in companions {
+            let index = try CatalogueSearchIndex([
+                presentation(id: "source", ingredient: "AMOXICILLINUM + \(companion)",
+                             strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+            ])
+            XCTAssertEqual(index.search("amoxicilina").total, 0, companion)
+            XCTAssertEqual(index.search("amoxicilina 500 mg + 125 mg comprimate").total, 0, companion)
+            XCTAssertEqual(index.search("amoxicillinum").total, 1, companion)
+        }
+    }
+
+    func testUnverifiedCompanionKeepsRawSourceSearchWithoutAliasExpansion() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "fictional", ingredient: "AMOXICILLINUM + FICTIVUM",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+        ])
+        XCTAssertEqual(index.search("AMOXICILLINUM + FICTIVUM").matches.map(\.productID), ["fictional"])
+        XCTAssertEqual(index.search("amoxicilina").total, 0)
+        XCTAssertEqual(index.search("amoxicilina 500 mg + 125 mg comprimate").total, 0)
+    }
+
+    func testExactCompanionSupportsReverseAliasAndNormalizedSpacing() throws {
+        let index = try CatalogueSearchIndex([
+            presentation(id: "reverse", ingredient: "ACIDUM  CLAVULANICUM + Amoxicilină",
+                         strength: "500 mg + 125 mg", form: "COMPR. FILM.")
+        ])
+        XCTAssertEqual(index.search("amoxicillinum").total, 1)
+        XCTAssertEqual(index.search("amoxicillinum 500 mg + 125 mg comprimate").total, 1)
+    }
+
     private func presentation(id: String, name: String = "Fictional brand", ingredient: String = "Amoxicilină",
                               extraText: [String] = [], strength: String?, form: String?,
                               cim: String? = nil) -> CatalogueSearchRecord {

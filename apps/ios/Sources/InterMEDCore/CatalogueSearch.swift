@@ -323,6 +323,33 @@ public struct CatalogueSearchIndex: Sendable {
         "amoxicillinum": 2
     ]
 
+    // Combination aliases apply only to the audited amoxicillin + acidum clavulanicum
+    // pair in either order. This is not a general validator for '+'-delimited DCI text.
+    private static func verifiedSubstanceAliasMask(for substance: String) -> UInt64 {
+        let normalized = normalize(substance)
+        guard !normalized.isEmpty else { return 0 }
+        if let bit = verifiedSubstanceAliasBits[normalized] { return bit }
+        guard normalized.contains("+") else { return 0 }
+        let parts = normalized.split(separator: "+", omittingEmptySubsequences: false)
+        // Limit alias expansion to the exact combination covered by the search fixtures.
+        // Other DCI spellings remain searchable verbatim, without guessing a name grammar.
+        guard parts.count == 2 else { return 0 }
+        let first = trimASCIISpaces(parts[0])
+        let second = trimASCIISpaces(parts[1])
+        if first == "acidum clavulanicum" { return verifiedSubstanceAliasBits[String(second)] ?? 0 }
+        if second == "acidum clavulanicum" { return verifiedSubstanceAliasBits[String(first)] ?? 0 }
+        return 0
+    }
+
+    private static func trimASCIISpaces(_ value: Substring) -> Substring {
+        let scalars = value.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, scalars[start] == " " { start = scalars.index(after: start) }
+        while end > start, scalars[scalars.index(before: end)] == " " { end = scalars.index(before: end) }
+        return Substring(scalars[start..<end])
+    }
+
     // Closed abbreviation/full-form groups verified from ANMDMR COMPR. FILM. and CAPS.
     // entries together with the linked official RCP full forms. These are lexical
     // form spellings only; they do not broaden route, release or formulation identity.
@@ -847,12 +874,12 @@ public struct CatalogueSearchIndex: Sendable {
             let formTokens = form.map { lexicalProfile(for: Self.normalize($0)) } ?? []
             let text = Self.uniqueTerms([record.commercialName] + record.searchText)
             var verifiedAliasMask: UInt64 = 0
-            func includeSubstanceAlias(_ substance: String) {
-                guard let bit = Self.verifiedSubstanceAliasBits[Self.normalize(substance)] else { return }
-                verifiedAliasMask |= bit
+            for substance in record.substanceText {
+                verifiedAliasMask |= Self.verifiedSubstanceAliasMask(for: substance)
             }
-            for substance in record.substanceText { includeSubstanceAlias(substance) }
-            if let activeSubstance = record.activeSubstance { includeSubstanceAlias(activeSubstance) }
+            if let activeSubstance = record.activeSubstance {
+                verifiedAliasMask |= Self.verifiedSubstanceAliasMask(for: activeSubstance)
+            }
             let entry = Entry(
                 id: record.productID,
                 name: record.commercialName,
