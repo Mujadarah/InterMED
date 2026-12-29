@@ -206,7 +206,47 @@ jobs:
             local expected="$3"
             local result_bundle="$4"
             local log_file="$5"
-            if ! printf %s "$sentinel" | xcrun simctl pbcopy "$simulator"; then
+            if ! python3 - "$simulator" "$sentinel" <<'PY'
+          import subprocess
+          import sys
+
+          device, sentinel_text = sys.argv[1:]
+          sentinel = sentinel_text.encode("utf-8")
+          failures = (subprocess.SubprocessError, OSError, RuntimeError)
+
+          def simctl(*args, timeout, data=None, stdout=None):
+              return subprocess.run(
+                  ["xcrun", "simctl", *args], input=data, stdout=stdout,
+                  check=True, timeout=timeout,
+              )
+
+          def boot_ready():
+              simctl("bootstatus", device, "-b", timeout=90)
+
+          def seed():
+              simctl("pbcopy", device, data=sentinel, timeout=20)
+              actual = simctl("pbpaste", device, stdout=subprocess.PIPE,
+                              timeout=20).stdout
+              if actual != sentinel:
+                  raise RuntimeError("Clipboard seed readback mismatch")
+
+          try:
+              boot_ready()
+              try:
+                  seed()
+              except failures as exc:
+                  # Recover the dedicated simulator once, before the focused test.
+                  print(f"Clipboard readiness failed ({exc}); restarting simulator once",
+                        file=sys.stderr, flush=True)
+                  simctl("shutdown", device, timeout=30)
+                  boot_ready()
+                  seed()
+          except failures as exc:
+              print(f"Clipboard preflight failed: {exc}", file=sys.stderr, flush=True)
+              sys.exit(1)
+          print("Verified exact simulator clipboard sentinel", flush=True)
+          PY
+            then
               printf 'Unable to seed simulator clipboard for %s\n' "$test_name" >&2
               return 1
             fi
