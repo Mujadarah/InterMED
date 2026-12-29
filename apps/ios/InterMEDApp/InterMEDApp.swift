@@ -282,7 +282,9 @@ private struct InterMEDHome: View {
         NavigationStack(path: $route) {
             searchableCatalogueList
                 .navigationTitle("Medicamente")
-                .navigationBarTitleDisplayMode(catalogueSearchFocused || !query.isEmpty ? .inline : .automatic)
+                .navigationBarTitleDisplayMode(
+                    prioritizeSignInInput(in: .catalogue) || catalogueSearchFocused || !query.isEmpty ? .inline : .automatic
+                )
                 .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
                     let id = routeID.rawValue
                     if let medicine = catalogue.snapshot?.medicine(id) {
@@ -299,11 +301,17 @@ private struct InterMEDHome: View {
         dynamicTypeSize.isAccessibilitySize
     }
 
+    private func prioritizeSignInInput(in tab: AppTab) -> Bool {
+        dynamicTypeSize.isAccessibilitySize && showsSignInPrimaryAction(in: tab)
+    }
+
     private var searchableCatalogueList: some View {
         // Search stays in the catalogue layout instead of entering a system
         // search presentation that can cover tab navigation on iPhone.
         VStack(spacing: 0) {
-            compactDevelopmentWarning
+            if !prioritizeSignInInput(in: .catalogue) {
+                compactDevelopmentWarning
+            }
             if catalogue.snapshot != nil {
                 VStack(spacing: 6) {
                     HStack(spacing: 10) {
@@ -472,6 +480,12 @@ private struct InterMEDHome: View {
 
     private var catalogueList: some View {
         List {
+            if prioritizeSignInInput(in: .catalogue) {
+                compactDevelopmentWarning
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
             if filterChipsScrollWithCatalogue, catalogue.snapshot != nil {
                 Section {
                     catalogueFilterChips
@@ -489,10 +503,17 @@ private struct InterMEDHome: View {
                     .accessibilityIdentifier("official-catalogue-loading")
             } else if catalogue.canSignInForCatalogue && !catalogue.hasPrivateSession {
                 Section {
-                    Text("Niciun catalog disponibil")
-                        .foregroundStyle(.secondary)
-                    Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
-                    privateCatalogueSignInFields(in: .catalogue)
+                    if prioritizeSignInInput(in: .catalogue) {
+                        privateCatalogueSignInFields(in: .catalogue)
+                        Text("Niciun catalog disponibil")
+                            .foregroundStyle(.secondary)
+                        Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
+                    } else {
+                        Text("Niciun catalog disponibil")
+                            .foregroundStyle(.secondary)
+                        Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
+                        privateCatalogueSignInFields(in: .catalogue)
+                    }
                 } header: {
                     Text("Conectează-te la InterMED")
                         .accessibilityIdentifier("catalogue-sign-in-heading")
@@ -1536,37 +1557,36 @@ private struct InterMEDHome: View {
         let form = catalogue.signIn
         let locked = selectedTab != tab || catalogue.signInLocked
         if let sentAddress = form.sentAddress {
-            Text("Codul a fost trimis la \(sentAddress).")
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Schimbă adresa de e-mail") { submitSignIn(.changeEmail) }
-                .disabled(locked)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Cod din e-mail · 6 cifre")
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
-                SecureField("Cod din e-mail", text: $catalogue.signIn.code, prompt: Text("Introdu codul"))
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                    .focused($signInFocus, equals: .code(tab))
-                    .accessibilityLabel("Cod din e-mail")
-                    .accessibilityHint("Introdu cele 6 cifre din e-mail.")
+            if prioritizeSignInInput(in: tab) {
+                signInCodeField(in: tab, locked: locked)
+                Button("Schimbă adresa de e-mail") { submitSignIn(.changeEmail) }
                     .disabled(locked)
+                Text("Codul a fost trimis la \(sentAddress).")
+                    .fixedSize(horizontal: false, vertical: true)
+                signInCodeLabel
+            } else {
+                Text("Codul a fost trimis la \(sentAddress).")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Schimbă adresa de e-mail") { submitSignIn(.changeEmail) }
+                    .disabled(locked)
+                signInCodeLabel
+                signInCodeField(in: tab, locked: locked)
             }
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("E-mailul contului privat")
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
-                TextField("E-mailul contului privat", text: $catalogue.signIn.email, prompt: Text("Introdu adresa"))
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($signInFocus, equals: .email(tab))
-                    .accessibilityLabel("E-mailul contului privat")
-                    .disabled(locked)
+                if prioritizeSignInInput(in: tab) {
+                    signInEmailField(in: tab, locked: locked)
+                    Text("E-mailul contului privat")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                } else {
+                    Text("E-mailul contului privat")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                    signInEmailField(in: tab, locked: locked)
+                }
                 Text(verbatim: "Adresa trebuie să fie completă, de forma nume@domeniu.ro.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -1590,9 +1610,40 @@ private struct InterMEDHome: View {
             .foregroundStyle(.secondary)
     }
 
+    private func signInEmailField(in tab: AppTab, locked: Bool) -> some View {
+        TextField("E-mailul contului privat", text: $catalogue.signIn.email, prompt: Text("Introdu adresa"))
+            .textContentType(.emailAddress)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .focused($signInFocus, equals: .email(tab))
+            .accessibilityLabel("E-mailul contului privat")
+            .disabled(locked)
+    }
+
+    private var signInCodeLabel: some View {
+        Text("Cod din e-mail · 6 cifre")
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+    }
+
+    private func signInCodeField(in tab: AppTab, locked: Bool) -> some View {
+        SecureField("Cod din e-mail", text: $catalogue.signIn.code, prompt: Text("Introdu codul"))
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .focused($signInFocus, equals: .code(tab))
+            .accessibilityLabel("Cod din e-mail")
+            .accessibilityHint("Introdu cele 6 cifre din e-mail.")
+            .disabled(locked)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                if catalogue.canSignInForCatalogue, prioritizeSignInInput(in: .settings) {
+                    privateCatalogueAccess
+                }
                 #if DEBUG
                 Section("Instrumente de dezvoltare") {
                     NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
@@ -1603,7 +1654,7 @@ private struct InterMEDHome: View {
                     }
                 }
                 #endif
-                if catalogue.canSignInForCatalogue {
+                if catalogue.canSignInForCatalogue, !prioritizeSignInInput(in: .settings) {
                     privateCatalogueAccess
                 }
                 Section("Catalog local") {
@@ -1701,6 +1752,7 @@ private struct InterMEDHome: View {
                 signInPrimaryAction(in: .settings)
             }
             .navigationTitle("Stare și setări")
+            .navigationBarTitleDisplayMode(prioritizeSignInInput(in: .settings) ? .inline : .automatic)
             .confirmationDialog("Deschizi datele demonstrative?", isPresented: $confirmsDemoChange) {
                 Button("Deschide datele fictive") {
                     catalogue.showDemo()
