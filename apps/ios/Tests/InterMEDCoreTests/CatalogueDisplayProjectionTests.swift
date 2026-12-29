@@ -559,6 +559,114 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
                        .unavailable(reason: .productIdentityMismatch))
     }
 
+    func testProductIDsUseUTF8BytesInBothOrders() throws {
+        for reversed in [false, true] {
+            var root = try readCatalogueFixture()
+            let composedID = "mp\u{1f}source.synthetic\u{1f}SP-Fictivă"
+            let decomposedID = "mp\u{1f}source.synthetic\u{1f}SP-Fictiva\u{0306}"
+            let firstID = reversed ? decomposedID : composedID
+            let secondID = reversed ? composedID : decomposedID
+            for key in ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
+                        "marketingAuthorizationHolders", "regulatoryDocuments"] {
+                root[key] = []
+            }
+            for index in 0..<2 {
+                let id = index == 0 ? firstID : secondID
+                let isComposed = id.utf8.elementsEqual(composedID.utf8)
+                root["products"]?[index]["id"] = id
+                root["products"]?[index]["sourceProductId"] = isComposed ? "SP-COMPOSED-CONTROL" : "SP-DECOMPOSED-CONTROL"
+                root["products"]?[index]["commercialName"] = isComposed ? "Composed identity control" : "Decomposed identity control"
+                root["products"]?[index]["atcCodeIds"] = [String]()
+                root["products"]?[index]["manufacturerIds"] = [String]()
+                root["products"]?[index]["marketingAuthorizationHolderId"] = ["status": "missing"]
+                root["products"]?[index]["regulatoryDocumentIds"] = [String]()
+            }
+            try CatalogueSnapshotShape.verify(root)
+            try CatalogueSnapshotReferences.verify(root)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root)
+            XCTAssertEqual(projection.record(id: composedID)?.name, "Composed identity control")
+            XCTAssertEqual(projection.record(id: decomposedID)?.name, "Decomposed identity control")
+        }
+    }
+
+    func testSharedDocumentOwnerLookupUsesUTF8BytesInBothOrders() throws {
+        XCTAssertTrue(canonicalComposedProductID == canonicalDecomposedProductID)
+        XCTAssertFalse(canonicalComposedProductID.utf8.elementsEqual(canonicalDecomposedProductID.utf8))
+        let expected = try XCTUnwrap(verifiedDirectLinkResolution(
+            approvalScope: "explicit-shared-authorization-direct-link"
+        ))
+        for reversed in [false, true] {
+            let root = try makeCanonicalSharedOwnerFixture(reversed: reversed)
+            let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+            for (productID, documentID) in [
+                (canonicalComposedProductID, canonicalComposedDocumentID),
+                (canonicalDecomposedProductID, canonicalDecomposedDocumentID)
+            ] {
+                let record = try XCTUnwrap(projection.record(id: productID))
+                XCTAssertEqual(record.regulatoryDocuments.map(\.id), [documentID])
+                XCTAssertEqual(record.regulatoryDocuments.first?.directLinkResolution, expected)
+                XCTAssertEqual(projection.directLinkResolution(productID: productID, documentID: documentID, now: directLinkNow),
+                               expected)
+            }
+            XCTAssertEqual(projection.directLinkResolution(productID: canonicalComposedProductID,
+                                                           documentID: canonicalDecomposedDocumentID,
+                                                           now: directLinkNow),
+                           .unavailable(reason: .missingEvidence),
+                           "a deliberate open must not borrow the canonically equivalent other owner's document")
+            XCTAssertEqual(projection.directLinkResolution(productID: canonicalDecomposedProductID,
+                                                           documentID: canonicalComposedDocumentID,
+                                                           now: directLinkNow),
+                           .unavailable(reason: .missingEvidence),
+                           "a deliberate open must not borrow the canonically equivalent other owner's document")
+
+            var mismatch = try makeCanonicalSharedOwnerFixture(reversed: reversed)
+            let composedProduct = try XCTUnwrap(mismatch["products"]?.first {
+                ($0["id"] as? String)?.utf8.elementsEqual(canonicalComposedProductID.utf8) == true
+            })
+            let decomposedDocumentIndex = try XCTUnwrap(mismatch["regulatoryDocuments"]?.firstIndex {
+                ($0["id"] as? String)?.utf8.elementsEqual(canonicalDecomposedDocumentID.utf8) == true
+            })
+            var mismatchedDocument = try XCTUnwrap(mismatch["regulatoryDocuments"]?[decomposedDocumentIndex])
+            mismatchedDocument["directLink"] = try exactDirectEvidence(product: composedProduct, document: mismatchedDocument)
+            mismatch["regulatoryDocuments"]?[decomposedDocumentIndex] = mismatchedDocument
+            try CatalogueSnapshotShape.verify(mismatch)
+            try CatalogueSnapshotReferences.verify(mismatch)
+            let mismatchProjection = try CatalogueDisplayProjection(validatedSnapshot: mismatch, now: directLinkNow)
+            XCTAssertEqual(mismatchProjection.record(id: canonicalDecomposedProductID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .productIdentityMismatch),
+                           "evidence for the other owner must fail closed on its actual byte-exact owner")
+            XCTAssertEqual(mismatchProjection.record(id: canonicalComposedProductID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch),
+                           "one cross-owner participant must close the entire shared destination")
+        }
+    }
+
+    func testExactDuplicateProductIDIsRejectedRatherThanLastWins() throws {
+        var root = try readCatalogueFixture()
+        var duplicate = try XCTUnwrap(root["products"]?.first)
+        duplicate["commercialName"] = "Last-wins duplicate control"
+        root["products"]?.append(duplicate)
+        XCTAssertThrowsError(try CatalogueDisplayProjection(validatedSnapshot: root)) {
+            XCTAssertEqual($0 as? CatalogueSnapshotReferences.Failure, .duplicateIdentity)
+        }
+    }
+
+    func testSharedDocumentDoesNotIgnoreParticipantWhoseOwnerIsMissing() throws {
+        var root = try makeSharedDirectLinkFixture(count: 2)
+        var orphan = try XCTUnwrap(root["regulatoryDocuments"]?.first)
+        orphan["id"] = "rd\u{1f}source.synthetic\u{1f}RD-SHARED-MISSING-OWNER"
+        orphan["sourceRecordKey"] = "RD-SHARED-MISSING-OWNER"
+        orphan["productId"] = "mp\u{1f}source.synthetic\u{1f}SP-SHARED-MISSING-OWNER"
+        root["regulatoryDocuments"]?.append(orphan)
+        let projection = try CatalogueDisplayProjection(validatedSnapshot: root, now: directLinkNow)
+        for product in root["products", default: []].prefix(2) {
+            let productID = try XCTUnwrap(product["id"] as? String)
+            XCTAssertEqual(projection.record(id: productID)?.regulatoryDocuments.first?.directLinkResolution,
+                           .unavailable(reason: .approvalScopeMismatch),
+                           "a participant whose owner is absent must close the shared destination")
+        }
+    }
+
     func testDirectLinkDocumentIDsUseUTF8BytesInBothOrders() throws {
         for reversed in [false, true] {
             var root = try readCatalogueFixture()
@@ -819,6 +927,10 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
     private let directLinkURL = "https://www.anm.ro/_/_RCP/FICT-PRODUCT.pdf"
     private let directLinkDocumentVersion = "ios-rcp-2026-01"
     private let directLinkApprovalReference = "synthetic-ios-link-approval-001"
+    private let canonicalComposedProductID = "mp\u{1f}source.synthetic\u{1f}SP-CANONICAL-Fictivă"
+    private let canonicalDecomposedProductID = "mp\u{1f}source.synthetic\u{1f}SP-CANONICAL-Fictiva\u{0306}"
+    private let canonicalComposedDocumentID = "rd\u{1f}source.synthetic\u{1f}RD-CANONICAL-COMPOSED"
+    private let canonicalDecomposedDocumentID = "rd\u{1f}source.synthetic\u{1f}RD-CANONICAL-DECOMPOSED"
     private var directLinkNow: Date { directLinkDate("2026-06-01T00:00:00Z") }
 
     private func verifiedDirectLinkResolution(
@@ -911,6 +1023,49 @@ final class CatalogueDisplayProjectionTests: XCTestCase {
         direct["strength"] = presentFieldValue(try XCTUnwrap((product["strengthText"] as? [String: Any])?["value"] as? String))
         direct["route"] = presentFieldValue(try XCTUnwrap((product["route"] as? [String: Any])?["value"] as? String))
         return direct
+    }
+
+    private func makeCanonicalSharedOwnerFixture(reversed: Bool) throws -> [String: [[String: Any]]] {
+        var root = try readCatalogueFixture()
+        for key in ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
+                    "marketingAuthorizationHolders"] {
+            root[key] = []
+        }
+        var products = try XCTUnwrap(root["products"])
+        var documents = try XCTUnwrap(root["regulatoryDocuments"])
+        let orderedIDs = reversed ?
+            [canonicalDecomposedProductID, canonicalComposedProductID] :
+            [canonicalComposedProductID, canonicalDecomposedProductID]
+        for (index, ownerID) in orderedIDs.enumerated() {
+            let isComposed = ownerID.utf8.elementsEqual(canonicalComposedProductID.utf8)
+            var product = products[index]
+            product["id"] = ownerID
+            product["sourceProductId"] = isComposed ? "SP-CANONICAL-COMPOSED" : "SP-CANONICAL-DECOMPOSED"
+            product["commercialName"] = isComposed ? "Fictivol canonical composed owner" : "Fictivol canonical decomposed owner"
+            product["cim"] = presentFieldValue(isComposed ? "FICT-CIM-CANONICAL-COMPOSED" : "FICT-CIM-CANONICAL-DECOMPOSED")
+            product["authorizationNumber"] = presentFieldValue(isComposed ? "AUTH-CANONICAL-COMPOSED" : "AUTH-CANONICAL-DECOMPOSED")
+            product["atcCodeIds"] = [String]()
+            product["manufacturerIds"] = [String]()
+            product["marketingAuthorizationHolderId"] = ["status": "missing"]
+            let documentID = isComposed ? canonicalComposedDocumentID : canonicalDecomposedDocumentID
+            var document = documents[index]
+            document["id"] = documentID
+            document["sourceRecordKey"] = isComposed ? "RD-CANONICAL-COMPOSED" : "RD-CANONICAL-DECOMPOSED"
+            document["productId"] = ownerID
+            document["type"] = "RCP"
+            document["url"] = directLinkURL
+            document["language"] = presentFieldValue("ro")
+            document["documentVersion"] = presentFieldValue(directLinkDocumentVersion)
+            product["regulatoryDocumentIds"] = [documentID]
+            document["directLink"] = try exactDirectEvidence(product: product, document: document)
+            products[index] = product
+            documents[index] = document
+        }
+        root["products"] = products
+        root["regulatoryDocuments"] = documents
+        try CatalogueSnapshotShape.verify(root)
+        try CatalogueSnapshotReferences.verify(root)
+        return root
     }
 
     private func makeSharedDirectLinkFixture(count: Int) throws -> [String: [[String: Any]]] {

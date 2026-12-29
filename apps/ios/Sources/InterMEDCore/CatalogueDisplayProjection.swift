@@ -230,8 +230,14 @@ struct CatalogueDisplayProjection: Sendable {
         let manufacturers = Self.keyed(snapshot["manufacturers", default: []], "name")
         let holders = Self.keyed(snapshot["marketingAuthorizationHolders", default: []], "name")
         let ingredients = Self.keyed(snapshot["activeIngredients", default: []], "preferredName")
+        var productsByID: [Data: [String: Any]] = [:]
         var exactProductIdentityCounts: [ExactProductIdentityKey: Int] = [:]
         for product in snapshot["products", default: []] {
+            if let id = product["id"] as? String {
+                guard productsByID.updateValue(product, forKey: Data(id.utf8)) == nil else {
+                    throw CatalogueSnapshotReferences.Failure.duplicateIdentity
+                }
+            }
             if let key = Self.exactProductIdentityKey(for: product) {
                 exactProductIdentityCounts[key, default: 0] += 1
             }
@@ -311,9 +317,7 @@ struct CatalogueDisplayProjection: Sendable {
                   let ownerID = documentRow["productId"] as? String,
                   let projected = documents[Data(documentID.utf8)],
                   let destination = Self.destinationKey(for: projected) else { continue }
-            let owner = snapshot["products", default: []].first(where: {
-                ($0["id"] as? String)?.utf8.elementsEqual(ownerID.utf8) == true
-            })
+            let owner = productsByID[Data(ownerID.utf8)]
             let participantKey = owner.map(Self.destinationParticipantKey(for:)) ??
                 .missingOwner(productID: ownerID)
             var exactBinding: ExactBinding?
@@ -370,7 +374,9 @@ struct CatalogueDisplayProjection: Sendable {
                     now: now
                 )
             )
-            inputs[Data(id.utf8)] = ProjectedProductInput(record: record, form: form, documents: entries)
+            if !entries.isEmpty {
+                inputs[Data(id.utf8)] = ProjectedProductInput(record: record, form: form, documents: entries)
+            }
             let productDocuments = entries.map { entry in
                 entry.detail.resolvingDirectLink(
                     directResolutions[Data(entry.detail.id.utf8)] ?? .unavailable(reason: .missingEvidence)
@@ -413,8 +419,9 @@ struct CatalogueDisplayProjection: Sendable {
 
     /// Return the same sealed record with time-limited document authorization evaluated at the supplied instant.
     func record(id: String, now: Date) -> CatalogueDisplayRecord? {
-        guard let staticRecord = recordsByID[Data(id.utf8)],
-              let input = projectionInputs[Data(id.utf8)] else { return nil }
+        guard let staticRecord = recordsByID[Data(id.utf8)] else { return nil }
+        // Inputs are sparse only where the exact static record has no documents.
+        guard let input = projectionInputs[Data(id.utf8)] else { return staticRecord }
         let resolutions = Self.resolveDirectLinkResolutions(
             product: input.record, form: input.form, documents: input.documents,
             context: DirectLinkResolutionContext(
