@@ -323,6 +323,42 @@ public struct CatalogueSearchIndex: Sendable {
         "amoxicillinum": 2
     ]
 
+    // Split only explicit '+' combination delimiters on authoritative DCI/substance
+    // entries into exact trimmed components. Malformed or non-substance '+' parts
+    // fail closed (return 0) and never infer salt or spelling equivalence.
+    private static func verifiedSubstanceAliasMask(for substance: String) -> UInt64 {
+        let normalized = normalize(substance)
+        guard !normalized.isEmpty else { return 0 }
+        if let bit = verifiedSubstanceAliasBits[normalized] { return bit }
+        guard normalized.contains("+") else { return 0 }
+        let parts = normalized.split(separator: "+", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return 0 }
+        var mask: UInt64 = 0
+        for part in parts {
+            let trimmed = trimASCIISpaces(part)
+            guard !trimmed.isEmpty else { return 0 }
+            let component = String(trimmed)
+            let hasSubstanceWord = lexicalTokens(component).contains { token in
+                guard let word = token.word else { return false }
+                return !isStrengthUnitWord(word)
+            }
+            guard hasSubstanceWord else { return 0 }
+            if let bit = verifiedSubstanceAliasBits[component] {
+                mask |= bit
+            }
+        }
+        return mask
+    }
+
+    private static func trimASCIISpaces(_ value: Substring) -> Substring {
+        let scalars = value.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end, scalars[start] == " " { start = scalars.index(after: start) }
+        while end > start, scalars[scalars.index(before: end)] == " " { end = scalars.index(before: end) }
+        return Substring(scalars[start..<end])
+    }
+
     // Closed abbreviation/full-form groups verified from ANMDMR COMPR. FILM. and CAPS.
     // entries together with the linked official RCP full forms. These are lexical
     // form spellings only; they do not broaden route, release or formulation identity.
@@ -847,12 +883,12 @@ public struct CatalogueSearchIndex: Sendable {
             let formTokens = form.map { lexicalProfile(for: Self.normalize($0)) } ?? []
             let text = Self.uniqueTerms([record.commercialName] + record.searchText)
             var verifiedAliasMask: UInt64 = 0
-            func includeSubstanceAlias(_ substance: String) {
-                guard let bit = Self.verifiedSubstanceAliasBits[Self.normalize(substance)] else { return }
-                verifiedAliasMask |= bit
+            for substance in record.substanceText {
+                verifiedAliasMask |= Self.verifiedSubstanceAliasMask(for: substance)
             }
-            for substance in record.substanceText { includeSubstanceAlias(substance) }
-            if let activeSubstance = record.activeSubstance { includeSubstanceAlias(activeSubstance) }
+            if let activeSubstance = record.activeSubstance {
+                verifiedAliasMask |= Self.verifiedSubstanceAliasMask(for: activeSubstance)
+            }
             let entry = Entry(
                 id: record.productID,
                 name: record.commercialName,
