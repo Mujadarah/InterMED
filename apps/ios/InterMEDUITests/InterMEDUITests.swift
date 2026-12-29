@@ -73,6 +73,8 @@ final class InterMEDUITests: XCTestCase {
 
         code.tap()
         code.typeText("123456")
+        XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                      "Verify must become enabled once the secure code input is ready")
         XCTAssertTrue(verify.isEnabled)
         change.tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
