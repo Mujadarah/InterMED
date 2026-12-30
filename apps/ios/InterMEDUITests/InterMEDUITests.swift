@@ -2,6 +2,11 @@ import Foundation
 import XCTest
 
 final class InterMEDUITests: XCTestCase {
+    private struct NativeEditingMenuAction {
+        let label: String
+        let element: XCUIElement
+    }
+
     @MainActor
     func testNormalLaunchDoesNotOfferFictionalCatalogue() {
         continueAfterFailure = false
@@ -35,10 +40,21 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     func testCatalogueSignInCanCorrectEmailFromEitherEntryPoint() {
         continueAfterFailure = false
+        assertCatalogueSignInCanCorrectEmailFromEitherEntryPoint(sizeSuffix: "default", accessibilityXXXL: false)
+        assertCatalogueSignInCanCorrectEmailFromEitherEntryPoint(sizeSuffix: "accessibility-xxxl", accessibilityXXXL: true)
+    }
+
+    @MainActor
+    private func assertCatalogueSignInCanCorrectEmailFromEitherEntryPoint(sizeSuffix: String, accessibilityXXXL: Bool) {
         let app = XCUIApplication()
+        if accessibilityXXXL {
+            app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        }
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_CATALOGUE_SIGN_IN"] = "1"
         app.launch()
+        defer { app.terminate() }
+        assertCatalogueSignInTabSelected(app)
 
         let firstAddress = "first@example.invalid"
         let secondAddress = "second@example.invalid"
@@ -47,9 +63,24 @@ final class InterMEDUITests: XCTestCase {
         let code = app.secureTextFields["Cod din e-mail"]
         let change = app.buttons["Schimbă adresa de e-mail"]
         let verify = app.buttons["Verifică codul"]
+        scrollContentUntilReachable(email, app: app)
         XCTAssertTrue(email.waitForExistence(timeout: 10))
+        assertInputFullyVisibleAbovePrimaryAction(email, send, app: app)
         email.tap()
-        email.typeText(firstAddress)
+        let partialAddress = "first@ex"
+        email.typeText(partialAddress)
+        let partialAddressVisible = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", partialAddress),
+            object: email
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [partialAddressVisible], timeout: 5), .completed)
+        XCTAssertTrue(send.exists)
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertEqual(email.value as? String, partialAddress)
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertFalse(code.exists)
+        XCTAssertFalse(app.alerts["Codul nu a putut fi trimis"].exists)
+        email.typeText("ample.invalid")
         let firstAddressReady = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", firstAddress),
             object: email
@@ -63,30 +94,75 @@ final class InterMEDUITests: XCTestCase {
                       "Send must be enabled after the complete first address is visible")
         XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Send must be hittable after the complete first address is visible")
+        assertKeyboardLeavesInputAndActionVisible(app, input: email, action: send, label: "Trimite cod prin e-mail")
+        attachSignInScreenshot("intermed-signin-catalog-send-\(sizeSuffix)")
         XCTAssertEqual(email.value as? String, firstAddress,
                        "Email field must still contain the complete first address at the Send tap boundary")
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(firstAddress)."].exists)
         XCTAssertTrue(change.isHittable)
-        attachSignInScreenshot("intermed-signin-code-sent")
 
+        assertInputFullyVisibleAbovePrimaryAction(code, verify, app: app)
         code.tap()
         code.typeText("123456")
         XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5),
                       "Verify must become enabled once the secure code input is ready")
         XCTAssertTrue(verify.isEnabled)
+        assertKeyboardLeavesInputAndActionVisible(app, input: code, action: verify, label: "Verifică codul")
+        attachSignInScreenshot("intermed-signin-catalog-verify-\(sizeSuffix)")
+        scrollContentUntilReachable(change, app: app)
         change.tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         XCTAssertEqual(email.value as? String, firstAddress)
         XCTAssertFalse(code.exists)
-        attachSignInScreenshot("intermed-signin-change-email")
 
+        assertCatalogueSignInTabSelected(app)
+        dismissSoftwareKeyboardWithReturn(app, email: email)
         let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "Settings tab must be hittable after legitimate keyboard dismissal")
         settings.tap()
+        assertSettingsSignInTabSelected(app)
+        scrollContentUntilReachable(email, app: app)
         XCTAssertTrue(email.waitForExistence(timeout: 5))
+        XCTAssertEqual(email.value as? String, firstAddress,
+                       "The corrected Settings form must start from the exact first address before editing")
+        assertInputFullyVisibleAbovePrimaryAction(email, send, app: app)
         email.tap()
-        email.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: firstAddress.count) + secondAddress)
+        XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 5),
+                      "The corrected Settings email field must regain native keyboard focus before editing")
+        email.press(forDuration: 0.8)
+        let editingMenuAction = revealNativeEditingMenuAction(
+            app,
+            labels: ["Selectați tot", "Tăiați", "Select All", "Cut"]
+        )
+        guard let editingMenuAction else {
+            XCTFail("The native iOS editing menu must expose Select All or Cut, including through semantic pagination")
+            return
+        }
+        let cutAction: NativeEditingMenuAction
+        if editingMenuAction.label == "Selectați tot" || editingMenuAction.label == "Select All" {
+            editingMenuAction.element.tap()
+            guard let selectedCutAction = revealNativeEditingMenuAction(app, labels: ["Tăiați", "Cut"]) else {
+                XCTFail("Native Cut must become exposed after Select All selects the address")
+                return
+            }
+            cutAction = selectedCutAction
+        } else {
+            cutAction = editingMenuAction
+        }
+        cutAction.element.tap()
+        let emptyAddress = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == '' OR value == 'Introdu adresa'"),
+            object: email
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [emptyAddress], timeout: 5), .completed,
+                       "Native Cut must empty the completely selected address; observed \(String(describing: email.value))")
+        XCTAssertFalse(code.exists)
+        XCTAssertFalse(send.isEnabled, "Send must remain disabled after the selected address is cut")
+        email.tap()
+        email.typeText(secondAddress)
         let secondAddressReady = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "value == %@", secondAddress),
             object: email
@@ -100,16 +176,174 @@ final class InterMEDUITests: XCTestCase {
                       "Send must be enabled after the complete corrected address is visible")
         XCTAssertTrue(send.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Send must be hittable after the complete corrected address is visible")
+        assertKeyboardLeavesInputAndActionVisible(app, input: email, action: send, label: "Trimite cod prin e-mail")
+        attachSignInScreenshot("intermed-signin-settings-send-\(sizeSuffix)")
         XCTAssertEqual(email.value as? String, secondAddress,
                        "Email field must still contain the complete corrected address at the Send tap boundary")
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(secondAddress)."].exists)
         XCTAssertFalse(verify.isEnabled, "The previous code must not carry over to the corrected address.")
+        assertInputFullyVisibleAbovePrimaryAction(code, verify, app: app)
+        code.tap()
+        code.typeText("012345")
+        XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5),
+                      "Verify must become enabled once the corrected secure code input is ready")
+        XCTAssertEqual(code.value as? String, "••••••",
+                       "The corrected secure code must remain masked as six digits without exposing the leading zero")
+        assertKeyboardLeavesInputAndActionVisible(app, input: code, action: verify, label: "Verifică codul")
+        attachSignInScreenshot("intermed-signin-settings-verify-\(sizeSuffix)")
+        scrollContentUntilReachable(change, app: app)
         change.tap()
         XCTAssertTrue(email.waitForExistence(timeout: 5))
         XCTAssertEqual(email.value as? String, secondAddress)
         XCTAssertFalse(code.exists)
+    }
+
+    @MainActor
+    private func assertCatalogueSignInTabSelected(_ app: XCUIApplication) {
+        let catalogue = app.tabBars.buttons["Catalog"]
+        XCTAssertTrue(catalogue.exists, "Catalog tab must exist before sign-in navigation")
+        XCTAssertTrue(catalogue.isSelected, "Catalog tab must be selected during the Catalog sign-in phase")
+        XCTAssertTrue(app.navigationBars["Medicamente"].exists,
+                      "The unique Medicamente navigation bar must be visible during the Catalog sign-in phase")
+    }
+
+    @MainActor
+    private func assertSettingsSignInTabSelected(_ app: XCUIApplication) {
+        let settings = app.tabBars.buttons["Stare și setări"]
+        XCTAssertTrue(settings.exists, "Settings tab must exist after the semantic tab tap")
+        XCTAssertTrue(settings.isSelected, "Settings tab must be selected after the semantic tab tap")
+        XCTAssertTrue(app.navigationBars["Stare și setări"].waitForExistence(timeout: 5),
+                      "The unique Settings navigation bar must appear after the semantic tab tap")
+    }
+
+    @MainActor
+    private func dismissSoftwareKeyboardWithReturn(_ app: XCUIApplication, email: XCUIElement) {
+        let keyboard = app.keyboards.element
+        guard keyboard.exists else { return }
+        email.tap()
+        email.typeText("\n")
+        let dismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: keyboard
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [dismissed], timeout: 5),
+            .completed,
+            "The native email keyboard Done action must remove the software keyboard before tab navigation"
+        )
+    }
+
+    @MainActor
+    private func revealNativeEditingMenuAction(_ app: XCUIApplication, labels: [String]) -> NativeEditingMenuAction? {
+        let paginationLabels = ["Înainte", "Next"]
+        for page in 0..<4 {
+            logNativeEditingMenuControls(app, page: page)
+            for label in labels {
+                if let element = uniqueVisibleHittableMenuAction(app, label: label) {
+                    return NativeEditingMenuAction(label: label, element: element)
+                }
+            }
+            guard page < 3, let next = uniquePaginationButton(app, labels: paginationLabels) else {
+                return nil
+            }
+            next.tap()
+        }
+        return nil
+    }
+
+    @MainActor
+    private func uniqueVisibleHittableMenuAction(_ app: XCUIApplication, label: String) -> XCUIElement? {
+        let predicate = NSPredicate(format: "label == %@", label)
+        let visible = [
+            app.menuItems.matching(predicate),
+            app.buttons.matching(predicate)
+        ].flatMap { query in
+            query.allElementsBoundByIndex.filter { $0.exists && $0.isHittable }
+        }
+        guard visible.count == 1 else { return nil }
+        return visible[0]
+    }
+
+    @MainActor
+    private func uniquePaginationButton(_ app: XCUIApplication, labels: [String]) -> XCUIElement? {
+        let predicate = NSPredicate(format: "label IN %@", labels)
+        let visible = [
+            app.buttons.matching(predicate),
+            app.images.matching(predicate)
+        ].flatMap { query in
+            query.allElementsBoundByIndex.filter { $0.exists }
+        }
+        guard visible.count == 1 else { return nil }
+        return visible[0]
+    }
+
+    @MainActor
+    private func logNativeEditingMenuControls(_ app: XCUIApplication, page: Int) {
+        let labels = ["Lipiți", "Selectați", "Selectați tot", "Tăiați", "Copiați", "Auto-completare", "Înainte", "Înapoi", "Paste", "Select", "Select All", "Cut", "Copy", "Next", "Previous"]
+        let query = app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", labels))
+        for element in query.allElementsBoundByIndex where element.exists {
+            print("NATIVE_EDIT_MENU page=\(page) type=\(element.elementType.rawValue) label=\(element.label) hittable=\(element.isHittable) frame=\(element.frame)")
+        }
+    }
+
+    @MainActor
+    private func scrollContentUntilReachable(_ element: XCUIElement, app: XCUIApplication) {
+        for _ in 0..<4 where !element.isHittable {
+            app.swipeUp()
+        }
+    }
+
+    @MainActor
+    private func assertInputFullyVisibleAbovePrimaryAction(_ input: XCUIElement, _ action: XCUIElement, app: XCUIApplication) {
+        let window = app.windows.element(boundBy: 0)
+        XCTAssertTrue(window.exists, "The app window must exist for input visibility QA")
+        XCTAssertTrue(action.waitForExistence(timeout: 5), "The primary action must exist for input visibility QA")
+        for (frame, frameLabel) in [(input.frame, input.label), (action.frame, action.label)] {
+            XCTAssertTrue(frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite,
+                          "\(frameLabel) frame must be finite: \(frame)")
+            XCTAssertFalse(frame.isEmpty, "\(frameLabel) frame must be nonempty: \(frame)")
+            XCTAssertTrue(window.frame.contains(frame),
+                          "\(frameLabel) frame must be fully inside the app window; frame \(frame), window \(window.frame)")
+        }
+        XCTAssertLessThanOrEqual(
+            input.frame.maxY,
+            action.frame.minY + 1,
+            "\(input.label) must end above the primary action before activation; input frame \(input.frame), action frame \(action.frame)"
+        )
+    }
+
+    @MainActor
+    private func assertKeyboardLeavesInputAndActionVisible(_ app: XCUIApplication, input: XCUIElement, action button: XCUIElement, label: String) {
+        let keyboard = app.keyboards.element
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Software keyboard must remain present for keyboard-visibility QA")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", label)).count, 1,
+                       "Exactly one logical \(label) action must be exposed")
+        XCTAssertTrue(input.exists, "The active input must exist while the keyboard is present")
+        XCTAssertTrue(input.isHittable, "The active input must remain hittable while the keyboard is present")
+        XCTAssertTrue(button.isEnabled, "\(label) must be enabled while the keyboard is present")
+        XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 5),
+                      "\(label) must remain hittable while the keyboard is present")
+        let window = app.windows.element(boundBy: 0)
+        XCTAssertTrue(window.exists, "The app window must exist for keyboard geometry QA")
+        for (frame, frameLabel) in [(input.frame, input.label), (button.frame, label), (keyboard.frame, "software keyboard")] {
+            XCTAssertTrue(frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite,
+                          "\(frameLabel) frame must be finite: \(frame)")
+            XCTAssertFalse(frame.isEmpty, "\(frameLabel) frame must be nonempty: \(frame)")
+            XCTAssertTrue(window.frame.contains(frame),
+                          "\(frameLabel) frame must be fully inside the app window; frame \(frame), window \(window.frame)")
+        }
+        XCTAssertLessThanOrEqual(
+            input.frame.maxY,
+            keyboard.frame.minY + 1,
+            "The active input must end above the software keyboard; input frame \(input.frame), keyboard frame \(keyboard.frame)"
+        )
+        XCTAssertLessThanOrEqual(
+            button.frame.maxY,
+            keyboard.frame.minY + 1,
+            "\(label) must end above the software keyboard; button frame \(button.frame), keyboard frame \(keyboard.frame)"
+        )
     }
 
     @MainActor
@@ -158,6 +392,11 @@ final class InterMEDUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(code.waitForExistence(timeout: 5))
         XCTAssertFalse(verify.isEnabled, "A fresh challenge must not reuse the previous code.")
+        XCTAssertTrue(app.staticTexts["Codul a fost trimis la \(address)."].exists)
+        code.tap()
+        code.typeText("012345")
+        XCTAssertTrue(verify.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(verify.isEnabled)
     }
 
     @MainActor

@@ -83,8 +83,13 @@ final class NativeReferenceState {
     private(set) var controlledFixtureClockRevision = 0
     #endif
     private(set) var hasPrivateSession = false
-    private(set) var sentCatalogueCodeAddress: String?
-    private(set) var catalogueAuthBusy = false
+    var signIn = CatalogueSignIn()
+    private var signingOut = false
+    var catalogueAuthBusy: Bool { signingOut || signIn.action != nil }
+    var signInLocked: Bool {
+        catalogueAuthBusy || catalogueIsUpdating || localDataIsClearing || hasPrivateSession ||
+            showsCatalogueAuthError || showsCatalogueCodeRequestError
+    }
     var showsCatalogueAuthError = false
     var showsCatalogueCodeRequestError = false
 
@@ -183,16 +188,26 @@ final class NativeReferenceState {
                                                account: account) }
     }
 
-    func requestCatalogueCode(address: String) async {
-        guard canSignInForCatalogue, !catalogueAuthBusy, !hasPrivateSession else { return }
-        catalogueAuthBusy = true
-        defer { catalogueAuthBusy = false }
-        do {
-            sentCatalogueCodeAddress = try await sendCatalogueEmailCode(to: address)
-        } catch {
-            // The account clears the pending token before requesting another one.
-            sentCatalogueCodeAddress = nil
-            showsCatalogueCodeRequestError = true
+    // Reserve the shared form synchronously, before a second tab can schedule another task.
+    func submitSignIn(_ action: CatalogueSignIn.Action, currentQuery: @escaping @MainActor () -> String) {
+        guard canSignInForCatalogue, !signInLocked, let request = signIn.begin(action) else { return }
+        Task {
+            switch request.action {
+            case .send, .resend:
+                do {
+                    let address = try await sendCatalogueEmailCode(to: request.address)
+                    _ = signIn.finish(request, .sent(address))
+                } catch {
+                    // Requesting another code already discarded the local token.
+                    if signIn.finish(request, .requestFailed) { showsCatalogueCodeRequestError = true }
+                }
+            case .changeEmail:
+                await account.cancelPendingEmailCode()
+                _ = signIn.finish(request, .changed)
+            case .verify:
+                await verifyCatalogueCode(request, currentQuery: currentQuery)
+                search(currentQuery())
+            }
         }
     }
 
@@ -201,7 +216,7 @@ final class NativeReferenceState {
         if Self.resendFailureFixtureEnabled {
             // The simulator fixture never sends mail or creates an account session.
             guard address == "resend@example.invalid" else { throw AppleCatalogueAccount.Failure.invalidEmail }
-            if sentCatalogueCodeAddress != nil { throw AppleCatalogueAccount.Failure.transport }
+            if signIn.sentAddress != nil { throw AppleCatalogueAccount.Failure.transport }
             return address
         }
         if Self.signInFixtureEnabled || Self.sessionLifecycleFixtureEnabled {
@@ -213,50 +228,40 @@ final class NativeReferenceState {
         return try await account.sendEmailCode(to: address)
     }
 
-    func changeCatalogueEmail() async -> String? {
-        guard canSignInForCatalogue, let address = sentCatalogueCodeAddress,
-              !catalogueAuthBusy, !hasPrivateSession, !localDataIsClearing else { return nil }
-        catalogueAuthBusy = true
-        defer { catalogueAuthBusy = false }
-        await account.cancelPendingEmailCode()
-        sentCatalogueCodeAddress = nil
-        showsCatalogueAuthError = false
-        return address
-    }
-
-    func verifyCatalogueCode(_ code: String, query: String) async {
-        guard canSignInForCatalogue, sentCatalogueCodeAddress != nil, !catalogueAuthBusy,
-              !catalogueIsUpdating, !hasPrivateSession else { return }
+    private func verifyCatalogueCode(_ request: CatalogueSignIn.Request, currentQuery: @MainActor () -> String) async {
         #if DEBUG && targetEnvironment(simulator)
         if Self.sessionLifecycleFixtureEnabled {
-            catalogueAuthBusy = true
-            defer { catalogueAuthBusy = false }
-            guard code == "123456" else {
-                showsCatalogueAuthError = true
+            guard request.code == "123456" else {
+                if signIn.finish(request, .verificationFailed(.pending)) { showsCatalogueAuthError = true }
                 return
             }
-            sentCatalogueCodeAddress = nil
+            guard signIn.finish(request, .verified) else { return }
             sessionLifecycleFixtureActive = true
             hasPrivateSession = true
             return
         }
         #endif
-        guard !Self.signInFixtureEnabled else { return }
-        catalogueAuthBusy = true
-        defer { catalogueAuthBusy = false }
+        guard !Self.signInFixtureEnabled else {
+            _ = signIn.finish(request, .verificationFailed(.pending))
+            return
+        }
         do {
-            try await account.verifyEmailCode(code)
-            sentCatalogueCodeAddress = nil
+            try await account.verifyEmailCode(request.code)
+            guard signIn.finish(request, .verified) else { return }
             didOpenOfficial = false
             hasPrivateSession = true
-            await openOfficial(query: query)
-        } catch { showsCatalogueAuthError = true }
+            await openOfficial(currentQuery: currentQuery)
+        } catch {
+            let challenge = await account.localEmailChallenge
+            guard signIn.finish(request, .verificationFailed(challenge)) else { return }
+            showsCatalogueAuthError = true
+        }
     }
 
     func signOutOfCatalogue(query: String) async {
         guard !Self.signInFixtureEnabled, !usesRecoveryFixture, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
-        catalogueAuthBusy = true
-        defer { catalogueAuthBusy = false }
+        signingOut = true
+        defer { signingOut = false }
         #if DEBUG && targetEnvironment(simulator)
         sessionLifecycleFixtureActive = false
         #endif
@@ -265,7 +270,7 @@ final class NativeReferenceState {
         officialSnapshot = nil
         invalidateCatalogueSearchState(query: query)
         if !isDemoSelected { snapshot = nil }
-        sentCatalogueCodeAddress = nil
+        signIn = CatalogueSignIn()
         didOpenOfficial = false
         do {
             #if DEBUG && targetEnvironment(simulator)
@@ -309,7 +314,7 @@ final class NativeReferenceState {
         }
     }
 
-    func openOfficial(query: String) async {
+    func openOfficial(currentQuery: @MainActor () -> String) async {
         guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else { return }
         didOpenOfficial = true
         catalogueIsUpdating = true
@@ -327,7 +332,7 @@ final class NativeReferenceState {
         hasPrivateSession = await privateSessionIsActive
         do {
             officialSnapshot = try await runtime.openOrDownload().map(NativeCatalogueSnapshot.init)
-            if !isDemoSelected { snapshot = officialSnapshot; search(query) }
+            if !isDemoSelected { snapshot = officialSnapshot; search(currentQuery()) }
         } catch is CancellationError {
             didOpenOfficial = false
         } catch {
@@ -540,7 +545,7 @@ final class NativeReferenceState {
     }
 
     func clearLocalData() async -> Bool {
-        guard canSavePreferences, !catalogueIsUpdating, !localDataIsClearing, let store else { return false }
+        guard canSavePreferences, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing, let store else { return false }
         localDataIsClearing = true
         defer { localDataIsClearing = false }
         // Remove the view even if the operation only partially completes.

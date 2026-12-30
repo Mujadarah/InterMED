@@ -64,6 +64,7 @@ private struct WrapFlowLayout: Layout {
 @MainActor
 private struct InterMEDHome: View {
     private enum AppTab: Hashable { case catalogue, favorites, settings }
+    private enum SignInField: Hashable { case email(AppTab), code(AppTab) }
     private static let anmdmrNomenclatorURL = OfficialCatalogueSearch.anmdmrNomenclatorURL
 
     private enum OfficialDocumentKind {
@@ -134,8 +135,8 @@ private struct InterMEDHome: View {
     @State private var copiedCIMProductID: String?
     @State private var capturedDocumentOpen: String?
     @State private var documentLinkClockRevision = 0
-    @State private var catalogueEmail = ""
-    @State private var catalogueCode = ""
+    @FocusState private var signInFocus: SignInField?
+    @State private var restoreSignInFocus = false
     @State private var activeCatalogueFilterDimension: CatalogueFilterDimension?
 
     var body: some View {
@@ -153,10 +154,20 @@ private struct InterMEDHome: View {
         .disabled(catalogue.localDataIsClearing)
         .onChange(of: selectedTab) { _, tab in
             if tab != .catalogue { catalogueSearchFocused = false }
+            signInFocus = nil
+            restoreSignInFocus = false
+        }
+        .onChange(of: settledSignIn) { _, completion in
+            guard completion != nil, restoreSignInFocus else { return }
+            restoreSignInFocus = false
+            guard scenePhase == .active, !catalogue.hasPrivateSession, !catalogueSearchFocused,
+                  selectedTab == .settings || (selectedTab == .catalogue && route.isEmpty && catalogue.snapshot == nil)
+            else { return }
+            signInFocus = catalogue.signIn.sentAddress == nil ? .email(selectedTab) : .code(selectedTab)
         }
         .task {
             catalogue.openPreferences()
-            await catalogue.openOfficial(query: query)
+            await catalogue.openOfficial { query }
             catalogue.search(query)
         }
         .task(id: catalogue.catalogueDeadline) {
@@ -166,6 +177,7 @@ private struct InterMEDHome: View {
             await catalogue.clearExpiredCatalogue(query: query)
         }
         .onChange(of: scenePhase) { _, phase in
+            if phase != .active { restoreSignInFocus = false }
             if phase == .active { Task { await catalogue.clearExpiredCatalogue(query: query) } }
         }
         .onChange(of: catalogue.snapshot?.accessRevision) { _, _ in
@@ -248,7 +260,11 @@ private struct InterMEDHome: View {
         .alert("Accesul privat la catalog nu a putut fi confirmat", isPresented: $catalogue.showsCatalogueAuthError) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Verifică adresa, codul și conexiunea, apoi încearcă din nou.")
+            if catalogue.signIn.needsFreshCode {
+                Text("Verificarea nu s-a încheiat. Solicită un cod nou.")
+            } else {
+                Text("Verifică adresa, codul și conexiunea, apoi încearcă din nou.")
+            }
         }
         .alert("Codul nu a putut fi trimis", isPresented: $catalogue.showsCatalogueCodeRequestError) {
             Button("OK", role: .cancel) {}
@@ -266,7 +282,9 @@ private struct InterMEDHome: View {
         NavigationStack(path: $route) {
             searchableCatalogueList
                 .navigationTitle("Medicamente")
-                .navigationBarTitleDisplayMode(catalogueSearchFocused || !query.isEmpty ? .inline : .automatic)
+                .navigationBarTitleDisplayMode(
+                    prioritizeSignInInput(in: .catalogue) || catalogueSearchFocused || !query.isEmpty ? .inline : .automatic
+                )
                 .navigationDestination(for: CatalogueProductIdentity.self) { routeID in
                     let id = routeID.rawValue
                     if let medicine = catalogue.snapshot?.medicine(id) {
@@ -283,11 +301,17 @@ private struct InterMEDHome: View {
         dynamicTypeSize.isAccessibilitySize
     }
 
+    private func prioritizeSignInInput(in tab: AppTab) -> Bool {
+        dynamicTypeSize.isAccessibilitySize && showsSignInPrimaryAction(in: tab)
+    }
+
     private var searchableCatalogueList: some View {
         // Search stays in the catalogue layout instead of entering a system
         // search presentation that can cover tab navigation on iPhone.
         VStack(spacing: 0) {
-            compactDevelopmentWarning
+            if !prioritizeSignInInput(in: .catalogue) {
+                compactDevelopmentWarning
+            }
             if catalogue.snapshot != nil {
                 VStack(spacing: 6) {
                     HStack(spacing: 10) {
@@ -328,6 +352,9 @@ private struct InterMEDHome: View {
                 .padding(.bottom, 6)
             }
             catalogueList.scrollDismissesKeyboard(.interactively)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            signInPrimaryAction(in: .catalogue)
         }
     }
 
@@ -453,6 +480,12 @@ private struct InterMEDHome: View {
 
     private var catalogueList: some View {
         List {
+            if prioritizeSignInInput(in: .catalogue) {
+                compactDevelopmentWarning
+                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
             if filterChipsScrollWithCatalogue, catalogue.snapshot != nil {
                 Section {
                     catalogueFilterChips
@@ -470,10 +503,17 @@ private struct InterMEDHome: View {
                     .accessibilityIdentifier("official-catalogue-loading")
             } else if catalogue.canSignInForCatalogue && !catalogue.hasPrivateSession {
                 Section {
-                    Text("Niciun catalog disponibil")
-                        .foregroundStyle(.secondary)
-                    Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
-                    privateCatalogueSignInFields
+                    if prioritizeSignInInput(in: .catalogue) {
+                        privateCatalogueSignInFields(in: .catalogue)
+                        Text("Niciun catalog disponibil")
+                            .foregroundStyle(.secondary)
+                        Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
+                    } else {
+                        Text("Niciun catalog disponibil")
+                            .foregroundStyle(.secondary)
+                        Text("Folosește adresa autorizată pentru InterMED. Nu ai nevoie de un cont la ANMDMR, sursa catalogului.")
+                        privateCatalogueSignInFields(in: .catalogue)
+                    }
                 } header: {
                     Text("Conectează-te la InterMED")
                         .accessibilityIdentifier("catalogue-sign-in-heading")
@@ -1458,62 +1498,154 @@ private struct InterMEDHome: View {
                 }
                 .disabled(catalogue.catalogueAuthBusy || catalogue.catalogueIsUpdating || catalogue.localDataIsClearing)
             } else {
-                privateCatalogueSignInFields
+                privateCatalogueSignInFields(in: .settings)
             }
         }
         .disabled(catalogue.localDataIsClearing)
     }
 
+    // Wait for any failure alert to close before moving focus to the active tab.
+    private var settledSignIn: UUID? {
+        if catalogue.showsCatalogueAuthError || catalogue.showsCatalogueCodeRequestError { return nil }
+        return catalogue.signIn.lastCompletion
+    }
+
+    private func submitSignIn(_ action: CatalogueSignIn.Action) {
+        signInFocus = nil
+        restoreSignInFocus = true
+        catalogue.submitSignIn(action) { query }
+    }
+
+    private func showsSignInPrimaryAction(in tab: AppTab) -> Bool {
+        guard catalogue.canSignInForCatalogue, !catalogue.hasPrivateSession else { return false }
+        switch tab {
+        case .catalogue:
+            return route.isEmpty && catalogue.snapshot == nil && !catalogue.catalogueIsUpdating
+        case .settings:
+            return true
+        case .favorites:
+            return false
+        }
+    }
+
     @ViewBuilder
-    private var privateCatalogueSignInFields: some View {
-        let sentAddress = catalogue.sentCatalogueCodeAddress
-        if let sentAddress {
-            Text("Codul a fost trimis la \(sentAddress).")
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Schimbă adresa de e-mail") {
-                Task {
-                    guard let previousAddress = await catalogue.changeCatalogueEmail() else { return }
-                    catalogueEmail = previousAddress
-                    catalogueCode = ""
+    private func signInPrimaryAction(in tab: AppTab) -> some View {
+        if showsSignInPrimaryAction(in: tab) {
+            let form = catalogue.signIn
+            let locked = selectedTab != tab || catalogue.signInLocked
+            let sending = form.sentAddress == nil
+            let action: CatalogueSignIn.Action = sending ? .send : .verify
+            VStack(spacing: 0) {
+                Divider()
+                Button(sending ? "Trimite cod prin e-mail" : "Verifică codul") {
+                    submitSignIn(action)
                 }
+                .disabled(locked || !form.canBegin(action))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
             }
-            .disabled(catalogue.catalogueAuthBusy)
-            SecureField("Cod din e-mail", text: $catalogueCode)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-            Button("Verifică codul") {
-                let code = catalogueCode
-                catalogueCode = ""
-                Task {
-                    await catalogue.verifyCatalogueCode(code, query: query)
-                    catalogue.search(query)
-                }
+            .background(.bar)
+        }
+    }
+
+    @ViewBuilder
+    private func privateCatalogueSignInFields(in tab: AppTab) -> some View {
+        let form = catalogue.signIn
+        let locked = selectedTab != tab || catalogue.signInLocked
+        if let sentAddress = form.sentAddress {
+            if prioritizeSignInInput(in: tab) {
+                signInCodeField(in: tab, locked: locked)
+                Button("Schimbă adresa de e-mail") { submitSignIn(.changeEmail) }
+                    .disabled(locked)
+                Text("Codul a fost trimis la \(sentAddress).")
+                    .fixedSize(horizontal: false, vertical: true)
+                signInCodeLabel
+            } else {
+                Text("Codul a fost trimis la \(sentAddress).")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Schimbă adresa de e-mail") { submitSignIn(.changeEmail) }
+                    .disabled(locked)
+                signInCodeLabel
+                signInCodeField(in: tab, locked: locked)
             }
-            .disabled(catalogue.catalogueAuthBusy || catalogueCode.utf8.count != 6)
         } else {
-            TextField("E-mailul contului privat", text: $catalogueEmail)
-                .textContentType(.emailAddress)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            VStack(alignment: .leading, spacing: 6) {
+                if prioritizeSignInInput(in: tab) {
+                    signInEmailField(in: tab, locked: locked)
+                    Text("E-mailul contului privat")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                } else {
+                    Text("E-mailul contului privat")
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                    signInEmailField(in: tab, locked: locked)
+                }
+                Text(verbatim: "Adresa trebuie să fie completă, de forma nume@domeniu.ro.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        let address = sentAddress ?? catalogueEmail
-        Button(sentAddress == nil ? "Trimite cod prin e-mail" : "Trimite alt cod") {
-            catalogueCode = ""
-            Task { await catalogue.requestCatalogueCode(address: address) }
+        if form.sentAddress != nil {
+            Button("Trimite alt cod") { submitSignIn(.resend) }
+                .disabled(locked || !form.canBegin(.resend))
         }
-        .disabled(catalogue.catalogueAuthBusy || address.isEmpty)
-        if catalogue.catalogueAuthBusy {
-            ProgressView(sentAddress == nil ? "Se solicită codul" : "Se verifică codul")
+        if let action = form.action {
+            switch action {
+            case .send: ProgressView("Se trimite codul…")
+            case .resend: ProgressView("Se retrimite codul…")
+            case .verify: ProgressView("Se verifică codul…")
+            case .changeEmail: ProgressView("Se schimbă adresa de e-mail…")
+            }
         }
         Text("Catalogul salvat rămâne disponibil offline cât timp sesiunea acestui dispozitiv este valabilă.")
             .font(.footnote)
             .foregroundStyle(.secondary)
     }
 
+    private func signInEmailField(in tab: AppTab, locked: Bool) -> some View {
+        TextField("E-mailul contului privat", text: $catalogue.signIn.email, prompt: Text("Introdu adresa"))
+            .textContentType(.emailAddress)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onSubmit { signInFocus = nil }
+            .focused($signInFocus, equals: .email(tab))
+            .accessibilityLabel("E-mailul contului privat")
+            .disabled(locked)
+    }
+
+    private var signInCodeLabel: some View {
+        Text("Cod din e-mail · 6 cifre")
+            .font(.subheadline)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+    }
+
+    private func signInCodeField(in tab: AppTab, locked: Bool) -> some View {
+        SecureField("Cod din e-mail", text: $catalogue.signIn.code, prompt: Text("Introdu codul"))
+            .keyboardType(.numberPad)
+            .textContentType(.oneTimeCode)
+            .focused($signInFocus, equals: .code(tab))
+            .accessibilityLabel("Cod din e-mail")
+            .accessibilityHint("Introdu cele 6 cifre din e-mail.")
+            .disabled(locked)
+    }
+
     private var settingsTab: some View {
         NavigationStack {
             Form {
+                if catalogue.canSignInForCatalogue, prioritizeSignInInput(in: .settings) {
+                    privateCatalogueAccess
+                }
                 #if DEBUG
                 Section("Instrumente de dezvoltare") {
                     NavigationLink("Calculatoare de test") { DevelopmentCalculatorsView() }
@@ -1524,7 +1656,7 @@ private struct InterMEDHome: View {
                     }
                 }
                 #endif
-                if catalogue.canSignInForCatalogue {
+                if catalogue.canSignInForCatalogue, !prioritizeSignInInput(in: .settings) {
                     privateCatalogueAccess
                 }
                 Section("Catalog local") {
@@ -1612,12 +1744,17 @@ private struct InterMEDHome: View {
                     Button("Șterge căutările recente", role: .destructive) { confirmsRecentClear = true }
                         .disabled(!catalogue.canSavePreferences || catalogue.preferences.visibleRecents(at: .now).isEmpty)
                     Button("Șterge toate datele locale", role: .destructive) { confirmsLocalClear = true }
-                        .disabled(!catalogue.canSavePreferences || catalogue.catalogueIsUpdating)
+                        .disabled(!catalogue.canSavePreferences || catalogue.catalogueIsUpdating || catalogue.catalogueAuthBusy)
                         .accessibilityIdentifier("open-local-data-reset")
                     if catalogue.localDataIsClearing { ProgressView("Se șterg datele locale") }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                signInPrimaryAction(in: .settings)
+            }
             .navigationTitle("Stare și setări")
+            .navigationBarTitleDisplayMode(prioritizeSignInInput(in: .settings) ? .inline : .automatic)
             .confirmationDialog("Deschizi datele demonstrative?", isPresented: $confirmsDemoChange) {
                 Button("Deschide datele fictive") {
                     catalogue.showDemo()
