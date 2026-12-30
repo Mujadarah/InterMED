@@ -1,0 +1,193 @@
+# Experimental comparison only. No PR, main, release, or required-check change.
+version: 2.1
+
+# Deny by default, including onboarding pushes. Explicit parameter + manual
+# GitHub App event + exact branch are all required before compute starts.
+parameters:
+  run_native_comparison:
+    type: boolean
+    default: false
+
+jobs:
+  compare-original-shard-two:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    environment:
+      SHARD_ID: two
+    steps:
+      - checkout
+      - run:
+          name: Compare original native shard two, once
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 6m
+          command: |
+            set -euo pipefail
+            export GITHUB_WORKSPACE="$PWD"
+            export RUNNER_TEMP="$PWD/.circleci-pilot-work"
+            mkdir -p "$RUNNER_TEMP" circleci-pilot-evidence
+            evidence="$PWD/circleci-pilot-evidence"
+            # One exact source commit plus two pilot configuration paths only.
+            [[ "${CIRCLE_BRANCH:-}" == raziel/circleci-native-shard-two-ccabab63 ]]
+            [[ "$(git rev-parse HEAD^)" == ccabab6346e19b612cc9998219194ae6a8b28f2d ]]
+            [[ "$(git rev-parse HEAD^^{tree})" == 1d99dececbec9f1b0c899ee2fa0f51e866483577 ]]
+            expected="$(printf '%s\n' .circleci/config.yml scripts/ci/circleci-unchanged-ios-shard.sh | LC_ALL=C sort)"
+            actual="$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)"
+            [[ "$actual" == "$expected" ]]
+            [[ "$(git hash-object apps/ios/InterMEDUITests/InterMEDUITests.swift)" == 882f98f425aea2e8ec9aa067cfe61f1625f61648 ]]
+            [[ "$(git hash-object .github/workflows/ios-checks.yml)" == 616033d8f3bd6b7a01b05ba30ed15c06df24eb70 ]]
+            [[ "$(git hash-object .github/ios-ui-shards.json)" == f1d0d242611ac920b8f667d31a0497e8c6a3dd3d ]]
+            [[ "$(git hash-object scripts/ci/verify-ios-ui-shards.py)" == c32798a722f2e4eb8b6a402a6c8ce8675ac731c0 ]]
+            printf '95cdf4316d4d58e8a187c31bf93c70a7ec1bfc3e35d50fe79ad7388f68e228b8  scripts/ci/circleci-unchanged-ios-shard.sh\n' | shasum -a 256 -c -
+            {
+              git rev-parse HEAD HEAD^
+              sw_vers
+              uname -m
+              xcodebuild -version
+              swift --version
+              sysctl hw.ncpu hw.memsize
+              vm_stat
+              df -h "$PWD"
+            } > "$evidence/environment-before.txt"
+            [[ "$(xcodebuild -version | tail -1)" == 'Build version 17F113' ]]
+            xcrun simctl list runtimes --json > "$evidence/runtimes.json"
+            xcrun simctl list devices available --json > "$evidence/devices.json"
+            python3 - "$evidence" <<'PY'
+            import json, pathlib, sys
+            root = pathlib.Path(sys.argv[1])
+            ios = "com.apple.CoreSimulator.SimRuntime.iOS-"
+            devices = json.loads((root / "devices.json").read_text())["devices"]
+            runtimes = sorted(
+                (key for key in devices if key.startswith(ios)),
+                key=lambda key: tuple(int(part) for part in key[len(ios):].split("-")),
+                reverse=True,
+            )
+            for runtime in runtimes:
+                phones = sorted(
+                    (d for d in devices[runtime] if d["isAvailable"] and d["name"].startswith("iPhone")),
+                    key=lambda d: (d["name"] != "iPhone 17", d["name"], d["udid"]),
+                )
+                if not phones:
+                    continue
+                chosen = phones[0]
+                if runtime != ios+"26-5" or chosen["name"] != "iPhone 17":
+                    sys.exit("Original GitHub simulator selection would differ; stop without substituting.")
+                runtime_entries = json.loads((root / "runtimes.json").read_text())["runtimes"]
+                match, = [r for r in runtime_entries if r["identifier"] == runtime and r["isAvailable"]]
+                selection = {
+                    "selected": chosen["name"], "runtime": runtime,
+                    "runtime_build": match.get("buildversion"), "github_runtime_build": "23F77",
+                    "same_runtime_build": match.get("buildversion") == "23F77",
+                    "udid": chosen["udid"],
+                }
+                (root/"selection.json").write_text(json.dumps(selection,indent=2)+"\n")
+                print(json.dumps(selection,indent=2))
+                break
+            else:
+                sys.exit("No matching simulator available.")
+            PY
+            python3 scripts/ci/verify-ios-ui-shards.py \
+              --manifest .github/ios-ui-shards.json \
+              --test-file apps/ios/InterMEDUITests/InterMEDUITests.swift
+            # Run the actual, unchanged GitHub job body once. It includes the
+            # exact 16 general tests plus one focused clipboard test and its proof.
+            # Only the runner/workspace bindings differ; no test retry or bypass.
+            python3 - "$PWD" "$evidence" <<'PY'
+            import signal, subprocess, sys, pathlib, os, time, shutil
+            root, evidence = map(pathlib.Path, sys.argv[1:])
+            shard_root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ios-ui-shard-two"
+            start = time.monotonic()
+            process = subprocess.Popen(
+                ["/bin/bash", str(root/"scripts/ci/circleci-unchanged-ios-shard.sh")],
+                cwd=root/"apps/ios", start_new_session=True,
+            )
+            status = 1
+            try:
+                status = process.wait(timeout=2400)
+            except subprocess.TimeoutExpired:
+                print("Pilot exceeded 40-minute execution cap", flush=True)
+                os.killpg(process.pid, signal.SIGTERM)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+                status = 124
+            finally:
+                (evidence/"pilot-status.txt").write_text(f"{status}\n")
+                (evidence/"pilot-elapsed-seconds.txt").write_text(f"{time.monotonic()-start:.3f}\n")
+                for name in ("evidence", "results"):
+                    src = shard_root/name
+                    # Preserve original XCResults even for a passing comparison
+                    # so screenshot evidence can be independently reviewed.
+                    if src.is_dir():
+                        size = sum(f.stat().st_size for f in src.rglob("*") if f.is_file() and not f.is_symlink())
+                        (evidence/(name+"-bytes.txt")).write_text(f"{size}\n")
+                        if name == "results" and size > 600 * 1024 * 1024:
+                            (evidence/"results-not-uploaded.txt").write_text(
+                                "XCResults exceed the 600 MiB pilot artifact cap; visual evidence review is incomplete.\n"
+                            )
+                        else:
+                            shutil.copytree(src, evidence / name, dirs_exist_ok=True)
+            raise SystemExit(status if status >= 0 else 1)
+            PY
+      - run:
+          name: Record final resource state and verify single-shard evidence
+          when: always
+          shell: /bin/bash -eo pipefail
+          command: |
+            set -euo pipefail
+            evidence=circleci-pilot-evidence
+            mkdir -p "$evidence"
+            { vm_stat; df -h "$PWD"; } > "$evidence/environment-after.txt"
+            # Preserve a failed test/job as failed. Check output from successful pilot only.
+            if [[ ! -f "$evidence/pilot-status.txt" || "$(cat "$evidence/pilot-status.txt")" != 0 ]]; then
+              echo "No successful pilot execution; partial evidence retained."
+              exit 1
+            fi
+            python3 - "$evidence" <<'PY'
+            import importlib.util, json, pathlib, sys
+            from collections import Counter
+            evidence = pathlib.Path(sys.argv[1]) / "evidence"
+            spec = importlib.util.spec_from_file_location("verifier", "scripts/ci/verify-ios-ui-shards.py")
+            verifier = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(verifier)
+            errors = []
+            manifest = verifier.load_manifest(pathlib.Path(".github/ios-ui-shards.json"), errors)
+            declared = verifier.load_source_tests(pathlib.Path("apps/ios/InterMEDUITests/InterMEDUITests.swift"), errors)
+            shard_info = verifier.validate_inventory(manifest, declared, errors)
+            info = shard_info["two"]
+            tests = info["tests"]
+            clipboard = info["shard"]["clipboard"]
+            copy_test = clipboard["test"]
+            general = verifier.parse_test_log(evidence/"general.log", errors)
+            focused = verifier.parse_test_log(evidence/f"copy-{clipboard['case']}.log", errors)
+            expected_general = Counter(t for t in tests if t != copy_test)
+            if Counter(t for t, outcome, _ in general if outcome == "passed") != expected_general or any(outcome != "passed" for _, outcome, _ in general):
+                errors.append("General tests must match the original exactly once")
+            if len(focused) != 1 or focused[0][:2] != (copy_test, "passed"):
+                errors.append("Focused copy must match the original exactly once")
+            for name in ("general-status.txt", "copy-status.txt"):
+                if not (evidence/name).is_file() or (evidence/name).read_text().strip() != "0":
+                    errors.append("Invalid or missing "+name)
+            if not (evidence/"clipboard.txt").is_file() or (evidence/"clipboard.txt").read_bytes() != clipboard["expected"].encode():
+                errors.append("Exact host clipboard proof missing")
+            if errors:
+                sys.exit("\n".join(errors))
+            duration = sum(s or 0 for _, _, s in general+focused)
+            print(f"Pilot shard two only: {len(tests)}/17 unique tests passed, exact clipboard, summed test duration {duration:.3f}s. NOT main aggregate.")
+            PY
+      - store_artifacts:
+          path: circleci-pilot-evidence
+          destination: ios-shard-two-comparison
+
+workflows:
+  isolated-native-comparison:
+    when: pipeline.parameters.run_native_comparison and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-native-shard-two-ccabab63"
+    jobs:
+      - compare-original-shard-two:
+          filters:
+            branches:
+              only: raziel/circleci-native-shard-two-ccabab63
+            tags:
+              ignore: /.*/
