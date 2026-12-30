@@ -1,0 +1,235 @@
+# Temporary one-branch experiment. Never merge this workflow into main.
+name: Recovery capture diagnostic (isolated)
+
+on:
+  push:
+    branches:
+      - raziel/diagnostic-recovery-ccabab63
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recovery-capture-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-recovery:
+    name: Isolated recovery screenshot diagnostic (not a merge gate)
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Record experiment identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIAGNOSTIC_ROOT="$RUNNER_TEMP/intermed-recovery-diagnostic"
+          mkdir -p "$DIAGNOSTIC_ROOT"
+          {
+            printf 'event=%s\nref=%s\nsha=%s\nrun=%s\nattempt=%s\n' \
+              "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            printf 'runner_image=%s\nrunner_image_version=%s\n' "${ImageOS:-unknown}" "${ImageVersion:-unknown}"
+            sw_vers || exit 1
+            uname -m || exit 1
+            xcodebuild -version || exit 1
+            swift --version || exit 1
+          } | tee "$DIAGNOSTIC_ROOT/environment.txt"
+          # First attempt only. A rerun must fail before building, not silently report green.
+          [[ "$GITHUB_EVENT_NAME" == push ]]
+          [[ "$GITHUB_REF" == refs/heads/raziel/diagnostic-recovery-ccabab63 ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 ]]
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Verify the exact diagnostic and unchanged ordinary CI
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIAGNOSTIC_ROOT="$RUNNER_TEMP/intermed-recovery-diagnostic"
+          {
+            [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || exit 1
+            [[ "$(git rev-parse HEAD^)" == ccabab6346e19b612cc9998219194ae6a8b28f2d ]] || exit 1
+            [[ "$(git rev-parse HEAD^^{tree})" == 1d99dececbec9f1b0c899ee2fa0f51e866483577 ]] || exit 1
+            expected="$(printf '%s\n' \
+              .github/workflows/recovery-capture-diagnostic.yml \
+              apps/ios/InterMEDUITests/InterMEDUITests.swift \
+              docs/IOS_RECOVERY_CAPTURE_DIAGNOSTIC.md \
+              scripts/ci/capture-ios-recovery-diagnostics.py \
+              scripts/ci/tests/test_capture_ios_recovery_diagnostics.py | LC_ALL=C sort)"
+            actual="$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)"
+            printf '%s\n' "$actual"
+            [[ "$actual" == "$expected" ]] || exit 1
+            [[ "$(git hash-object apps/ios/InterMEDUITests/InterMEDUITests.swift)" == 17f2ec683279307936d62aa6d390a623d01199c8 ]] || exit 1
+            [[ "$(git hash-object scripts/ci/capture-ios-recovery-diagnostics.py)" == e7dc5c250d7b9fb932b71d94f2eaf2760c86b0e3 ]] || exit 1
+            [[ "$(git hash-object scripts/ci/tests/test_capture_ios_recovery_diagnostics.py)" == ddf398fa41b7069591461e3ffa5d541ccab34652 ]] || exit 1
+            [[ "$(git hash-object docs/IOS_RECOVERY_CAPTURE_DIAGNOSTIC.md)" == dbec2d41965e9f48f67775bba2921fe386a143f8 ]] || exit 1
+            git diff --check HEAD^ HEAD || exit 1
+            python3 scripts/ci/verify-ios-ui-shards.py \
+              --manifest .github/ios-ui-shards.json \
+              --test-file apps/ios/InterMEDUITests/InterMEDUITests.swift || exit 1
+            python3 -m unittest discover -s scripts/ci/tests \
+              -p test_capture_ios_recovery_diagnostics.py -v || exit 1
+          } 2>&1 | tee "$DIAGNOSTIC_ROOT/source-and-host-tests.log"
+
+      - name: Select historical runtime and build once
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIAGNOSTIC_ROOT="$RUNNER_TEMP/intermed-recovery-diagnostic"
+          xcrun simctl list runtimes --json > "$DIAGNOSTIC_ROOT/runtimes.json"
+          xcrun simctl list devices available --json > "$DIAGNOSTIC_ROOT/devices.json"
+          python3 - "$DIAGNOSTIC_ROOT" <<'PY'
+          import json
+          import pathlib
+          import sys
+          import uuid
+
+          root = pathlib.Path(sys.argv[1])
+          runtime_id = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          runtimes = json.loads((root / "runtimes.json").read_text())["runtimes"]
+          matching = [r for r in runtimes if r["identifier"] == runtime_id and r["isAvailable"]]
+          if len(matching) != 1:
+              sys.exit("Historical iOS 26.5 runtime is unavailable or ambiguous. Stop without a retry.")
+          runtime = matching[0]
+          devices = json.loads((root / "devices.json").read_text())["devices"]
+          phones = sorted(
+              (d for d in devices.get(runtime_id, []) if d["isAvailable"] and d["name"] == "iPhone 17"),
+              key=lambda d: d["udid"],
+          )
+          if not phones:
+              sys.exit("Historical iPhone 17 / iOS 26.5 is unavailable; stop without an alternative or retry.")
+          phone = phones[0]
+          udid = str(uuid.UUID(phone["udid"])).upper()
+          selection = {
+              "device_name": phone["name"], "udid": udid, "state": phone["state"],
+              "runtime_identifier": runtime_id, "runtime_build": runtime.get("buildversion"),
+              "historical_ci_runtime_build": "23F77",
+              "runtime_build_matches": runtime.get("buildversion") == "23F77",
+          }
+          (root / "selection.json").write_text(json.dumps(selection, indent=2) + "\n")
+          (root / "device.txt").write_text(udid + "\n")
+          (root / "device-state.txt").write_text(phone["state"] + "\n")
+          print(json.dumps(selection, indent=2))
+          PY
+          device="$(cat "$DIAGNOSTIC_ROOT/device.txt")"
+          state="$(cat "$DIAGNOSTIC_ROOT/device-state.txt")"
+          case "$state" in
+            Shutdown) xcrun simctl boot "$device" ;;
+            Booted|Booting) ;;
+            *) printf 'Unexpected simulator state: %s\n' "$state" >&2; exit 1 ;;
+          esac
+          architecture="$(uname -m)"
+          xcodebuild -project apps/ios/InterMED.xcodeproj -scheme InterMED \
+            -destination "platform=iOS Simulator,id=$device,arch=$architecture" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/intermed-recovery-derived-data" \
+            "ARCHS=$architecture" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            build-for-testing 2>&1 | tee "$DIAGNOSTIC_ROOT/build.log"
+          xcrun simctl bootstatus "$device" -b 2>&1 | tee "$DIAGNOSTIC_ROOT/bootstatus.log"
+
+      - name: Run the one verified recovery diagnostic
+        id: diagnostic
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          set -euo pipefail
+          DIAGNOSTIC_ROOT="$RUNNER_TEMP/intermed-recovery-diagnostic"
+          device="$(cat "$DIAGNOSTIC_ROOT/device.txt")"
+          if python3 scripts/ci/capture-ios-recovery-diagnostics.py \
+            --device "$device" \
+            --derived-data "$RUNNER_TEMP/intermed-recovery-derived-data" \
+            --output "$DIAGNOSTIC_ROOT/native-run" --timeout 300 \
+            2>&1 | tee "$DIAGNOSTIC_ROOT/driver-console.log"; then
+            status=0
+          else
+            status=$?
+          fi
+          printf '%s\n' "$status" > "$DIAGNOSTIC_ROOT/driver-status.txt"
+          exit "$status"
+
+      - name: Export evidence even when the experiment fails
+        if: always()
+        timeout-minutes: 2
+        shell: bash
+        env:
+          DIAGNOSTIC_OUTCOME: ${{ steps.diagnostic.outcome }}
+        run: |
+          set -euo pipefail
+          DIAGNOSTIC_ROOT="$RUNNER_TEMP/intermed-recovery-diagnostic"
+          mkdir -p "$DIAGNOSTIC_ROOT"
+          printf '%s\n' "$DIAGNOSTIC_OUTCOME" > "$DIAGNOSTIC_ROOT/diagnostic-step-outcome.txt"
+          native="$DIAGNOSTIC_ROOT/native-run"
+          bundle="$native/recovery.xcresult"
+          summary_status=1
+          export_status=1
+          if [[ -f "$bundle/Info.plist" ]]; then
+            if xcrun xcresulttool get test-results summary --path "$bundle" \
+              > "$native/xcresult-summary.json" 2> "$native/xcresult-summary.stderr"; then
+              summary_status=0
+            fi
+            if xcrun xcresulttool export attachments --path "$bundle" \
+              --output-path "$native/xctest-attachments" \
+              > "$native/attachment-export.log" 2>&1; then
+              export_status=0
+            fi
+          fi
+          printf 'summary=%s\nexport=%s\n' "$summary_status" "$export_status" \
+            > "$DIAGNOSTIC_ROOT/export-status.txt"
+          # Partial evidence is useful on failure, but a successful test must also
+          # satisfy the complete artifact contract. Never convert failure to success.
+          if [[ "$DIAGNOSTIC_OUTCOME" == success ]]; then
+            [[ "$summary_status" == 0 && "$export_status" == 0 ]]
+            python3 - "$native" <<'PY'
+          import importlib.util
+          import json
+          import pathlib
+          import sys
+
+          native = pathlib.Path(sys.argv[1])
+          spec = importlib.util.spec_from_file_location(
+              "capture_driver", "scripts/ci/capture-ios-recovery-diagnostics.py"
+          )
+          driver = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(driver)
+          summary = json.loads((native / "xcresult-summary.json").read_text())
+          if not (
+              summary.get("result") == "Passed"
+              and summary.get("totalTestCount") == summary.get("passedTests") == 1
+              and summary.get("failedTests") == summary.get("skippedTests") == summary.get("expectedFailures") == 0
+          ):
+              sys.exit("XCResult summary must show exactly one passing test and no failures or skips")
+          folder = native / "xctest-attachments"
+          groups = json.loads((folder / "manifest.json").read_text())
+          target = "InterMEDUITests/testCatalogueRetryRecoversCorruptCacheAfterFailedDownload()"
+          group, = [g for g in groups if g.get("testIdentifier") == target]
+          labels = {
+              "failed-download": "Failed download – no verified offline catalogue",
+              "verified-ready": "Verified replacement ready offline",
+          }
+          for stage, label in labels.items():
+              entry, = [
+                  a for a in group["attachments"]
+                  if a.get("suggestedHumanReadableName", "").startswith(label + "_")
+              ]
+              filename = entry["exportedFileName"]
+              if entry.get("isAssociatedWithFailure") or pathlib.Path(filename).name != filename:
+                  sys.exit("Unexpected XCTest attachment identity")
+              if not driver.valid_png(folder / filename) or not driver.valid_png(native / (stage + ".png")):
+                  sys.exit("Missing or invalid PNG evidence for " + stage)
+              print("Verified original XCTest and independent host PNG identities for " + stage)
+          PY
+          fi
+
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: isolated-recovery-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/intermed-recovery-diagnostic/
+          retention-days: 7
+          if-no-files-found: error

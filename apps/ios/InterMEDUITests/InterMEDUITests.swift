@@ -412,6 +412,27 @@ final class InterMEDUITests: XCTestCase {
     @MainActor
     private func assertCatalogueRecovery(fromSettings: Bool) {
         continueAfterFailure = false
+        let diagnostics: RecoveryCaptureDiagnostic?
+        if let nonce = ProcessInfo.processInfo.environment["INTERMED_RECOVERY_CAPTURE_NONCE"] {
+            guard !fromSettings else {
+                XCTFail("Recovery capture diagnostics require the isolated Retry test")
+                return
+            }
+            do {
+                let capture = try RecoveryCaptureDiagnostic(nonce: nonce)
+                try capture.request("preflight")
+                guard capture.waitForAcknowledgment("preflight") else {
+                    XCTFail("Host could not verify the test-runner container handshake")
+                    return
+                }
+                diagnostics = capture
+            } catch {
+                XCTFail("Unable to initialize recovery capture diagnostics: \(error)")
+                return
+            }
+        } else {
+            diagnostics = nil
+        }
         let app = XCUIApplication()
         app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
         app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
@@ -462,7 +483,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(unavailable.waitForExistence(timeout: 10))
         XCTAssertFalse(ready.exists)
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
-        attachRecoveryScreenshot(app, name: "Failed download – no verified offline catalogue")
+        attachDiagnosticRecoveryScreenshot(
+            app, name: "Failed download – no verified offline catalogue",
+            stage: "failed-download", diagnostics: diagnostics
+        )
 
         favorites.tap()
         XCTAssertTrue(favorite.waitForExistence(timeout: 5))
@@ -481,7 +505,10 @@ final class InterMEDUITests: XCTestCase {
         }
         XCTAssertTrue(ready.waitForExistence(timeout: 10))
         XCTAssertFalse(unavailable.exists)
-        attachRecoveryScreenshot(app, name: "Verified replacement ready offline")
+        attachDiagnosticRecoveryScreenshot(
+            app, name: "Verified replacement ready offline",
+            stage: "verified-ready", diagnostics: diagnostics
+        )
         app.terminate()
 
         app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "offline"
@@ -499,12 +526,89 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertEqual(title.label, "Fictivol Recovery")
     }
 
+    // Opt-in protocol under this XCTest runner's own sandbox, not global /tmp.
+    // The host discovers the built runner's data container via simctl and confirms
+    // this run's nonce before any recovery actions. Ordinary CI is unchanged.
+    private struct RecoveryCaptureDiagnostic {
+        let nonce: String
+        let directory: URL
+
+        init(nonce: String) throws {
+            guard nonce.utf8.count == 32,
+                  nonce.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+            self.nonce = nonce
+            let documents = try FileManager.default.url(
+                for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true
+            )
+            directory = documents
+                .appendingPathComponent("InterMEDCaptureDiagnostics", isDirectory: true)
+                .appendingPathComponent(nonce, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+
+        private func token(_ stage: String) -> String {
+            nonce + "\n" + stage
+        }
+
+        func request(_ stage: String) throws {
+            try Data(token(stage).utf8).write(
+                to: directory.appendingPathComponent(stage + ".request"), options: .atomic
+            )
+            print("RECOVERY_CAPTURE request stage=\(stage) mono=\(DispatchTime.now().uptimeNanoseconds)")
+        }
+
+        func waitForAcknowledgment(_ stage: String) -> Bool {
+            let path = directory.appendingPathComponent(stage + ".ack")
+            let start = DispatchTime.now().uptimeNanoseconds
+            while DispatchTime.now().uptimeNanoseconds - start < 8_000_000_000 {
+                if (try? String(contentsOf: path, encoding: .utf8)) == token(stage) {
+                    print("RECOVERY_CAPTURE acknowledged stage=\(stage)")
+                    return true
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            print("RECOVERY_CAPTURE no acknowledgment stage=\(stage)")
+            return false
+        }
+    }
+
     @MainActor
     private func attachRecoveryScreenshot(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor
+    private func attachDiagnosticRecoveryScreenshot(
+        _ app: XCUIApplication, name: String, stage: String, diagnostics: RecoveryCaptureDiagnostic?
+    ) {
+        guard let diagnostics else {
+            attachRecoveryScreenshot(app, name: name)
+            return
+        }
+        // No artificial wait before the original capture: the host observes the
+        // checkpoint independently and can capture even if XCTest stalls.
+        do {
+            try diagnostics.request(stage)
+        } catch {
+            print("RECOVERY_CAPTURE request failed stage=\(stage): \(error)")
+        }
+        let before = DispatchTime.now().uptimeNanoseconds
+        print("RECOVERY_CAPTURE XCTest before stage=\(stage) mono=\(before)")
+        let screenshot = app.screenshot()
+        print("RECOVERY_CAPTURE XCTest duration stage=\(stage) ns=\(DispatchTime.now().uptimeNanoseconds - before)")
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        // Keep the visual state stable until the host capture ends. A missing
+        // supplemental capture cannot erase any later functional assertions; the
+        // host driver independently fails the diagnostic's evidence contract.
+        _ = diagnostics.waitForAcknowledgment(stage)
     }
 
     @MainActor
