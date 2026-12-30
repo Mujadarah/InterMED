@@ -1616,6 +1616,8 @@ private struct InterMEDHome: View {
             .keyboardType(.emailAddress)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .submitLabel(.done)
+            .onSubmit { signInFocus = nil }
             .focused($signInFocus, equals: .email(tab))
             .accessibilityLabel("E-mailul contului privat")
             .disabled(locked)
