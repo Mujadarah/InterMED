@@ -1,0 +1,47 @@
+# Isolated diagnostic only. This branch is never a release or required GitHub gate.
+version: 2.1
+parameters:
+  run_native_comparison:
+    type: boolean
+    default: false
+jobs:
+  verify-document-actions-once:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Build exact candidate and verify both document actions once
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 6m
+          command: |
+            python3 -c '
+            import os, signal, subprocess, sys
+            p = subprocess.Popen(["/bin/bash", ".circleci/verify-document-actions.sh"], start_new_session=True)
+            try:
+                status = p.wait(timeout=1200)
+            except subprocess.TimeoutExpired:
+                print("20-minute diagnostic budget reached; stopping without retry", flush=True)
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=5)
+                status = 124
+            sys.exit(status if status >= 0 else 1)
+            '
+      - store_artifacts:
+          path: circleci-document-evidence
+          destination: document-actions-focused
+workflows:
+  isolated-document-verification:
+    when: pipeline.parameters.run_native_comparison and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-document-buttons-5a954fea"
+    jobs:
+      - verify-document-actions-once:
+          filters:
+            branches:
+              only: raziel/circleci-document-buttons-5a954fea
+            tags:
+              ignore: /.*/
