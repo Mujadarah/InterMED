@@ -1,0 +1,47 @@
+# Diagnostic only. No PR, main, release, or required-check change.
+version: 2.1
+parameters:
+  run_native_comparison:
+    type: boolean
+    default: false
+jobs:
+  isolate-signout-and-clipboard:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: One unchanged native build, separate sign-out and clipboard cases
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 8m
+          command: |
+            python3 -c '
+            import os, signal, subprocess, sys
+            p = subprocess.Popen(["python3", ".circleci/diagnose-native-isolation.py"], start_new_session=True)
+            try:
+                status = p.wait(timeout=1200)
+            except subprocess.TimeoutExpired:
+                print("20-minute diagnostic deadline reached; no retry", flush=True)
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=5)
+                status = 124
+            sys.exit(status if status >= 0 else 1)
+            '
+      - store_artifacts:
+          path: circleci-isolation-evidence
+          destination: native-signout-clipboard-isolated
+workflows:
+  isolated-signout-clipboard:
+    when: pipeline.parameters.run_native_comparison and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-ready-signout-clipboard-d769e50"
+    jobs:
+      - isolate-signout-and-clipboard:
+          filters:
+            branches:
+              only: raziel/circleci-ready-signout-clipboard-d769e50
+            tags:
+              ignore: /.*/
