@@ -1,4 +1,7 @@
 import Foundation
+#if DEBUG && targetEnvironment(simulator)
+import OSLog
+#endif
 import InterMEDCore
 import SwiftUI
 import UIKit
@@ -139,8 +142,32 @@ private struct InterMEDHome: View {
     @State private var restoreSignInFocus = false
     @State private var activeCatalogueFilterDimension: CatalogueFilterDimension?
 
+    private var tabSelection: Binding<AppTab> {
+        #if DEBUG && targetEnvironment(simulator)
+        if SignOutNavigationTrace.enabled {
+            let selection = $selectedTab
+            return Binding(get: { selection.wrappedValue }, set: { requested, transaction in
+                traceNavigation("tab-request", previous: selection.wrappedValue, requested: requested)
+                selection.transaction(transaction).wrappedValue = requested
+            })
+        }
+        #endif
+        return $selectedTab
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func traceNavigation(_ milestone: String, previous: AppTab? = nil, requested: AppTab? = nil) {
+        guard SignOutNavigationTrace.enabled else { return }
+        let oldTab = previous.map { String(describing: $0) } ?? "none"
+        let newTab = requested.map { String(describing: $0) } ?? "none"
+        let currentTab = String(describing: selectedTab)
+        let settingsCTA = showsSignInPrimaryAction(in: .settings)
+        SignOutNavigationTrace.logger.notice("milestone=\(milestone, privacy: .public) old=\(oldTab, privacy: .public) requested=\(newTab, privacy: .public) current=\(currentTab, privacy: .public) privateSession=\(catalogue.hasPrivateSession, privacy: .public) settingsCTA=\(settingsCTA, privacy: .public) clearing=\(catalogue.localDataIsClearing, privacy: .public) routeCount=\(route.count, privacy: .public)")
+    }
+    #endif
+
     var body: some View {
-        TabView(selection: $selectedTab) {
+        TabView(selection: tabSelection) {
             catalogueTab
                 .tag(AppTab.catalogue)
                 .tabItem { Label("Catalog", systemImage: "magnifyingglass") }
@@ -152,7 +179,10 @@ private struct InterMEDHome: View {
                 .tabItem { Label("Stare și setări", systemImage: "gearshape") }
         }
         .disabled(catalogue.localDataIsClearing)
-        .onChange(of: selectedTab) { _, tab in
+        .onChange(of: selectedTab) { previous, tab in
+            #if DEBUG && targetEnvironment(simulator)
+            traceNavigation("tab-change", previous: previous, requested: tab)
+            #endif
             if tab != .catalogue { catalogueSearchFocused = false }
             signInFocus = nil
             restoreSignInFocus = false
@@ -1491,9 +1521,21 @@ private struct InterMEDHome: View {
             if catalogue.hasPrivateSession {
                 Label("Cont verificat pe acest dispozitiv", systemImage: "lock")
                 Button("Deconectează și șterge catalogul local", role: .destructive) {
+                    #if DEBUG && targetEnvironment(simulator)
+                    traceNavigation("signout-button")
+                    #endif
                     Task {
+                        #if DEBUG && targetEnvironment(simulator)
+                        traceNavigation("signout-task-entry")
+                        #endif
                         await catalogue.signOutOfCatalogue(query: query)
+                        #if DEBUG && targetEnvironment(simulator)
+                        traceNavigation("signout-task-return")
+                        #endif
                         route.removeAll()
+                        #if DEBUG && targetEnvironment(simulator)
+                        traceNavigation("signout-route-cleared")
+                        #endif
                     }
                 }
                 .disabled(catalogue.catalogueAuthBusy || catalogue.catalogueIsUpdating || catalogue.localDataIsClearing)

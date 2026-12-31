@@ -3,6 +3,15 @@ import InterMEDCore
 import Observation
 
 #if DEBUG && targetEnvironment(simulator)
+import OSLog
+
+// Diagnostic-only branch; the existing synthetic session-lifecycle fixture is
+// the sole opt-in. The logger never receives query, account or product data.
+enum SignOutNavigationTrace {
+    static let enabled = ProcessInfo.processInfo.environment["INTERMED_TEST_CATALOGUE_SESSION_LIFECYCLE"] == "1"
+    static let logger = Logger(subsystem: "org.intermed.reference.development", category: "signout-navigation")
+}
+
 private final class FixtureControlTarget: @unchecked Sendable {
     let handler: @Sendable @MainActor () -> Void
 
@@ -261,7 +270,19 @@ final class NativeReferenceState {
     func signOutOfCatalogue(query: String) async {
         guard !Self.signInFixtureEnabled, !usesRecoveryFixture, !catalogueAuthBusy, !catalogueIsUpdating, !localDataIsClearing else { return }
         signingOut = true
-        defer { signingOut = false }
+        defer {
+            signingOut = false
+            #if DEBUG && targetEnvironment(simulator)
+            if SignOutNavigationTrace.enabled {
+                SignOutNavigationTrace.logger.notice("milestone=signout-state-complete privateSession=\(self.hasPrivateSession, privacy: .public)")
+            }
+            #endif
+        }
+        #if DEBUG && targetEnvironment(simulator)
+        if SignOutNavigationTrace.enabled {
+            SignOutNavigationTrace.logger.notice("milestone=signout-state-start privateSession=\(self.hasPrivateSession, privacy: .public)")
+        }
+        #endif
         #if DEBUG && targetEnvironment(simulator)
         sessionLifecycleFixtureActive = false
         #endif
@@ -269,6 +290,11 @@ final class NativeReferenceState {
         hasCatalogueGrant = false
         officialSnapshot = nil
         invalidateCatalogueSearchState(query: query)
+        #if DEBUG && targetEnvironment(simulator)
+        if SignOutNavigationTrace.enabled {
+            SignOutNavigationTrace.logger.notice("milestone=signout-search-invalidated privateSession=\(self.hasPrivateSession, privacy: .public) demoSelected=\(self.isDemoSelected, privacy: .public)")
+        }
+        #endif
         if !isDemoSelected { snapshot = nil }
         signIn = CatalogueSignIn()
         didOpenOfficial = false
@@ -505,6 +531,11 @@ final class NativeReferenceState {
             }
             self.results = outcome
             self.isSearching = false
+            #if DEBUG && targetEnvironment(simulator)
+            if SignOutNavigationTrace.enabled {
+                SignOutNavigationTrace.logger.notice("milestone=search-committed request=\(request, privacy: .public) hasResults=\(outcome != nil, privacy: .public) total=\(outcome?.total ?? -1, privacy: .public)")
+            }
+            #endif
         }
     }
 
