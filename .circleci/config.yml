@@ -1,0 +1,47 @@
+# Ephemeral readiness-only probe. No app build, UI test, PR or release.
+version: 2.1
+parameters:
+  run_native_comparison:
+    type: boolean
+    default: false
+jobs:
+  simulator-startup-readiness-only:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Measure one fresh simulator startup, with bounded service probes
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 3m
+          command: |
+            python3 -c '
+            import os, signal, subprocess, sys
+            p = subprocess.Popen(["python3", ".circleci/simulator-startup-readiness.py"], start_new_session=True)
+            try:
+                status = p.wait(timeout=300)
+            except subprocess.TimeoutExpired:
+                print("5-minute startup-only deadline reached; no retry", flush=True)
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=5)
+                status = 124
+            sys.exit(status if status >= 0 else 1)
+            '
+      - store_artifacts:
+          path: circleci-startup-evidence
+          destination: simulator-startup-only
+workflows:
+  isolated-simulator-startup:
+    when: pipeline.parameters.run_native_comparison and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-simulator-startup-d769e50"
+    jobs:
+      - simulator-startup-readiness-only:
+          filters:
+            branches:
+              only: raziel/circleci-simulator-startup-d769e50
+            tags:
+              ignore: /.*/
