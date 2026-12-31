@@ -1,0 +1,47 @@
+# Diagnostic only; manually triggered on the exact candidate branch.
+version: 2.1
+parameters:
+  run_signout_trace:
+    type: boolean
+    default: false
+jobs:
+  warmed-signout-trace:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: One build, one nonparallel six-case sequence, targeted trace
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 16m
+          command: |
+            python3 -c '
+            import os, signal, subprocess, sys
+            p = subprocess.Popen(["python3", ".circleci/diagnose-signout-transition.py"], start_new_session=True)
+            try:
+                status = p.wait(timeout=1500)
+            except subprocess.TimeoutExpired:
+                print("25-minute diagnostic deadline reached; no retry", flush=True)
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=5)
+                status = 124
+            sys.exit(status if status >= 0 else 1)
+            '
+      - store_artifacts:
+          path: circleci-signout-trace-evidence
+          destination: warmed-signout-trace
+workflows:
+  warmed-signout-trace:
+    when: pipeline.parameters.run_signout_trace and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-signout-trace-d769e50"
+    jobs:
+      - warmed-signout-trace:
+          filters:
+            branches:
+              only: raziel/circleci-signout-trace-d769e50
+            tags:
+              ignore: /.*/
