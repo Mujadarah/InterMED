@@ -1115,9 +1115,10 @@ private struct InterMEDHome: View {
                     openVerifiedDocument(productID: productID, documentID: document.id)
                 } label: {
                     Label(directDocumentActionTitle(document.type), systemImage: "safari")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.interaction, Rectangle())
                 }
                 .buttonStyle(.bordered)
-                .frame(minHeight: 44)
                 .accessibilityIdentifier("open-regulatory-document-" + document.id)
                 .accessibilityHint("Deschide linkul extern exact în browser.")
                 Text(verbatim: url.absoluteString)

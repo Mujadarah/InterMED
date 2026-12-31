@@ -1099,6 +1099,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(openRCP.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(openRCP.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app))
+        let rcpActionFrame = openRCP.frame
+        print("DOCUMENT_ACTION_GEOMETRY RCP \(rcpActionFrame)")
+        XCTAssertGreaterThanOrEqual(rcpActionFrame.width, 44, "\(rcpActionFrame)")
+        XCTAssertGreaterThanOrEqual(rcpActionFrame.height, 44, "\(rcpActionFrame)")
         openRCP.tap()
         let rcpConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
         XCTAssertTrue(rcpConfirmation.waitForExistence(timeout: 2))
@@ -1117,6 +1121,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(openPIL.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(openPIL.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertTrue(isFullyVisibleInContentArea(openPIL, app: app))
+        let pilActionFrame = openPIL.frame
+        print("DOCUMENT_ACTION_GEOMETRY PIL \(pilActionFrame)")
+        XCTAssertGreaterThanOrEqual(pilActionFrame.width, 44, "\(pilActionFrame)")
+        XCTAssertGreaterThanOrEqual(pilActionFrame.height, 44, "\(pilActionFrame)")
         openPIL.tap()
         let pilConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
         XCTAssertTrue(pilConfirmation.waitForExistence(timeout: 2))
