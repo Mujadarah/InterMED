@@ -125,8 +125,8 @@ jobs:
           PY
 
           copy_test="$(tr -d '\r\n' < "$shard_root/clipboard-test.txt")"
-          clipboard_sentinel="$(cat "$shard_root/clipboard-sentinel.txt")"
-          clipboard_expected="$(tr -d '\r\n' < "$shard_root/clipboard-expected.txt")"
+          clipboard_sentinel="$shard_root/clipboard-sentinel.txt"
+          clipboard_expected="$shard_root/clipboard-expected.txt"
           clipboard_case="$(tr -d '\r\n' < "$shard_root/clipboard-case.txt")"
           test_class="InterMEDUITests/InterMEDUITests"
           simulator="$(
@@ -209,16 +209,31 @@ jobs:
             if ! python3 - "$simulator" "$sentinel" <<'PY'
           import subprocess
           import sys
+          import time
+          from pathlib import Path
 
-          device, sentinel_text = sys.argv[1:]
-          sentinel = sentinel_text.encode("utf-8")
+          device, sentinel_path = sys.argv[1:]
+          sentinel = Path(sentinel_path).read_bytes()
           failures = (subprocess.SubprocessError, OSError, RuntimeError)
 
           def simctl(*args, timeout, data=None, stdout=None):
-              return subprocess.run(
-                  ["xcrun", "simctl", *args], input=data, stdout=stdout,
-                  check=True, timeout=timeout,
-              )
+              started = time.monotonic()
+              try:
+                  result = subprocess.run(
+                      ["xcrun", "simctl", *args], input=data, stdout=stdout,
+                      check=True, timeout=timeout,
+                  )
+              except subprocess.TimeoutExpired:
+                  print(f"Clipboard {args[0]} timed out after {time.monotonic() - started:.3f}s",
+                        file=sys.stderr, flush=True)
+                  raise
+              except (subprocess.CalledProcessError, OSError) as exc:
+                  print(f"Clipboard {args[0]} failed after {time.monotonic() - started:.3f}s: {exc}",
+                        file=sys.stderr, flush=True)
+                  raise
+              print(f"Clipboard {args[0]} completed in {time.monotonic() - started:.3f}s",
+                    file=sys.stderr, flush=True)
+              return result
 
           def boot_ready():
               simctl("bootstatus", device, "-b", timeout=90)
@@ -252,29 +267,47 @@ jobs:
             fi
             run_ui_tests "$result_bundle" "$log_file" "-only-testing:$test_class/$test_name"
             local test_status=$?
-            local clipboard=""
             local paste_status=0
-            clipboard="$(xcrun simctl pbpaste "$simulator")" || paste_status=$?
-            printf '%s' "$clipboard" > "$evidence_dir/clipboard.txt"
-            if [[ "$paste_status" -ne 0 ]]; then
-              printf 'Unable to read simulator clipboard after %s\n' "$test_name" >&2
-              return 1
-            fi
+            python3 - "$simulator" "$expected" "$evidence_dir/clipboard.txt" <<'PY' || paste_status=$?
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+          device, expected_path, evidence_path = sys.argv[1:]
+          started = time.monotonic()
+          try:
+              actual = subprocess.run(
+                  ["xcrun", "simctl", "pbpaste", device],
+                  stdout=subprocess.PIPE, check=True, timeout=20,
+              ).stdout
+          except (subprocess.SubprocessError, OSError) as exc:
+              print(f"Clipboard post-test read failed after {time.monotonic() - started:.3f}s: {exc}",
+                    file=sys.stderr, flush=True)
+              sys.exit(1)
+          Path(evidence_path).write_bytes(actual)
+          expected = Path(expected_path).read_bytes()
+          if actual != expected:
+              print(f"Clipboard exact-byte mismatch: expected {len(expected)} bytes, got {len(actual)}",
+                    file=sys.stderr, flush=True)
+              sys.exit(1)
+          print(f"Clipboard post-test read completed in {time.monotonic() - started:.3f}s; exact bytes verified",
+                flush=True)
+          PY
             if [[ "$test_status" -ne 0 ]]; then
               printf 'Focused copy test failed: %s\n' "$test_name" >&2
               return 1
             fi
-            if [[ "$clipboard" != "$expected" ]]; then
-              printf 'Expected simulator clipboard %s after %s, got: %s\n' "$expected" "$test_name" "$clipboard" >&2
+            if [[ "$paste_status" -ne 0 ]]; then
+              printf 'Unable to verify exact simulator clipboard after %s\n' "$test_name" >&2
               return 1
             fi
             printf 'Verified exact simulator clipboard after %s\n' "$test_name"
           }
 
+          # Capture clipboard proof on the initial simulator before the long general suite.
+          # Both phases still run and both must pass, even if the first phase fails.
           set +e
-          run_ui_tests "$result_root/$shard-general.xcresult" "$evidence_dir/general.log" "${test_args[@]}"
-          general_status=$?
-          printf '%s\n' "$general_status" > "$evidence_dir/general-status.txt"
           verify_copy_case \
             "$copy_test" \
             "$clipboard_sentinel" \
@@ -283,6 +316,9 @@ jobs:
             "$evidence_dir/copy-$clipboard_case.log"
           copy_status=$?
           printf '%s\n' "$copy_status" > "$evidence_dir/copy-status.txt"
+          run_ui_tests "$result_root/$shard-general.xcresult" "$evidence_dir/general.log" "${test_args[@]}"
+          general_status=$?
+          printf '%s\n' "$general_status" > "$evidence_dir/general-status.txt"
           set -e
           printf 'Shard %s statuses: general=%s clipboard=%s\n' "$shard" "$general_status" "$copy_status"
           if [[ "$general_status" -ne 0 || "$copy_status" -ne 0 ]]; then
