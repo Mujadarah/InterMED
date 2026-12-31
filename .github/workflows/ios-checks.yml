@@ -129,7 +129,7 @@ jobs:
           clipboard_expected="$shard_root/clipboard-expected.txt"
           clipboard_case="$(tr -d '\r\n' < "$shard_root/clipboard-case.txt")"
           test_class="InterMEDUITests/InterMEDUITests"
-          simulator="$(
+          simulator_selection="$(
             xcrun simctl list devices available --json | python3 -c '
           import json, sys
 
@@ -147,12 +147,13 @@ jobs:
                   continue
               phone = min(phones, key=lambda device: (device["name"] != "iPhone 17", device["name"], device["udid"]))
               print("Using " + phone["name"] + " on " + runtime, file=sys.stderr)
-              print(phone["udid"])
+              print("\t".join((phone["udid"], runtime, phone.get("deviceTypeIdentifier") or "-", phone["name"])))
               break
           else:
               sys.exit("No available iPhone simulator")
           '
           )"
+          IFS=$'\t' read -r simulator simulator_runtime simulator_type simulator_name <<< "$simulator_selection"
           architecture="$(uname -m)"
           xcrun simctl boot "$simulator" >/dev/null 2>&1 || true
 
@@ -182,12 +183,13 @@ jobs:
           xcrun simctl bootstatus "$simulator" -b
 
           run_ui_tests() {
-            local result_bundle="$1"
-            local log_file="$2"
-            shift 2
+            local device="$1"
+            local result_bundle="$2"
+            local log_file="$3"
+            shift 3
             rm -rf "$result_bundle"
             if xcodebuild -project InterMED.xcodeproj -scheme InterMED \
-              -destination "platform=iOS Simulator,id=$simulator,arch=$architecture" \
+              -destination "platform=iOS Simulator,id=$device,arch=$architecture" \
               -parallel-testing-enabled NO \
               -derivedDataPath "$RUNNER_TEMP/intermed-ios-derived-data-$shard" \
               -resultBundlePath "$result_bundle" \
@@ -206,13 +208,19 @@ jobs:
             local expected="$3"
             local result_bundle="$4"
             local log_file="$5"
-            if ! python3 - "$simulator" "$sentinel" <<'PY'
+            local clipboard_device
+            if ! python3 - "$simulator" "$simulator_runtime" "$simulator_type" "$simulator_name" \
+              "$sentinel" "$shard_root" <<'PY'
+          import json
+          import re
           import subprocess
           import sys
           import time
           from pathlib import Path
 
-          device, sentinel_path = sys.argv[1:]
+          original, runtime, device_type, device_name, sentinel_path, work_path = sys.argv[1:]
+          device = original
+          work = Path(work_path)
           sentinel = Path(sentinel_path).read_bytes()
           failures = (subprocess.SubprocessError, OSError, RuntimeError)
 
@@ -246,17 +254,33 @@ jobs:
                   raise RuntimeError("Clipboard seed readback mismatch")
 
           try:
-              boot_ready()
               try:
-                  seed()
-              except failures as exc:
-                  # Recover the dedicated simulator once, before the focused test.
-                  print(f"Clipboard readiness failed ({exc}); restarting simulator once",
-                        file=sys.stderr, flush=True)
-                  simctl("shutdown", device, timeout=30)
                   boot_ready()
                   seed()
-          except failures as exc:
+              except failures as exc:
+                  # A same-device reboot can leave the host clipboard service unhealthy.
+                  # Create exactly one fresh device with the original model and runtime.
+                  print(f"Clipboard readiness failed ({exc}); creating one disposable simulator",
+                        file=sys.stderr, flush=True)
+                  if device_type == "-":
+                      types = json.loads(simctl("list", "devicetypes", "--json", timeout=30,
+                                                stdout=subprocess.PIPE).stdout)["devicetypes"]
+                      exact = [entry["identifier"] for entry in types if entry["name"] == device_name]
+                      if len(exact) != 1:
+                          raise RuntimeError("No unique matching simulator device type")
+                      device_type = exact[0]
+                  new = simctl("create", "InterMED Clipboard Recovery", device_type, runtime,
+                               timeout=30, stdout=subprocess.PIPE).stdout.decode("ascii").strip()
+                  if not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", new) or new.lower() == original.lower():
+                      raise RuntimeError("Recovery did not return a distinct valid simulator UDID")
+                  # Record ownership before boot/seed so even a failed preflight is cleaned up.
+                  (work / "clipboard-recovery-device.txt").write_text(new, encoding="ascii")
+                  device = new
+                  print(f"Clipboard recovery device {device}; type {device_type}; runtime {runtime}", flush=True)
+                  boot_ready()
+                  seed()
+              (work / "clipboard-ready-device.txt").write_text(device, encoding="ascii")
+          except (subprocess.SubprocessError, OSError, RuntimeError, ValueError, KeyError) as exc:
               print(f"Clipboard preflight failed: {exc}", file=sys.stderr, flush=True)
               sys.exit(1)
           print("Verified exact simulator clipboard sentinel", flush=True)
@@ -265,10 +289,11 @@ jobs:
               printf 'Unable to seed simulator clipboard for %s\n' "$test_name" >&2
               return 1
             fi
-            run_ui_tests "$result_bundle" "$log_file" "-only-testing:$test_class/$test_name"
+            clipboard_device="$(cat "$shard_root/clipboard-ready-device.txt")" || return 1
+            run_ui_tests "$clipboard_device" "$result_bundle" "$log_file" "-only-testing:$test_class/$test_name"
             local test_status=$?
             local paste_status=0
-            python3 - "$simulator" "$expected" "$evidence_dir/clipboard.txt" <<'PY' || paste_status=$?
+            python3 - "$clipboard_device" "$expected" "$evidence_dir/clipboard.txt" <<'PY' || paste_status=$?
           import subprocess
           import sys
           import time
@@ -305,7 +330,34 @@ jobs:
             printf 'Verified exact simulator clipboard after %s\n' "$test_name"
           }
 
-          # Capture clipboard proof on the initial simulator before the long general suite.
+          cleanup_clipboard_recovery() {
+            python3 - "$simulator" "$shard_root/clipboard-recovery-device.txt" <<'PY'
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          original, marker = sys.argv[1:]
+          marker = Path(marker)
+          if not marker.exists():
+              sys.exit(0)
+          device = marker.read_text(encoding="ascii")
+          if not re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}", device) or device.lower() == original.lower():
+              sys.exit("Refusing to clean up an invalid or original simulator")
+          try:
+              subprocess.run(["xcrun", "simctl", "shutdown", device], timeout=30, check=False)
+          except (subprocess.SubprocessError, OSError) as exc:
+              print(f"Clipboard recovery shutdown failed: {exc}", file=sys.stderr, flush=True)
+          try:
+              subprocess.run(["xcrun", "simctl", "delete", device], timeout=30, check=True)
+          except (subprocess.SubprocessError, OSError) as exc:
+              print(f"Clipboard recovery cleanup failed: {exc}", file=sys.stderr, flush=True)
+              sys.exit(1)
+          print(f"Removed disposable clipboard recovery device {device}", flush=True)
+          PY
+          }
+
+          # Capture clipboard proof before the general suite, recovering at most once.
           # Both phases still run and both must pass, even if the first phase fails.
           set +e
           verify_copy_case \
@@ -315,8 +367,11 @@ jobs:
             "$result_root/$shard-copy-$clipboard_case.xcresult" \
             "$evidence_dir/copy-$clipboard_case.log"
           copy_status=$?
+          if ! cleanup_clipboard_recovery; then
+            copy_status=1
+          fi
           printf '%s\n' "$copy_status" > "$evidence_dir/copy-status.txt"
-          run_ui_tests "$result_root/$shard-general.xcresult" "$evidence_dir/general.log" "${test_args[@]}"
+          run_ui_tests "$simulator" "$result_root/$shard-general.xcresult" "$evidence_dir/general.log" "${test_args[@]}"
           general_status=$?
           printf '%s\n' "$general_status" > "$evidence_dir/general-status.txt"
           set -e
