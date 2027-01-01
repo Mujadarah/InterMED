@@ -1,0 +1,502 @@
+# MANUAL LOCAL CANDIDATE ONLY. No deployment, no PR gates, no automatic runs.
+version: 2.1
+parameters:
+  run_loader_safety:
+    type: boolean
+    default: false
+  approved_config_sha:
+    type: string
+    default: ""
+jobs:
+  loader-safety-once:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    environment:
+      APPROVED_CONFIG_SHA: << pipeline.parameters.approved_config_sha >>
+      ACTUAL_CONFIG_SHA: << pipeline.config.sha >>
+      ACTUAL_CONFIG_REF: << pipeline.config.ref >>
+      ACTUAL_CHECKOUT_SHA: << pipeline.git.revision >>
+      ACTUAL_CHECKOUT_BRANCH: << pipeline.git.branch >>
+      ACTUAL_REPOSITORY: << pipeline.git.repo_url >>
+      ACTUAL_PIPELINE_ID: << pipeline.id >>
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - checkout
+      - run:
+          name: Verify native loader once under process network denial
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 4m
+          command: |
+            set -euo pipefail
+            umask 077
+            script="$(mktemp /tmp/intermed-loader-safety.XXXXXX)"
+            trap 'rm -f "$script"' EXIT
+            cat > "$script" \<<'LOADER_SAFETY_PY'
+            #!/usr/bin/env python3
+            """Synthetic native verification only. No PR gate, network or retry."""
+            from __future__ import annotations
+            import base64, gzip, hashlib, json, os, re, shutil, signal, socket, subprocess, sys
+            import tempfile, threading, time
+            from pathlib import Path
+            from collections import Counter
+            BASE="e0586a86bf43815c9a28bc73c51f03cf690bb745"
+            BASE_TREE="cc50c32acf19e892cbd72de6a4e1a994452639d5"
+            TREE="fb741bf68e1c0404a557ffe2b85b665a7055d50f"
+            REF="refs/heads/raziel/circleci-loader-safety-35325cdf"
+            PATCH_SHA="35325cdf2e73e9b9de10f2afa2dccfaf4641ef5319137efb3df74f4ddd7b95ad"
+            SOURCE="apps/ios/Sources/InterMEDCore/AppleCatalogueLoader.swift"
+            TEST="apps/ios/Tests/InterMEDCoreTests/AppleCatalogueLoaderTests.swift"
+            BLOBS={SOURCE:"b09b921e8cb4c4d45a8e3fa7977702a9f98388c3",TEST:"d64343e43e5899a7a89eafef5d14140d206b367f"}
+            ROOT=Path.cwd(); IOS=ROOT/"apps/ios"; E=ROOT/".circleci-loader-safety-evidence"
+            START=time.monotonic(); DEADLINE=START+600; ACTIVE=None
+            S={"passed":False,"focused":"not_run","full":"not_run","unsigned_build":"not_run","network_preflight":"not_run"}
+            FOCUS="AppleCatalogueLoaderTests"
+            SKIPS={("CataloguePresentationBenchmarkTests","testMeasureCompletePresentationSearchAtFullCatalogueScale"),
+                   ("NativeCatalogueRuntimeTests","testMeasureFullSizeOfflineCatalogueReopen")}
+            CASE=re.compile(r"Test Case '-\[InterMEDCoreTests\.([A-Za-z0-9_]+) (test[A-Za-z0-9_]+)\]' (passed|failed|skipped)")
+            PATCH_B64="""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
+            dRMYQXMAAA==
+            """
+            def req(ok,msg):
+                if not ok: raise RuntimeError(msg)
+            def sha(b): return hashlib.sha256(b).hexdigest()
+            def patch_bytes():
+                b=gzip.decompress(base64.b64decode("".join(PATCH_B64.split()),validate=True))
+                req(len(b)==29505 and sha(b)==PATCH_SHA,"Patch integrity mismatch")
+                return b
+            def event(label,**kw):
+                d={"stage":label,"elapsed":round(time.monotonic()-START,3),**kw}
+                print(json.dumps(d,sort_keys=True),flush=True)
+                with (E/"events.jsonl").open("a") as f: f.write(json.dumps(d,sort_keys=True)+"\n")
+            def save(name,d): (E/name).write_text(json.dumps(d,sort_keys=True,indent=2)+"\n")
+            def budget(n,label): req(DEADLINE-time.monotonic()>=n,"Budget insufficient before "+label)
+            def stop(p):
+                for sig in (signal.SIGTERM,signal.SIGKILL):
+                    try: os.killpg(p.pid,sig)
+                    except ProcessLookupError: return
+                    try: p.communicate(timeout=2); return
+                    except subprocess.TimeoutExpired: pass
+            def run(args,label,timeout=30,*,env=None,cwd=ROOT,log=None,check=True):
+                global ACTIVE
+                budget(1,label); cap=min(timeout,DEADLINE-time.monotonic())
+                event(label,phase="start",cap=round(cap,2))
+                f=(E/log).open("xb") if log else None
+                p=None
+                try:
+                    p=subprocess.Popen(args,cwd=cwd,env=env,start_new_session=True,stdin=subprocess.DEVNULL,
+                        stdout=f if f else subprocess.PIPE,stderr=subprocess.STDOUT if f else subprocess.PIPE)
+                    ACTIVE=p
+                    try: out,err=p.communicate(timeout=cap)
+                    except subprocess.TimeoutExpired:
+                        stop(p); event(label,phase="timeout"); raise RuntimeError(label+" timed out; no retry")
+                    event(label,phase="end",code=p.returncode)
+                    if check: req(p.returncode==0,label+" failed; exit "+str(p.returncode))
+                    return p.returncode,out or b""
+                finally:
+                    ACTIVE=None
+                    if f: f.close()
+            def git(*a): return run(["git",*a],"git-"+a[0]+"-"+sha(" ".join(a).encode())[:8])[1].decode().strip()
+            def intermed_url(v,origin=False):
+                if not isinstance(v,str): return False
+                prefix=r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)" if origin else r"https://github\.com/"
+                return re.fullmatch(prefix+r"mujadarah/intermed(?:\.git)?",v,flags=re.ASCII|re.IGNORECASE) is not None
+            APP_PATH="apps/ios/InterMEDApp/InterMEDApp.swift"
+            APP_BASE_BLOB="bbf63389ff0dc9997dd0a4b415ce9991c2175167"
+            BASELINE_JOB="https://github.com/Mujadarah/InterMED/actions/runs/53034862294/job/164219968119"
+            def config_delta_ok(parents,delta,base_config):
+                return parents==[BASE] and delta=="A\t.circleci/config.yml" and base_config==""
+            def check_tree():
+                req(git("rev-parse","HEAD")==BASE and git("write-tree")==TREE,"Candidate tree mismatch")
+                req(all(git("hash-object",p)==b for p,b in BLOBS.items()),"Candidate blobs mismatch")
+                req(git("diff","--cached","--name-status",BASE)==f"M\t{SOURCE}\nA\t{TEST}" and git("diff","--name-status")=="","Tracked unexpected changes")
+                req(git("hash-object",APP_PATH)==APP_BASE_BLOB,"Unchanged App baseline blob differs")
+            def guard(tmp):
+                c=os.environ.get("APPROVED_CONFIG_SHA","")
+                req(re.fullmatch(r"[a-f0-9]{40}",c) and c==os.environ.get("ACTUAL_CONFIG_SHA"),"Unapproved config SHA")
+                req(os.environ.get("ACTUAL_CONFIG_REF")==REF and os.environ.get("ACTUAL_CHECKOUT_BRANCH")==REF.removeprefix("refs/heads/"),"Unexpected config/checkout ref")
+                req(os.environ.get("ACTUAL_CHECKOUT_SHA")==c==os.environ.get("CIRCLE_SHA1")==git("rev-parse","HEAD"),"Initial checkout mismatch")
+                req(intermed_url(os.environ.get("ACTUAL_REPOSITORY")) and intermed_url(git("remote","get-url","origin"),True),"Wrong origin")
+                req(git("status","--porcelain","--untracked-files=no")=="","Dirty config checkout")
+                blob=git("rev-parse","HEAD:.circleci/config.yml")
+                req(git("hash-object",".circleci/config.yml")==blob,"Config blob mismatch")
+                prov={"config_sha":c,"config_tree":git("rev-parse","HEAD^{tree}"),"config_blob":blob,
+                      "config_file_sha256":sha((ROOT/".circleci/config.yml").read_bytes()),
+                      "script_sha256":sha(Path(__file__).read_bytes()),"config_ref":REF,
+                      "pipeline_id":os.environ.get("ACTUAL_PIPELINE_ID"),"workflow_id":os.environ.get("CIRCLE_WORKFLOW_ID"),
+                      "build_number":os.environ.get("CIRCLE_BUILD_NUM")}
+                req(all(prov[k] for k in ("pipeline_id","workflow_id","build_number")),"Missing CI provenance")
+                run(["git","fetch","--no-tags","--depth=4","origin","refs/heads/main:refs/remotes/origin/loader-safety-main"],"fetch-exact-main",45)
+                req(git("rev-parse","refs/remotes/origin/loader-safety-main")==BASE and git("rev-parse",BASE+"^{tree}")==BASE_TREE,"Main advanced or wrong tree")
+                parents=re.findall(r"^parent ([a-f0-9]{40})$",git("cat-file","-p",c).split("\n\n",1)[0],re.M)
+                req(config_delta_ok(parents,git("diff","--name-status",BASE,c),git("ls-tree",BASE,"--",".circleci/config.yml")),"Config must add only .circleci/config.yml to exact main lacking that path")
+                run(["git","-c","core.hooksPath=/dev/null","checkout","--detach",BASE],"detach-base")
+                req(git("rev-parse","HEAD")==BASE and git("status","--porcelain","--untracked-files=no")=="","Detached base mismatch")
+                req(git("hash-object",SOURCE)=="666ebf770f7b452cfc703cc61042db959f5eb688" and not (ROOT/TEST).exists(),"Base files changed")
+                req(git("hash-object","apps/ios/Package.swift")=="1caa2b8a58964b04bd3f059e28f855083d0c320a","Package changed")
+                p=tmp/"candidate.patch"; p.write_bytes(patch_bytes())
+                run(["git","apply","--index","--check","--whitespace=error",str(p)],"patch-check")
+                run(["git","apply","--index","--whitespace=error",str(p)],"patch-apply")
+                check_tree()
+                save("provenance.json",dict(prov,base=BASE,base_tree=BASE_TREE,tree=TREE,patch_sha256=PATCH_SHA,blobs=BLOBS))
+                event("exact-candidate",tree=TREE,patch_sha256=PATCH_SHA)
+            def no_proxy(scutil,environ):
+                if any(v and k.lower() not in ("no_proxy",) and k.lower().endswith("_proxy") for k,v in environ.items()): return False
+                if not scutil.strip().startswith("<dictionary> {") or not scutil.strip().endswith("}"): return False
+                for line in scutil.splitlines():
+                    m=re.match(r"\s*(\S+)\s*:\s*(.*?)\s*$",line)
+                    if not m: continue
+                    key,value=m.groups()
+                    if re.search(r"(?:Proxy|SOCKS|HTTP|FTP|RTSP|Gopher)",key,re.I):
+                        if key.lower().endswith("enable") and value!="0": return False
+                        if re.search(r"(?:proxy$|proxyautoconfigurlstring$|proxyautoconfigjavascript$|proxyport$)",key,re.I) and value not in ("","0"): return False
+                return True
+            def platform(tmp):
+                sandbox="/usr/bin/sandbox-exec"
+                req(os.access(sandbox,os.X_OK),"Process sandbox unavailable")
+                req(shutil.disk_usage(ROOT).free>=10*2**30,"Insufficient disk space")
+                xcode=run(["xcodebuild","-version"],"xcode-version")[1].decode()
+                arch=run(["uname","-m"],"arch")[1].decode().strip()
+                req(xcode.splitlines()[-1]=="Build version 17F113" and arch=="arm64","Wrong Xcode/architecture")
+                developer=run(["xcode-select","-p"],"developer-dir")[1].decode().strip()
+                req(developer.startswith("/Applications/") and developer.endswith("/Contents/Developer") and Path(developer).is_dir(),"Unverified developer path")
+                home=tmp/"home"; home.mkdir(); td=tmp/"temp"; td.mkdir()
+                env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(home),"TMPDIR":str(td),"LANG":"en_US.UTF-8",
+                     "LC_ALL":"en_US.UTF-8","DEVELOPER_DIR":developer,"NO_PROXY":"*","no_proxy":"*","PYTHONDONTWRITEBYTECODE":"1"}
+                raw=run(["/usr/sbin/scutil","--proxy"],"proxy-state",env=env)[1].decode()
+                req(no_proxy(raw,os.environ) and no_proxy(raw,env),"Proxy state not proven empty")
+                swift=run(["/usr/bin/xcrun","swift","--version"],"swift-version",env=env)[1].decode()
+                save("platform.json",{"xcode":xcode,"arch":arch,"swift":swift,"proxies_absent":True,"allowlisted_environment":True})
+                return env
+            PROBE=r"""
+            import Foundation
+            import Darwin
+            @main struct Probe {
+             static func main() async {
+               let config=URLSessionConfiguration.ephemeral
+               config.httpShouldSetCookies=false
+               config.httpCookieStorage=nil
+               config.urlCredentialStorage=nil
+               config.urlCache=nil
+               config.connectionProxyDictionary=["HTTPEnable":0,"HTTPSEnable":0,"SOCKSEnable":0,
+                    "ProxyAutoConfigEnable":0,"ProxyAutoDiscoveryEnable":0]
+               config.timeoutIntervalForResource=5
+               let session=URLSession(configuration:config)
+               do {
+                 let url=URL(string:"http://127.0.0.1:\(CommandLine.arguments[1])/probe")!
+                 let (bytes,response)=try await session.bytes(for:URLRequest(url:url))
+                 var body=Data()
+                 for try await b in bytes { body.append(b) }
+                 session.invalidateAndCancel()
+                 guard (response as? HTTPURLResponse)?.statusCode==200,body==Data("OK".utf8) else { exit(44) }
+                 exit(0)
+               } catch {
+                 session.invalidateAndCancel()
+                 let e=error as NSError
+                 print("probe error domain=\(e.domain) code=\(e.code)")
+                 exit(42)
+               }
+             }
+            }
+            """
+            PROFILE="(version 1)\n(allow default)\n(deny network*)\n"
+            class Listener:
+                def __init__(self):
+                    self.socket=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
+                    self.socket.bind(("127.0.0.1",0)); self.socket.listen(8); self.socket.settimeout(.2)
+                    self.port=self.socket.getsockname()[1]; self.count=0; self.lock=threading.Lock()
+                    self.stop=threading.Event(); self.ready=threading.Event()
+                    self.thread=threading.Thread(target=self.worker,daemon=True); self.thread.start()
+                    req(self.ready.wait(2) and self.thread.is_alive(),"Loopback listener did not start")
+                def worker(self):
+                    self.ready.set()
+                    while not self.stop.is_set():
+                        try: conn,_=self.socket.accept()
+                        except socket.timeout: continue
+                        except OSError: return
+                        with self.lock: self.count+=1
+                        with conn:
+                            conn.settimeout(2)
+                            try:
+                                conn.recv(8192)
+                                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+                            except OSError: pass
+                def hits(self):
+                    req(self.thread.is_alive(),"Loopback listener stopped")
+                    with self.lock: return self.count
+                def close(self):
+                    self.stop.set(); self.socket.close(); self.thread.join(timeout=3)
+            def preflight(tmp,env,l):
+                profile=tmp/"deny-network.sb";profile.write_text(PROFILE)
+                source=tmp/"probe.swift"; source.write_text(PROBE); binary=tmp/"probe"
+                run(["/usr/bin/xcrun","swiftc","-parse-as-library",str(source),"-o",str(binary)],"compile-loopback-probe",35,env=env,log="probe-compile.log")
+                warnings("probe-compile.log","probe-compile")
+                sb=["/usr/bin/sandbox-exec","-f",str(profile)]
+                run(sb+["/usr/bin/true"],"sandbox-launch-proof",env=env)
+                raw=["/usr/bin/curl","--noproxy","*","-f","--max-time","5","-sS",f"http://127.0.0.1:{l.port}/raw"]
+                swift=[str(binary),str(l.port)]
+                req(l.hits()==0,"Unexpected listener traffic")
+                run(swift,"unsandboxed-asyncbytes-allow",8,env=env)
+                req(run(raw,"unsandboxed-curl-allow",8,env=env)[1]==b"OK" and l.hits()==2,"Positive controls did not reach listener twice")
+                a=run(sb+swift,"sandboxed-asyncbytes-deny",8,env=env,check=False,log="probe-denied-swift.log")[0]
+                b=run(sb+raw,"sandboxed-curl-deny",8,env=env,check=False,log="probe-denied-curl.log")[0]
+                time.sleep(.5)
+                req(a==42 and b==7 and l.hits()==2,"Process deny proof absent; candidate tests forbidden")
+                run(swift,"unsandboxed-asyncbytes-recheck",8,env=env)
+                req(l.hits()==3,"Listener positive recheck failed")
+                save("network-preflight.json",{"initial_hits":0,"after_two_allowed":2,"after_denied":2,"after_final_allowed":3,
+                      "sandboxed_asyncbytes_exit":a,"sandboxed_curl_exit":b,"profile_sha256":sha(profile.read_bytes()),
+                      "probe_source_sha256":sha(source.read_bytes()),"process_only":True,
+                      "limitation":"Only observed loopback paths proven denied; no blanket daemon isolation"})
+                S["network_preflight"]="passed";event("process-denial-proven",hits=3)
+                return sb
+            def inventory():
+                out={}
+                files=list((IOS/"Tests/InterMEDCoreTests").glob("*.swift"))
+                req(len(files)==20,"Unexpected test source file inventory")
+                for p in files:
+                    text=p.read_text(); classes=re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase",text)
+                    req(len(classes)==1 and classes[0] not in out,"Unexpected XCTest class source")
+                    methods=re.findall(r"\bfunc (test\w+)\(",text)
+                    req(methods and len(methods)==len(set(methods)),"Unexpected XCTest methods")
+                    out[classes[0]]=methods
+                req(len(out[FOCUS])==13 and sum(map(len,out.values()))==179 and all(m in out[c] for c,m in SKIPS),"Pinned expected test inventory mismatch")
+                return out
+            def verify_xctest(text,inv,focused):
+                events=CASE.findall(text)
+                expected={(c,m):"skipped" if (c,m) in SKIPS else "passed"
+                          for c,methods in inv.items() if not focused or c==FOCUS for m in methods}
+                counts=Counter((c,m) for c,m,_ in events)
+                req(all(n==1 for n in counts.values()),"Duplicate completion; no retry")
+                req({(c,m):s for c,m,s in events}==expected,"Exact XCTest method inventory/status differs")
+                total=len(expected);skips=sum(v=="skipped" for v in expected.values())
+                req(total==(13 if focused else 179) and skips==(0 if focused else 2),"Unexpected XCTest counts")
+                pattern=rf"Executed {total} tests?, with "+(rf"{skips} tests? skipped and " if skips else "")+r"0 failures(?: \(0 unexpected\))?"
+                req(re.search(pattern,text) is not None,"Exact zero-failure aggregate absent")
+                return {"methods":total,"passed":total-skips,"skipped":skips,"failures":0,
+                        "method_results":[dict(class_name=c,method=m,status=s) for c,m,s in events]}
+            def known_unsigned_warning(line):
+                app=ROOT/APP_PATH
+                known_app_suffix=":1112:9: warning: application of result builder 'ViewBuilder' disabled by explicit 'return' statement"
+                if line in {str(app)+known_app_suffix,str(app.resolve())+known_app_suffix}:
+                    return True
+                return re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)? appintentsmetadataprocessor\[\d+:\d+\] warning: Metadata extraction skipped\. No AppIntents\.framework dependency found\.",line) is not None
+            def warnings(log,label):
+                text=(E/log).read_text(errors="replace")
+                found=[x.strip() for x in text.splitlines() if re.search(r"\bwarning:",x,re.I)]
+                # Only the exact two observed baseline warnings are allowed, only during
+                # identical unsigned generic iOS Simulator build. Keep all raw logs.
+                # App blob equality and Xcode build version were separately verified.
+                known=[x for x in found if label=="unsigned-build" and known_unsigned_warning(x)]
+                unexpected=[x for x in found if label!="unsigned-build" or not known_unsigned_warning(x)]
+                save(label+"-warnings.json",{"count":len(found),"known_baseline":known,"unexpected":unexpected,
+                      "baseline_commit":BASE,"baseline_job":BASELINE_JOB,"baseline_app_blob":APP_BASE_BLOB,
+                      "required_xcode_build":"17F113"})
+                req(not unexpected,label+" emitted unexpected warnings; root review required")
+                return text
+            def native(tmp,env,sb,l):
+                inv=inventory();save("method-inventory.json",inv)
+                swift=["/usr/bin/xcrun","swift"]
+                opt=["--scratch-path",str(tmp/"swiftpm"),"--disable-automatic-resolution"]
+                budget(220,"compile/focused")
+                run(sb+swift+["build","--build-tests"]+opt,"swiftpm-build-tests",150,cwd=IOS,env=env,log="swiftpm-build.log")
+                warnings("swiftpm-build.log","swiftpm-build")
+                req(l.hits()==3,"Unexpected listener traffic during build")
+                run(sb+swift+["test","--skip-build","--filter",FOCUS]+opt,"focused-xctest",90,cwd=IOS,env=env,log="focused.log")
+                result=verify_xctest(warnings("focused.log","focused"),inv,True)
+                req(l.hits()==3,"Unexpected listener traffic during focus")
+                save("focused-results.json",result);S["focused"]="passed";event("focused-verified",methods=13,skips=0)
+                budget(120,"full-suite")
+                run(sb+swift+["test","--skip-build"]+opt,"full-xctest",120,cwd=IOS,env=env,log="full.log")
+                result=verify_xctest(warnings("full.log","full"),inv,False)
+                req(l.hits()==3,"Unexpected listener traffic during full suite")
+                save("full-results.json",result);S["full"]="passed";event("full-verified",methods=179,passed=177,skips=2)
+                budget(125,"unsigned-build")
+                run(sb+["/usr/bin/xcodebuild","-project","InterMED.xcodeproj","-scheme","InterMED",
+                        "-destination","generic/platform=iOS Simulator","-derivedDataPath",str(tmp/"derived"),
+                        "-disableAutomaticPackageResolution","CODE_SIGNING_ALLOWED=NO","build"],
+                    "unsigned-native-build",120,cwd=IOS,env=env,log="unsigned-build.log")
+                req("** BUILD SUCCEEDED **" in warnings("unsigned-build.log","unsigned-build"),"Build success marker absent")
+                req(l.hits()==3,"Unexpected listener traffic during unsigned build")
+                S["unsigned_build"]="passed";event("unsigned-build-verified")
+            def main():
+                E.mkdir(exist_ok=False);l=None;code=1
+                try:
+                    with tempfile.TemporaryDirectory(prefix="loader-safety-") as work:
+                        tmp=Path(work);guard(tmp);env=platform(tmp);l=Listener();sb=preflight(tmp,env,l)
+                        native(tmp,env,sb,l);check_tree();S["passed"]=True;code=0
+                except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+                    S["stop_reason"]=str(exc)[:500];print("Failed closed:",S["stop_reason"],flush=True)
+                finally:
+                    if l is not None:
+                        try: S["final_listener_hits"]=l.hits()
+                        except RuntimeError: S["final_listener_hits"]="unavailable"
+                        l.close()
+                    S["elapsed_s"]=round(time.monotonic()-START,3)
+                    S["artifact_sha256"]={str(p.relative_to(E)):sha(p.read_bytes()) for p in sorted(E.rglob("*"))
+                          if p.is_file() and p.name!="final.json" and not p.is_symlink()}
+                    save("final.json",S)
+                    print(json.dumps({k:v for k,v in S.items() if k!="artifact_sha256"},sort_keys=True),flush=True)
+                return code
+            def on_signal(_sig,_frame):
+                if ACTIVE is not None: stop(ACTIVE)
+                raise SystemExit(124)
+            if __name__=="__main__":
+                signal.signal(signal.SIGTERM,on_signal)
+                sys.exit(main())
+            LOADER_SAFETY_PY
+            python3 - "$script" \<<'WATCHDOG'
+            import os, signal, subprocess, sys
+            proc=subprocess.Popen([sys.executable,sys.argv[1]],start_new_session=True)
+            try:
+                status=proc.wait(timeout=630)
+            except subprocess.TimeoutExpired:
+                print("630-second outer timeout; no retry",flush=True)
+                os.killpg(proc.pid,signal.SIGTERM)
+                try: proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                    proc.wait(timeout=5)
+                status=124
+            sys.exit(status if status>=0 else 1)
+            WATCHDOG
+      - store_artifacts:
+          path: .circleci-loader-safety-evidence
+          destination: loader-safety-evidence
+workflows:
+  intermed-loader-safety:
+    when: pipeline.parameters.run_loader_safety and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-loader-safety-35325cdf" and pipeline.git.revision == pipeline.parameters.approved_config_sha and pipeline.config.sha == pipeline.parameters.approved_config_sha and pipeline.config.ref == "refs/heads/raziel/circleci-loader-safety-35325cdf"
+    jobs:
+      - loader-safety-once
