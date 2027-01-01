@@ -164,7 +164,7 @@ jobs:
                   if not ok or version.splitlines() != [b"Xcode 26.6", b"Build version 17F113"] or not arch_ok or arch.strip() != b"x86_64":
                       result["environment"] = "xcode-or-architecture-mismatch"
                       return result
-                  runtime_ok, raw = self.simctl("runtime-inventory", ["list", "runtimes", "--json"], 30)
+                  runtime_ok, raw = self.simctl("runtime-inventory", ["list", "runtimes", "--json"], 120)
                   if not runtime_ok:
                       result["environment"] = "runtime-inventory-failed"
                       return result
