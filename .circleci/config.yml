@@ -1,0 +1,333 @@
+# SHADOW DIAGNOSTIC ONLY. No release, no PR gate changes, no automatic runs.
+version: 2.1
+parameters:
+  run_clipboard_shadow:
+    type: boolean
+    default: false
+  approved_config_sha:
+    type: string
+    default: ""
+jobs:
+  clipboard-two-cases-once:
+    macos:
+      xcode: "26.6"
+    resource_class: m4pro.medium
+    environment:
+      APPROVED_CONFIG_SHA: << pipeline.parameters.approved_config_sha >>
+      ACTUAL_CONFIG_SHA: << pipeline.config.sha >>
+      ACTUAL_CONFIG_REF: << pipeline.config.ref >>
+      ACTUAL_CHECKOUT_SHA: << pipeline.git.revision >>
+      ACTUAL_REPOSITORY: << pipeline.git.repo_url >>
+      ACTUAL_PIPELINE_ID: << pipeline.id >>
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - checkout
+      - run:
+          name: Run exact two original clipboard tests, once
+          shell: /bin/bash -eo pipefail
+          no_output_timeout: 8m
+          command: |
+            set -euo pipefail
+            umask 077
+            # This script is embedded in the reviewed config commit, not fetched from PR code.
+            script="$(mktemp /tmp/intermed-shadow.XXXXXX)"
+            trap 'rm -f "$script"' EXIT
+            cat > "$script" \<<'INTERMED_SHADOW_PY'
+            #!/usr/bin/env python3
+            """Run exactly two original clipboard UI tests on exact reviewed source.
+            Shadow diagnostic only; not a replacement GitHub gate. No retries."""
+            from __future__ import annotations
+            import hashlib
+            import json
+            import os
+            from pathlib import Path
+            import re
+            import shutil
+            import signal
+            import subprocess
+            import sys
+            import time
+            
+            HEAD = "4f736276831084f7e07f8ab5bc7a52e3b9949ba3"
+            BASE = "e0586a86bf43815c9a28bc73c51f03cf690bb745"
+            MERGE = "c913d8d39ee00f3e049e3b39672ff832db2a347f"
+            CONFIG_REF = "refs/heads/raziel/circleci-clipboard-split-shadow-4f736276"
+            MANIFEST_BLOB = "f1d0d242611ac920b8f667d31a0497e8c6a3dd3d"
+            TEST_BLOB = "392feacd0944bd2105d2374f433be32bc0aa5e65"
+            WORKFLOW_BLOB = "f41abc47ec26672d397ab0dd9fbaacf3d30a17e5"
+            APP_BLOB = "e6f3c7a6feef31845f8e791d247dd4912fbc8e48"
+            RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+            CLASS = "InterMEDUITests/InterMEDUITests"
+            SPECS = {
+                "one": ("valid", "testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM",
+                        b"INTERMED-CLIPBOARD-SENTINEL-VALID-SHARD-ONE", b"FICT-CIM-003"),
+                "two": ("rejected", "testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy",
+                        b"INTERMED-CLIPBOARD-SENTINEL-REJECTED-SHARD-TWO", b"FICT+CIM+004"),
+            }
+            EVENT = re.compile(r"Test Case '-\[InterMEDUITests\.InterMEDUITests (test\w+)\]' (passed|failed|skipped)(?: \((\d+(?:\.\d+)?) seconds\))?")
+            ROOT = Path.cwd()
+            EVIDENCE = ROOT / ".circleci-clipboard-shadow-evidence"
+            DERIVED = ROOT / ".circleci-clipboard-shadow-derived"
+            RESULTS = ROOT / ".circleci-clipboard-shadow-results"
+            IOS = ROOT / "apps/ios"
+            START = time.monotonic()
+            DEADLINE = START + 960  # 16 minutes execution budget; config adds outer 18-minute cap.
+            ACTIVE_PROC = None
+            
+            def require(condition, message):
+                if not condition:
+                    raise RuntimeError(message)
+            
+            def event(label, **fields):
+                obj = {"label": label, "elapsed": round(time.monotonic()-START, 3), **fields}
+                print(json.dumps(obj, sort_keys=True), flush=True)
+                with (EVIDENCE / "command-events.jsonl").open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(obj, sort_keys=True) + "\n")
+            
+            def sha256(data):
+                return hashlib.sha256(data).hexdigest()
+            
+            def run(args, label, timeout=30, *, data=None, output=None, cwd=ROOT, check=True):
+                global ACTIVE_PROC
+                remaining = DEADLINE - time.monotonic()
+                require(remaining >= 1, "Diagnostic budget exhausted")
+                timeout = min(timeout, remaining)
+                event(label, phase="start", deadline_seconds=round(timeout, 2))
+                start = time.monotonic()
+                file = output.open("xb") if output else None
+                proc = None
+                try:
+                    # Each command owns a process group; timeout cleans the whole command.
+                    proc = subprocess.Popen(args, cwd=cwd, start_new_session=True,
+                            stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                            stdout=file if file else subprocess.PIPE,
+                            stderr=subprocess.STDOUT if file else subprocess.PIPE)
+                    ACTIVE_PROC = proc
+                    try:
+                        stdout, stderr = proc.communicate(input=data, timeout=timeout)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            os.killpg(proc.pid, signal.SIGTERM)
+                        except ProcessLookupError:
+                            pass
+                        try:
+                            proc.communicate(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            try:
+                                os.killpg(proc.pid, signal.SIGKILL)
+                            except ProcessLookupError:
+                                pass
+                            try:
+                                proc.communicate(timeout=3)
+                            except subprocess.TimeoutExpired:
+                                pass
+                        event(label, phase="timeout", seconds=round(time.monotonic()-start, 3))
+                        raise
+                    event(label, phase="end", code=proc.returncode, seconds=round(time.monotonic()-start, 3))
+                    if stderr:
+                        # Command errors can be captured without dumping credentials.
+                        (EVIDENCE / (label + ".stderr")).write_bytes(stderr)
+                    if check:
+                        require(proc.returncode == 0, f"{label} exited {proc.returncode}")
+                    return proc.returncode, stdout
+                finally:
+                    ACTIVE_PROC = None
+                    if file:
+                        file.close()
+            
+            def git(*args):
+                return run(["git", *args], "git-" + args[0] + "-" + sha256(" ".join(args).encode())[:8])[1].decode().strip()
+            
+            def exact_inventory(manifest):
+                require(manifest.get("schemaVersion") == 1 and manifest.get("testClass") == CLASS, "Wrong manifest schema/class")
+                require(len(manifest["shards"]) == 2, "Wrong shard count")
+                observed = set()
+                for shard in manifest["shards"]:
+                    sid = shard["id"]
+                    require(sid in SPECS and sid not in observed, "Unexpected/duplicate shard")
+                    observed.add(sid)
+                    case, test, sentinel, expected = SPECS[sid]
+                    entry = shard["clipboard"]
+                    require(entry == {"case": case, "test": test, "sentinel": sentinel.decode(), "expected": expected.decode()}, f"{sid} clipboard contract changed")
+                    require(len(shard["tests"]) == 17 and shard["tests"].count(test) == 1, f"{sid} incorrect assignment")
+                require(observed == set(SPECS), "Missing shard")
+            
+            def validate_test_result(log, summary, name, returncode):
+                events = EVENT.findall(log)
+                require(returncode == 0, "Xcode UI test exited nonzero")
+                require(len(events) == 1 and events[0][:2] == (name, "passed"), "Focused case did not pass exactly once; unexpected failed/skipped/extra test")
+                for key, expected in (("passedTests",1),("failedTests",0),("totalTestCount",1)):
+                    require(summary.get(key) == expected, f"xcresult {key} mismatch")
+                for key in ("skippedTests", "expectedFailures"):
+                    require(summary.get(key, 0) == 0, f"xcresult {key} nonzero")
+            
+            def source_guard():
+                configured = os.environ.get("APPROVED_CONFIG_SHA", "")
+                actual_config = os.environ.get("ACTUAL_CONFIG_SHA", "")
+                require(re.fullmatch(r"[0-9a-f]{40}", configured) and actual_config == configured, "Config SHA not pinned/approved")
+                require(os.environ.get("ACTUAL_CONFIG_REF") == CONFIG_REF, "Unexpected config source ref")
+                require(os.environ.get("ACTUAL_CHECKOUT_SHA") == HEAD, "Unexpected CircleCI pipeline checkout SHA")
+                require(os.environ.get("ACTUAL_REPOSITORY") in ("https://github.com/Mujadarah/InterMED", "https://github.com/Mujadarah/InterMED.git"), "Unexpected checkout repository URL")
+                require(os.environ.get("CIRCLE_SHA1") == HEAD, "CircleCI source revision mismatch")
+                require(git("rev-parse","HEAD") == HEAD, "Actual checkout not exact approved head")
+                require(git("status", "--porcelain", "--untracked-files=no") == "", "Dirty tracked checkout")
+                tree = git("rev-parse", "HEAD^{tree}")
+                # Re-check synthetic merge identity and exact source tree using GitHub's published refs.
+                # This is read-only and fails closed if moving refs no longer represent the approved snapshot.
+                # Fetch explicit refs into dedicated local remote-tracking refs.
+                run(["git","fetch","--no-tags","--depth=4","origin","refs/heads/main:refs/remotes/origin/shadow-main","refs/pull/250/merge:refs/remotes/origin/shadow-pr250-merge"], "fetch-bound-refs", timeout=60)
+                require(git("rev-parse","refs/remotes/origin/shadow-main") == BASE, "Base advanced; stale diagnostic")
+                require(git("rev-parse","refs/remotes/origin/shadow-pr250-merge") == MERGE, "PR merge revision changed")
+                require(git("rev-parse",MERGE+"^{tree}") == tree, "Head and PR merge tree differ")
+                require(git("show","-s","--format=%P",MERGE) == f"{BASE} {HEAD}", "Synthetic merge parents differ")
+                for path, digest in {
+                    ".github/ios-ui-shards.json":MANIFEST_BLOB,
+                    "apps/ios/InterMEDUITests/InterMEDUITests.swift":TEST_BLOB,
+                    "apps/ios/InterMEDApp/InterMEDApp.swift":APP_BLOB,
+                    ".github/workflows/ios-checks.yml":WORKFLOW_BLOB,
+                }.items():
+                    require(git("hash-object",path) == digest, f"Blob identity mismatch: {path}")
+                manifest_path = ROOT / ".github/ios-ui-shards.json"
+                manifest = json.loads(manifest_path.read_bytes())
+                exact_inventory(manifest)
+                run(["python3","scripts/ci/verify-ios-ui-shards.py","--manifest",str(manifest_path),"--test-file",str(ROOT/"apps/ios/InterMEDUITests/InterMEDUITests.swift")],"unchanged-inventory",timeout=30,output=EVIDENCE/"inventory.log")
+                require(git("status","--porcelain","--untracked-files=no") == "", "Tracked source modified")
+                proven = {"checkout_sha":HEAD,"base_sha":BASE,"merge_sha":MERGE,"tree":tree,
+                          "manifest_git_blob":MANIFEST_BLOB,"manifest_sha256":sha256(manifest_path.read_bytes()),
+                          "test_git_blob":TEST_BLOB,"app_git_blob":APP_BLOB,"workflow_git_blob":WORKFLOW_BLOB,
+                          "config_sha":actual_config,"config_ref":CONFIG_REF,
+                          "pipeline_id":os.environ.get("ACTUAL_PIPELINE_ID"),"workflow_id":os.environ.get("CIRCLE_WORKFLOW_ID"),
+                          "job":os.environ.get("CIRCLE_JOB"),"build_number":os.environ.get("CIRCLE_BUILD_NUM"),
+                          "script_sha256":sha256(Path(__file__).read_bytes())}
+                require(proven["pipeline_id"] and proven["workflow_id"] and proven["build_number"], "Missing CircleCI run provenance")
+                (EVIDENCE/"provenance.json").write_text(json.dumps(proven,indent=2,sort_keys=True)+"\n")
+                (EVIDENCE/"manifest.json").write_bytes(manifest_path.read_bytes())
+                event("exact-source",**proven)
+            
+            def platform():
+                xcode = run(["xcodebuild","-version"],"xcode-version")[1].decode()
+                require(xcode.splitlines()[-1] == "Build version 17F113", "Wrong Xcode build")
+                arch = run(["uname","-m"],"architecture")[1].decode().strip()
+                require(arch == "arm64", "Wrong native architecture")
+                require(shutil.disk_usage(ROOT).free >= 10*2**30, "Insufficient disk space")
+                devices = json.loads(run(["xcrun","simctl","list","devices","available","--json"],"devices",timeout=90)[1])
+                runtimes = json.loads(run(["xcrun","simctl","list","runtimes","--json"],"runtimes",timeout=45)[1])
+                require(len([r for r in runtimes["runtimes"] if r["identifier"]==RUNTIME and r["isAvailable"] and r.get("buildversion")=="23F77"])==1,"Exact runtime unavailable")
+                phones = sorted([d for d in devices["devices"][RUNTIME] if d["isAvailable"] and d["name"]=="iPhone 17"], key=lambda d: d["udid"])
+                require(bool(phones),"Exact iPhone 17 unavailable")
+                phone = phones[0]
+                udid = phone["udid"]
+                require(re.fullmatch(r"[0-9a-fA-F-]{36}",udid),"Invalid simulator ID")
+                evidence = {"xcode":xcode,"architecture":arch,"runtime":RUNTIME,"runtime_build":"23F77","model":phone["name"],"udid":udid}
+                (EVIDENCE/"platform.json").write_text(json.dumps(evidence,indent=2,sort_keys=True)+"\n")
+                run(["xcrun","simctl","bootstatus",udid,"-b"],"simulator-ready",timeout=120,output=EVIDENCE/"boot.log")
+                return udid
+            
+            def xcode_args(udid):
+                return ["xcodebuild","-project","InterMED.xcodeproj","-scheme","InterMED",
+                  "-destination",f"platform=iOS Simulator,id={udid},arch=arm64",
+                  "-parallel-testing-enabled","NO","-derivedDataPath",str(DERIVED),
+                  "ARCHS=arm64","ONLY_ACTIVE_ARCH=YES","CODE_SIGNING_ALLOWED=NO"]
+            
+            def clipboard_case(udid, shard):
+                case, name, sentinel, expected = SPECS[shard]
+                folder = EVIDENCE / shard
+                folder.mkdir()
+                status = 1
+                try:
+                    run(["xcrun","simctl","pbcopy",udid],f"{shard}-pbcopy",timeout=20,data=sentinel)
+                    read = run(["xcrun","simctl","pbpaste",udid],f"{shard}-sentinel-readback",timeout=20)[1]
+                    (folder/"seed-readback.raw").write_bytes(read)
+                    require(read == sentinel,"Exact sentinel mismatch")
+                    bundle = RESULTS / (case + ".xcresult")
+                    require(not bundle.exists(), "Existing result bundle")
+                    log = folder / ("copy-" + case + ".log")
+                    code,_ = run(xcode_args(udid)+["-resultBundlePath",str(bundle),"-only-testing:"+CLASS+"/"+name,"test-without-building"],
+                                   f"{shard}-original-clipboard-test",timeout=240,output=log,cwd=IOS,check=False)
+                    # Read pasteboard immediately after Xcode returns, before inspecting results.
+                    actual = run(["xcrun","simctl","pbpaste",udid],f"{shard}-post-test-pbpaste",timeout=20)[1]
+                    (folder/"clipboard.raw").write_bytes(actual)
+                    rc, summary_bytes = run(["xcrun","xcresulttool","get","test-results","summary","--path",str(bundle)],f"{shard}-xcresult-summary",timeout=30)
+                    (folder/"xcresult-summary.json").write_bytes(summary_bytes)
+                    summary = json.loads(summary_bytes)
+                    validate_test_result(log.read_text(errors="replace"),summary,name,code)
+                    require(actual == expected,"Exact post-test clipboard mismatch")
+                    # Save bounded result bundle rather than screenshots; these are synthetic tests only.
+                    size = sum(p.stat().st_size for p in bundle.rglob("*") if p.is_file() and not p.is_symlink())
+                    require(size <= 128*1024*1024,"Result bundle exceeds evidence cap")
+                    run(["ditto","-c","-k","--keepParent",str(bundle),str(folder/"result.xcresult.zip")],f"{shard}-archive",timeout=30)
+                    status=0
+                    event(shard+"-verified",test=name,seed_bytes=len(read),actual_bytes=len(actual),
+                          seed_sha256=sha256(read),actual_sha256=sha256(actual),xcode_rc=code,passed=1)
+                finally:
+                    (folder/"copy-status.txt").write_text(str(status)+"\n")
+                return status == 0
+            
+            def main():
+                EVIDENCE.mkdir(exist_ok=False)
+                RESULTS.mkdir(exist_ok=False)
+                source_guard()
+                udid = platform()
+                run(xcode_args(udid)+["build-for-testing"],"native-build-for-testing",timeout=360,cwd=IOS,output=EVIDENCE/"build.log")
+                require("** TEST BUILD SUCCEEDED **" in (EVIDENCE/"build.log").read_text(errors="replace"),"Build success marker absent")
+                outcomes = {}
+                for shard in ("one","two"):
+                    try:
+                        outcomes[shard] = clipboard_case(udid,shard)
+                    except subprocess.TimeoutExpired as exc:
+                        event(shard+"-timeout-no-more-tests",error=str(exc))
+                        raise
+                    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+                        event(shard+"-failure",error=str(exc))
+                        outcomes[shard]=False
+                require(git("rev-parse","HEAD")==HEAD and git("status","--porcelain","--untracked-files=no")=="","Source changed during tests")
+                hashes = {}
+                for p in sorted(EVIDENCE.rglob("*")):
+                    if p.is_file() and p.name != "final.json":
+                        hashes[str(p.relative_to(EVIDENCE))] = sha256(p.read_bytes())
+                passed = set(outcomes) == {"one","two"} and all(outcomes.values())
+                (EVIDENCE/"final.json").write_text(json.dumps({"passed":passed,"cases":outcomes,"artifact_sha256":hashes},indent=2,sort_keys=True)+"\n")
+                print(json.dumps({"passed":passed,"cases":outcomes}),flush=True)
+                return 0 if passed else 1
+            
+            def on_sigterm(_signum, _frame):
+                proc = ACTIVE_PROC
+                if proc is not None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                raise SystemExit(124)
+            
+            if __name__ == "__main__":
+                signal.signal(signal.SIGTERM, on_sigterm)
+                try:
+                    sys.exit(main())
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                    print(f"Shadow diagnostic failed closed: {exc}",file=sys.stderr,flush=True)
+                    sys.exit(1)
+            INTERMED_SHADOW_PY
+            python3 - "$script" \<<'WATCHDOG'
+            import os, signal, subprocess, sys
+            proc = subprocess.Popen([sys.executable,sys.argv[1]],start_new_session=True)
+            try:
+                status = proc.wait(timeout=1080)
+            except subprocess.TimeoutExpired:
+                print("18-minute outer diagnostic timeout; no retry",flush=True)
+                os.killpg(proc.pid,signal.SIGTERM)
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid,signal.SIGKILL)
+                    proc.wait(timeout=5)
+                status=124
+            sys.exit(status if status>=0 else 1)
+            WATCHDOG
+      - store_artifacts:
+          path: .circleci-clipboard-shadow-evidence
+          destination: clipboard-split-shadow-evidence
+workflows:
+  intermed-clipboard-shadow:
+    when: pipeline.parameters.run_clipboard_shadow and pipeline.event.name == "api" and pipeline.git.revision == "4f736276831084f7e07f8ab5bc7a52e3b9949ba3" and pipeline.config.ref == "refs/heads/raziel/circleci-clipboard-split-shadow-4f736276"
+    jobs:
+      - clipboard-two-cases-once
