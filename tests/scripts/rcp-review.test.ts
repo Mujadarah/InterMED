@@ -14,6 +14,11 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
+import {
+  buildEvidenceRegistry,
+  lookupPair,
+  summarizeRegistry,
+} from '../../scripts/rcp-evidence-core.ts';
 import { fictionalInput } from '../../scripts/rcp-review-fixture.ts';
 import {
   changes,
@@ -71,6 +76,93 @@ it('keeps exact stable source rows, uncertainties and exclusions without fusing 
     direction: null,
     pairStatus: null,
   });
+});
+
+function withCombination(key: string) {
+  return {
+    ...original,
+    crosswalk: {
+      version: 'fictional-combination-v1',
+      entries: original.crosswalk.entries.map((entry) =>
+        entry.key === key ? { ...entry, kind: 'combination' as const } : entry,
+      ),
+    },
+  };
+}
+
+const alpha = 'ingredient:alpha';
+const beta = 'ingredient:beta';
+
+it('retains exact combination source evidence without ingredient pair retrieval', () => {
+  const input = withCombination(alpha);
+  const registry = buildEvidenceRegistry(input);
+  const baseline = buildEvidenceRegistry(original);
+  expect(registry.crosswalk).toEqual(input.crosswalk);
+  expect(registry.exclusions).toHaveLength(1);
+  expect(registry.candidates).toHaveLength(3);
+  for (const row of registry.candidates) {
+    const prior = baseline.candidates.find(
+      (c) => c.documentId === row.documentId,
+    )!;
+    expect(row).toMatchObject({
+      sourceProductIngredientKey: alpha,
+      sourceCrosswalkStatus: 'exact-authority',
+      crosswalkStatus: prior.crosswalkStatus,
+      identityReviewRequired: prior.identityReviewRequired,
+      exactExcerpt: prior.exactExcerpt,
+      locator: prior.locator,
+      roleAssessment: prior.roleAssessment,
+      evidenceQualifiers: prior.evidenceQualifiers,
+      directionality: prior.directionality,
+      pairKey: null,
+      status: 'unresolved',
+      clinicalUseApproved: false,
+      automaticallySelected: false,
+    });
+  }
+  for (const [a, b] of [
+    [alpha, beta],
+    [beta, alpha],
+  ] as const) {
+    expect(lookupPair(registry, a, b)).toMatchObject({
+      status: 'no-candidate-record',
+      rows: [],
+      activationBlocked: true,
+    });
+  }
+  expect(summarizeRegistry(registry).totals).toMatchObject({
+    pairKeys: 0,
+    conflictPairs: 0,
+  });
+});
+
+it('does not link conflicting cards through a combination source', () => {
+  const result = reviewBatch(withCombination(alpha));
+  expect(result.activation.status).toBe('blocked');
+  expect(result.cards).toHaveLength(4);
+  for (const card of result.cards) {
+    expect(card).toMatchObject({ pairStatus: null, otherSources: [] });
+    if (card.kind === 'candidate') expect(card.assessment).toBe('unresolved');
+  }
+});
+
+it('keeps a whole combination counterpart eligible with an exact single source', () => {
+  const input = withCombination(beta);
+  const pair = lookupPair(buildEvidenceRegistry(input), alpha, beta);
+  expect(pair.status).toBe('conflicting');
+  expect(pair.rows).toHaveLength(2);
+  for (const row of pair.rows)
+    expect(row).toMatchObject({
+      sourceProductIngredientKey: alpha,
+      interactingIngredientKey: beta,
+      interactingTerm: { kind: 'combination', exactMention: 'fictional beta' },
+      identityReviewRequired: false,
+    });
+  expect(
+    reviewBatch(input).cards.filter(
+      (card) => card.pairStatus === 'conflicting',
+    ),
+  ).toHaveLength(2);
 });
 
 it('blocks incomplete, ambiguous or mismatched provenance and missing private rights independently', () => {
