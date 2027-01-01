@@ -1,0 +1,284 @@
+name: Disposable simulator provisioning diagnostic (Intel)
+
+# One dedicated throwaway branch. No PR trigger, app build, checkout, or test substitute.
+on:
+  push:
+    branches:
+      - raziel/diagnostic-simulator-provisioning-intel-20270101
+
+permissions: {}
+
+jobs:
+  provision-only:
+    name: Intel simulator provisioning and raw clipboard probe
+    runs-on: macos-26-intel
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Measure existing and one fresh matching simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import time
+          
+          TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+          RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+          # Exact synthetic bytes from .github/ios-ui-shards.json; no app or patient data.
+          PAYLOADS = (
+              b"INTERMED-CLIPBOARD-SENTINEL-VALID-SHARD-ONE",
+              b"FICT+CIM+004",
+          )
+          
+          
+          def valid_id(value):
+              return isinstance(value, str) and UUID.fullmatch(value) is not None
+          
+          
+          def as_bytes(value):
+              return value if isinstance(value, bytes) else (value or "").encode("utf-8")
+          
+          
+          class Probe:
+              def __init__(self, executor=subprocess.run, clock=time.monotonic, emit=print):
+                  self.executor = executor
+                  self.clock = clock
+                  self.emit = emit
+                  self.events = []
+                  self.proofs = {}
+          
+              def record(self, **event):
+                  self.events.append(event)
+                  self.emit(json.dumps(event, sort_keys=True), flush=True)
+          
+              def command(self, label, cmd, timeout, data=None, clipboard=False):
+                  start = self.clock()
+                  stdout = stderr = b""
+                  try:
+                      proc = self.executor(cmd, input=data, capture_output=True, timeout=timeout)
+                      rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+                      outcome = "ok" if rc == 0 else "exit"
+                  except subprocess.TimeoutExpired as exc:
+                      rc, outcome = None, "timeout"
+                      stdout, stderr = as_bytes(exc.output), as_bytes(exc.stderr)
+                  except OSError as exc:
+                      rc, outcome = None, "os-error"
+                      stderr = str(exc).encode("utf-8")
+                  entry = dict(phase=label, command=cmd, timeout_seconds=timeout,
+                               elapsed_seconds=round(self.clock() - start, 3),
+                               returncode=rc, outcome=outcome)
+                  if clipboard:
+                      # Never log unexpected paste contents. Hash/length suffice to diagnose mismatch.
+                      entry.update(stdout_length=len(stdout), stdout_sha256=hashlib.sha256(stdout).hexdigest())
+                  else:
+                      # Retain bootstatus partial text (migration progress) on timeout too.
+                      entry["stdout"] = stdout.decode("utf-8", "replace")
+                  entry["stderr"] = stderr.decode("utf-8", "replace")
+                  self.record(**entry)
+                  return outcome == "ok", stdout
+          
+              def simctl(self, label, args, timeout, **kwargs):
+                  return self.command(label, ["xcrun", "simctl", *args], timeout, **kwargs)
+          
+              def snapshot(self, label):
+                  ok, raw = self.simctl(label, ["list", "devices", "--json"], 30)
+                  if not ok:
+                      return None
+                  try:
+                      devices = json.loads(raw)["devices"]
+                      result = []
+                      for runtime, entries in devices.items():
+                          for device in entries:
+                              uid = device.get("udid")
+                              if valid_id(uid):
+                                  result.append(dict(device, runtime=runtime))
+                      return result
+                  except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                      self.record(phase=label + "-parse", outcome="invalid-inventory", error=str(exc))
+                      return None
+          
+              @staticmethod
+              def exact_device(device):
+                  return (device.get("runtime") == RUNTIME and
+                          device.get("deviceTypeIdentifier") in (TYPE, None, "") and
+                          device.get("isAvailable") is True)
+          
+              def check_clipboard(self, label, uid):
+                  for index, expected in enumerate(PAYLOADS, 1):
+                      prefix = "%s-clipboard-%d" % (label, index)
+                      ok, _ = self.simctl(prefix + "-copy", ["pbcopy", uid], 20,
+                                          data=expected, clipboard=True)
+                      if not ok:
+                          return False
+                      ok, actual = self.simctl(prefix + "-paste", ["pbpaste", uid], 20,
+                                               clipboard=True)
+                      equal = ok and actual == expected
+                      self.record(phase=prefix + "-comparison", outcome="exact" if equal else "failed",
+                                  expected_length=len(expected), actual_length=len(actual),
+                                  expected_sha256=hashlib.sha256(expected).hexdigest(),
+                                  actual_sha256=hashlib.sha256(actual).hexdigest())
+                      if not equal:
+                          return False
+                      self.proofs[prefix + ".bin"] = actual
+                  return True
+          
+              def exercise(self, label, uid, boot_limit):
+                  ok, _ = self.simctl(label + "-bootstatus", ["bootstatus", uid, "-b"], boot_limit)
+                  if not ok:
+                      return "boot-failed"
+                  return "exact" if self.check_clipboard(label, uid) else "clipboard-failed"
+          
+              def cleanup(self, uid, prior_ids):
+                  if not valid_id(uid) or uid.lower() in prior_ids:
+                      self.record(phase="cleanup", outcome="refused", uid=uid)
+                      return False
+                  # A shutdown may fail if create timed out or the simulator is already shut down.
+                  # Delete only the unique device we own, never any pre-existing simulator.
+                  self.simctl("fresh-shutdown", ["shutdown", uid], 45)
+                  ok, _ = self.simctl("fresh-delete", ["delete", uid], 45)
+                  remaining = self.snapshot("cleanup-inventory")
+                  absent = remaining is not None and not any(
+                      device["udid"].lower() == uid.lower() for device in remaining
+                  )
+                  self.record(phase="cleanup-verification", outcome="removed" if absent else "unverified",
+                              delete_returned_success=ok, uid=uid)
+                  return absent
+          
+              def run(self, unique_name):
+                  result = dict(original="not-run", fresh="not-run", cleanup="not-needed",
+                                runtime=RUNTIME, device_type=TYPE)
+                  ok, version = self.command("xcode-version", ["xcodebuild", "-version"], 20)
+                  self.command("macos-version", ["sw_vers"], 10)
+                  arch_ok, arch = self.command("architecture", ["uname", "-m"], 10)
+                  # Match the exact Xcode build observed on the ARM runner in run 53057862086 rather than silently
+                  # testing a different Xcode/runtime.
+                  if not ok or version.splitlines() != [b"Xcode 26.6", b"Build version 17F113"] or not arch_ok or arch.strip() != b"x86_64":
+                      result["environment"] = "xcode-or-architecture-mismatch"
+                      return result
+                  runtime_ok, raw = self.simctl("runtime-inventory", ["list", "runtimes", "--json"], 30)
+                  if not runtime_ok:
+                      result["environment"] = "runtime-inventory-failed"
+                      return result
+                  try:
+                      matches = [r for r in json.loads(raw)["runtimes"]
+                                 if r.get("identifier") == RUNTIME and r.get("isAvailable") is True]
+                  except (ValueError, KeyError, TypeError, AttributeError):
+                      matches = []
+                  if len(matches) != 1:
+                      result["environment"] = "runtime-unavailable-or-ambiguous"
+                      return result
+                  # Some simctl inventory versions omit the per-device type identifier. Verify
+                  # the type catalog explicitly; name+runtime identify the preexisting device
+                  # in that case, and the fresh creation explicitly requests TYPE.
+                  type_ok, raw_types = self.simctl("type-inventory", ["list", "devicetypes", "--json"], 30)
+                  try:
+                      type_matches = [t for t in json.loads(raw_types)["devicetypes"]
+                                      if t.get("identifier") == TYPE and t.get("name") == "iPhone 17"]
+                  except (ValueError, KeyError, TypeError, AttributeError):
+                      type_matches = []
+                  if not type_ok or len(type_matches) != 1:
+                      result["environment"] = "device-type-unavailable-or-ambiguous"
+                      return result
+                  result["environment"] = "matching-xcode-architecture-runtime"
+                  result["runtime_build"] = matches[0].get("buildversion")
+                  original_inventory = self.snapshot("initial-device-inventory")
+                  if original_inventory is None:
+                      result["environment"] = "device-inventory-failed"
+                      return result
+                  prior_ids = {d["udid"].lower() for d in original_inventory}
+                  originals = sorted([d for d in original_inventory
+                                      if self.exact_device(d) and d.get("name") == "iPhone 17"],
+                                     key=lambda d: d["udid"])
+                  if not originals:
+                      result["original"] = "no-preexisting-exact-device"
+                  else:
+                      original = originals[0]["udid"]
+                      result["original_udid"] = original
+                      result["original_type_metadata"] = originals[0].get("deviceTypeIdentifier")
+                      result["original"] = self.exercise("original", original, 150)
+          
+                  owned = None
+                  try:
+                      if any(d.get("name") == unique_name for d in original_inventory):
+                          result["fresh"] = "name-collision-refused"
+                          return result
+                      ok, raw = self.simctl("fresh-create",
+                                            ["create", unique_name, TYPE, RUNTIME], 120)
+                      candidate = raw.decode("ascii", "replace").strip()
+                      if ok and valid_id(candidate) and candidate.lower() not in prior_ids:
+                          owned = candidate
+                          result["fresh_udid"] = owned
+                      current = self.snapshot("post-create-inventory")
+                      # A timed-out simctl create may have made a device without returning a UUID.
+                      # Discover ownership by exact fresh name and exact type/runtime, no retry.
+                      matching = [] if current is None else [
+                          d for d in current if self.exact_device(d) and
+                          d.get("name") == unique_name and d["udid"].lower() not in prior_ids
+                      ]
+                      if not ok or not owned:
+                          result["fresh"] = "create-failed-or-invalid-id"
+                          # Clean a uniquely attributable timed-out creation, but do not boot it.
+                          if len(matching) == 1:
+                              owned = matching[0]["udid"]
+                              result["fresh_udid"] = owned
+                              result["ownership"] = "post-create-inventory"
+                          elif len(matching) > 1:
+                              result["cleanup"] = "ambiguous-do-not-delete"
+                          else:
+                              # No creation proved, so no cleanup can safely be attempted.
+                              result["cleanup"] = "unverified-no-owned-device"
+                          return result
+                      if len(matching) != 1 or matching[0]["udid"].lower() != owned.lower():
+                          result["fresh"] = "created-device-not-verified"
+                          return result
+                      result["ownership"] = "create-output-and-inventory"
+                      result["fresh_type_metadata"] = matching[0].get("deviceTypeIdentifier")
+                      result["fresh"] = self.exercise("fresh", owned, 240)
+                      return result
+                  finally:
+                      if owned:
+                          result["cleanup"] = "removed" if self.cleanup(owned, prior_ids) else "unverified"
+          
+          
+          def main():
+              report_dir = Path(os.environ["RUNNER_TEMP"]) / "simulator-provisioning-evidence"
+              report_dir.mkdir(exist_ok=True)
+              name = "InterMED-Provisioning-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+              probe = Probe()
+              result = {}
+              try:
+                  result = probe.run(name)
+                  return 0 if (result.get("original"), result.get("fresh"), result.get("cleanup")) == ("exact", "exact", "removed") else 1
+              finally:
+                  report = dict(result=result, runner_image=os.environ.get("ImageOS"),
+                                runner_image_version=os.environ.get("ImageVersion"),
+                                workflow_commit=os.environ.get("GITHUB_SHA"),
+                                source_failure_run=53057862086,
+                                source_failure_image_version="20261215.0569.1",
+                                expected_intel_image_version="20261215.0952.1", events=probe.events)
+                  (report_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+                  for filename, value in probe.proofs.items():
+                      (report_dir / filename).write_bytes(value)
+                  print("Diagnostic result:", json.dumps(result, sort_keys=True), flush=True)
+          
+          
+          if __name__ == "__main__":
+              sys.exit(main())
+          PY
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: simulator-provisioning-intel-evidence
+          path: ${{ runner.temp }}/simulator-provisioning-evidence/
+          if-no-files-found: error
+          retention-days: 7
