@@ -17,6 +17,7 @@ jobs:
       ACTUAL_CONFIG_SHA: << pipeline.config.sha >>
       ACTUAL_CONFIG_REF: << pipeline.config.ref >>
       ACTUAL_CHECKOUT_SHA: << pipeline.git.revision >>
+      ACTUAL_CHECKOUT_BRANCH: << pipeline.git.branch >>
       ACTUAL_REPOSITORY: << pipeline.git.repo_url >>
       ACTUAL_PIPELINE_ID: << pipeline.id >>
       PYTHONDONTWRITEBYTECODE: "1"
@@ -161,25 +162,46 @@ jobs:
                 for key in ("skippedTests", "expectedFailures"):
                     require(summary.get(key, 0) == 0, f"xcresult {key} nonzero")
             
+            def is_intermed_url(value, *, origin=False):
+                """Allow only exact ASCII canonical GitHub repository URLs; no credentials."""
+                if not isinstance(value, str):
+                    return False
+                prefix = r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)" if origin else r"https://github\.com/"
+                return re.fullmatch(prefix + r"mujadarah/intermed(?:\.git)?", value, flags=re.ASCII | re.IGNORECASE) is not None
+            
             def source_guard():
                 configured = os.environ.get("APPROVED_CONFIG_SHA", "")
                 actual_config = os.environ.get("ACTUAL_CONFIG_SHA", "")
                 require(re.fullmatch(r"[0-9a-f]{40}", configured) and actual_config == configured, "Config SHA not pinned/approved")
                 require(os.environ.get("ACTUAL_CONFIG_REF") == CONFIG_REF, "Unexpected config source ref")
-                require(os.environ.get("ACTUAL_CHECKOUT_SHA") == HEAD, "Unexpected CircleCI pipeline checkout SHA")
-                require(os.environ.get("ACTUAL_REPOSITORY") in ("https://github.com/Mujadarah/InterMED", "https://github.com/Mujadarah/InterMED.git"), "Unexpected checkout repository URL")
-                require(os.environ.get("CIRCLE_SHA1") == HEAD, "CircleCI source revision mismatch")
-                require(git("rev-parse","HEAD") == HEAD, "Actual checkout not exact approved head")
-                require(git("status", "--porcelain", "--untracked-files=no") == "", "Dirty tracked checkout")
-                tree = git("rev-parse", "HEAD^{tree}")
-                # Re-check synthetic merge identity and exact source tree using GitHub's published refs.
-                # This is read-only and fails closed if moving refs no longer represent the approved snapshot.
-                # Fetch explicit refs into dedicated local remote-tracking refs.
-                run(["git","fetch","--no-tags","--depth=4","origin","refs/heads/main:refs/remotes/origin/shadow-main","refs/pull/250/merge:refs/remotes/origin/shadow-pr250-merge"], "fetch-bound-refs", timeout=60)
+                require(os.environ.get("ACTUAL_CHECKOUT_SHA") == configured, "Pipeline must initially checkout approved config revision")
+                require(os.environ.get("ACTUAL_CHECKOUT_BRANCH") == CONFIG_REF.removeprefix("refs/heads/"), "Config and checkout must use the same trusted branch")
+                require(is_intermed_url(os.environ.get("ACTUAL_REPOSITORY")), "Unexpected checkout repository URL")
+                require(os.environ.get("CIRCLE_SHA1") == configured, "CircleCI initial configured revision mismatch")
+                require(git("rev-parse","HEAD") == configured, "Actual initial checkout differs from approved config commit")
+                require(git("status", "--porcelain", "--untracked-files=no") == "", "Dirty initial config checkout")
+                config_tree = git("rev-parse","HEAD^{tree}")
+                config_blob = git("rev-parse","HEAD:.circleci/config.yml")
+                require(git("hash-object",".circleci/config.yml") == config_blob, "Config checkout blob differs from immutable commit")
+                require(is_intermed_url(git("remote","get-url","origin"), origin=True), "Unexpected origin remote")
+                # Same-repository GitHub App trigger requires matching config and initial
+                # checkout refs. The script runs from /tmp and explicitly switches to the
+                # independent approved PR head before any source validation or app build.
+                # All refs are fetched read-only and compared to their pinned revisions.
+                run(["git","fetch","--no-tags","--depth=4","origin",
+                     "refs/heads/main:refs/remotes/origin/shadow-main",
+                     "refs/pull/250/head:refs/remotes/origin/shadow-pr250-head",
+                     "refs/pull/250/merge:refs/remotes/origin/shadow-pr250-merge"], "fetch-bound-refs", timeout=60)
                 require(git("rev-parse","refs/remotes/origin/shadow-main") == BASE, "Base advanced; stale diagnostic")
+                require(git("rev-parse","refs/remotes/origin/shadow-pr250-head") == HEAD, "PR head changed")
                 require(git("rev-parse","refs/remotes/origin/shadow-pr250-merge") == MERGE, "PR merge revision changed")
-                require(git("rev-parse",MERGE+"^{tree}") == tree, "Head and PR merge tree differ")
                 require(git("show","-s","--format=%P",MERGE) == f"{BASE} {HEAD}", "Synthetic merge parents differ")
+                tree = git("rev-parse",HEAD+"^{tree}")
+                require(git("rev-parse",MERGE+"^{tree}") == tree, "Head and PR merge tree differ")
+                event("approved-config-checkout", commit=configured, tree=config_tree, blob=config_blob)
+                run(["git","-c","core.hooksPath=/dev/null","checkout","--detach",HEAD],"exact-pr-source-checkout",timeout=60)
+                require(git("rev-parse","HEAD")==HEAD and git("rev-parse","HEAD^{tree}")==tree, "Detached source checkout mismatch")
+                require(git("status","--porcelain","--untracked-files=no")=="","Dirty detached source checkout")
                 for path, digest in {
                     ".github/ios-ui-shards.json":MANIFEST_BLOB,
                     "apps/ios/InterMEDUITests/InterMEDUITests.swift":TEST_BLOB,
@@ -195,7 +217,8 @@ jobs:
                 proven = {"checkout_sha":HEAD,"base_sha":BASE,"merge_sha":MERGE,"tree":tree,
                           "manifest_git_blob":MANIFEST_BLOB,"manifest_sha256":sha256(manifest_path.read_bytes()),
                           "test_git_blob":TEST_BLOB,"app_git_blob":APP_BLOB,"workflow_git_blob":WORKFLOW_BLOB,
-                          "config_sha":actual_config,"config_ref":CONFIG_REF,
+                          "config_sha":actual_config,"config_ref":CONFIG_REF,"initial_checkout_sha":configured,
+                          "initial_checkout_tree":config_tree,"config_git_blob":config_blob,
                           "pipeline_id":os.environ.get("ACTUAL_PIPELINE_ID"),"workflow_id":os.environ.get("CIRCLE_WORKFLOW_ID"),
                           "job":os.environ.get("CIRCLE_JOB"),"build_number":os.environ.get("CIRCLE_BUILD_NUM"),
                           "script_sha256":sha256(Path(__file__).read_bytes())}
@@ -328,6 +351,6 @@ jobs:
           destination: clipboard-split-shadow-evidence
 workflows:
   intermed-clipboard-shadow:
-    when: pipeline.parameters.run_clipboard_shadow and pipeline.event.name == "api" and pipeline.git.revision == "4f736276831084f7e07f8ab5bc7a52e3b9949ba3" and pipeline.config.ref == "refs/heads/raziel/circleci-clipboard-split-shadow-4f736276"
+    when: pipeline.parameters.run_clipboard_shadow and pipeline.event.name == "api" and pipeline.git.branch == "raziel/circleci-clipboard-split-shadow-4f736276" and pipeline.git.revision == pipeline.parameters.approved_config_sha and pipeline.config.sha == pipeline.parameters.approved_config_sha and pipeline.config.ref == "refs/heads/raziel/circleci-clipboard-split-shadow-4f736276"
     jobs:
       - clipboard-two-cases-once
