@@ -1,0 +1,199 @@
+name: Isolated exact simulator destination readiness diagnostic
+
+on:
+  push:
+    branches:
+      - raziel/diagnostic-p0-destination-4f736276-20270101
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-destination-readiness:
+    if: >-
+      github.repository == 'Mujadarah/InterMED' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/raziel/diagnostic-p0-destination-4f736276-20270101' &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.run_attempt == 1
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    runs-on: macos-26
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4f736276831084f7e07f8ab5bc7a52e3b9949ba3
+          persist-credentials: false
+      - name: Check exact native simulator destination (no build or test)
+        id: readiness-probe
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/intermed-simulator-readiness"
+          mkdir -p "$work/evidence"
+          export SIMULATOR_READINESS_LOG="$work/evidence/simulator-readiness.log"
+          readiness="$work/simulator-readiness.py"
+          head="$(git rev-parse HEAD)"
+          printf 'source=%s\nworkflow=%s\nrun=%s attempt=%s\nimage=%s %s\nrunner=%s %s\n' \
+            "$head" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$RUNNER_OS" "$RUNNER_ARCH" | tee "$work/evidence/provenance.txt"
+          printf 'developer_dir=%s\n' "$DEVELOPER_DIR" | tee -a "$work/evidence/provenance.txt"
+          if [[ "$head" != "4f736276831084f7e07f8ab5bc7a52e3b9949ba3" ]]; then
+            printf 'Unexpected diagnostic source SHA; no simulator actions performed\n' >&2
+            exit 1
+          fi
+          cat > "$readiness" <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          from pathlib import Path
+
+          RUNTIME = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+          MODEL = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+          OS_VERSION = "26.5"
+          LOG = Path(os.environ["SIMULATOR_READINESS_LOG"])
+          UUID = re.compile(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+
+          def log(message):
+              print(message, file=sys.stderr, flush=True)
+              with LOG.open("a", encoding="utf-8") as file:
+                  print(message, file=file)
+
+          def run(*args, timeout, show=False):
+              started = time.monotonic()
+              try:
+                  result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          check=True, timeout=timeout, text=True, errors="replace")
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                  log(f"{args} failed after {time.monotonic() - started:.1f}s: stdout={exc.output!r}; stderr={exc.stderr!r}")
+                  raise
+              log(f"{args} completed in {time.monotonic() - started:.1f}s")
+              if result.stderr:
+                  log(result.stderr)
+              if show:
+                  log(result.stdout)
+              return result.stdout
+
+          def devices(timeout=30):
+              inventory = json.loads(run("xcrun", "simctl", "list", "devices", "--json", timeout=timeout))
+              return inventory["devices"]
+
+          def selected(inventory, udid, name):
+              matches = [d for d in inventory.get(RUNTIME, []) if d["udid"].lower() == udid.lower()]
+              if (len(matches) != 1 or not matches[0].get("isAvailable") or
+                      matches[0].get("name") != name or matches[0].get("deviceTypeIdentifier") != MODEL):
+                  raise RuntimeError(f"Exact {RUNTIME}/{MODEL}/{name}/{udid} missing or invalid: {matches!r}")
+              return matches[0]
+
+          def sole_device(inventory, udid):
+              active = [f"{d.get('name')} {d.get('udid')} {d.get('state')}"
+                        for entries in inventory.values() for d in entries
+                        if d.get("udid", "").lower() != udid.lower() and d.get("state") != "Shutdown"]
+              if active:
+                  raise RuntimeError(f"Refusing concurrent/unknown simulator state: {active}")
+
+          def visible(output, udid, name, arch):
+              available = False
+              for line in output.splitlines():
+                  if "Available destinations for" in line:
+                      available = True
+                  elif "Ineligible destinations for" in line:
+                      available = False
+                  elif available and line.strip().startswith("{") and line.strip().endswith("}"):
+                      fields = dict(part.split(":", 1) for part in
+                                    (item.strip() for item in line.strip()[1:-1].split(",")) if ":" in part)
+                      fields = {key.strip(): value.strip() for key, value in fields.items()}
+                      if (fields.get("platform") == "iOS Simulator" and fields.get("arch") == arch and
+                              fields.get("id", "").lower() == udid.lower() and fields.get("OS") == OS_VERSION and
+                              fields.get("name") == name and "error" not in fields):
+                          return True
+              return False
+
+          def ready(udid, name, arch):
+              inventory = devices()
+              before = selected(inventory, udid, name)
+              sole_device(inventory, udid)
+              log(f"Before boot: {udid} {before['state']}; {RUNTIME} {MODEL} {name}")
+              # -b is a bounded start-and-wait, not a second background boot.
+              run("xcrun", "simctl", "bootstatus", udid, "-b", timeout=240, show=True)
+              for attempt in range(2):
+                  inventory = devices()
+                  current = selected(inventory, udid, name)
+                  sole_device(inventory, udid)
+                  if current["state"] != "Booted":
+                      raise RuntimeError(f"simctl did not report Booted: {udid} {current['state']}")
+                  output = run("xcodebuild", "-project", "InterMED.xcodeproj", "-scheme", "InterMED",
+                               "-showdestinations", timeout=45, show=True)
+                  if visible(output, udid, name, arch):
+                      log(f"Ready in simctl and Xcode: {udid} {name} iOS {OS_VERSION} {arch}")
+                      return
+                  log(f"Destination visibility probe {attempt + 1}/2: simctl Booted but Xcode lacks exact eligible destination")
+                  if attempt == 0:
+                      time.sleep(5)
+              raise RuntimeError(f"simctl/Xcode destination disagreement: {udid}; build/test not started")
+
+          def shutdown(udid, name):
+              current = selected(devices(), udid, name)
+              if current["state"] != "Shutdown":
+                  run("xcrun", "simctl", "shutdown", udid, timeout=45, show=True)
+              inventory = devices()
+              if selected(inventory, udid, name)["state"] != "Shutdown":
+                  raise RuntimeError(f"Shutdown not confirmed for {udid}")
+              sole_device(inventory, udid)
+              log(f"Shutdown confirmed: {udid}")
+
+          try:
+              action, *args = sys.argv[1:]
+              if action == "select":
+                  arch = run("uname", "-m", timeout=15, show=True).strip()
+                  if arch != "arm64":
+                      raise RuntimeError(f"Unexpected architecture: {arch}")
+                  version = run("xcodebuild", "-version", timeout=30, show=True)
+                  if version.strip().splitlines() != ["Xcode 26.6", "Build version 17F113"]:
+                      raise RuntimeError("Unexpected Xcode build; do not silently substitute")
+                  runtimes = json.loads(run("xcrun", "simctl", "list", "runtimes", "--json", timeout=120))["runtimes"]
+                  matches = [r for r in runtimes if r.get("identifier") == RUNTIME and r.get("isAvailable")]
+                  if (len(matches) != 1 or matches[0].get("version") != OS_VERSION or
+                          matches[0].get("buildversion") != "23F77"):
+                      raise RuntimeError(f"Exact iOS 26.5 runtime build 23F77 not available: {matches!r}")
+                  inventory = devices(timeout=120)
+                  phones = [d for d in inventory.get(RUNTIME, []) if d.get("name") == "iPhone 17" and
+                            d.get("isAvailable") and d.get("deviceTypeIdentifier") == MODEL]
+                  if len(phones) != 1 or not UUID.fullmatch(phones[0]["udid"]):
+                      raise RuntimeError(f"No unique exact iPhone 17 on iOS 26.5: {phones!r}")
+                  phone = phones[0]
+                  sole_device(inventory, phone["udid"])
+                  log(f"Selected {phone['name']} {phone['udid']} on {RUNTIME} 23F77")
+                  print("\t".join((phone["udid"], RUNTIME, MODEL, phone["name"])))
+              elif action == "ready":
+                  ready(*args)
+              elif action == "shutdown":
+                  shutdown(*args)
+              else:
+                  raise RuntimeError(f"Unknown simulator readiness action: {action}")
+          except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+              log(f"Simulator readiness failed: {exc}")
+              sys.exit(1)
+          PY
+          simulator_selection="$(python3 "$readiness" select)"
+          IFS=$'\t' read -r simulator simulator_runtime simulator_type simulator_name <<< "$simulator_selection"
+          python3 "$readiness" ready "$simulator" "$simulator_name" arm64
+          printf 'Exact simulator visible in simctl and Xcode; no app build or test was performed\n' | tee "$work/evidence/ready.txt"
+      - name: Preserve exact simulator destination readiness evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-destination-readiness-evidence
+          path: ${{ runner.temp }}/intermed-simulator-readiness/evidence/
+          retention-days: 7
+          if-no-files-found: error
