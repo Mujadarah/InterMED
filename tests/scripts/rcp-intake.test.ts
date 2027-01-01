@@ -19,6 +19,7 @@ import {
   buildEvidenceRegistry,
   type RcpEvidenceDocumentInput,
 } from '../../scripts/rcp-evidence-core.ts';
+import { effectiveIdentityStatus } from '../../scripts/rcp-evidence-registry.ts';
 import { intakeLedger } from '../../scripts/rcp-intake.ts';
 import { canonicalJson, hashText } from '../../scripts/rcp-evidence-shared.ts';
 
@@ -167,6 +168,38 @@ it('blocks unsupported combination sources even with no matched candidates', () 
     action: 'review-source',
   });
 });
+
+it.each([0, 1])(
+  'requires source review for one exact combination key with %i candidates',
+  (candidateCount) => {
+    const source = input.crosswalk.entries.find(
+      (entry) => entry.key === a.sourceProductIngredientKeys[0],
+    )!;
+    const combination = { ...source, kind: 'combination' as const };
+    expect(effectiveIdentityStatus(combination)).toBe('exact-authority');
+    const crosswalk = {
+      ...input.crosswalk,
+      entries: input.crosswalk.entries.map((entry) =>
+        entry === source ? combination : entry,
+      ),
+    };
+    const text = candidateCount
+      ? body
+      : body.replace('fictional beta', 'unlisted');
+    const document = {
+      ...a,
+      sha256: hashText(text),
+      pages: [{ pageNumber: 1, text }],
+    };
+    expect(ledger([document], crosswalk).rows[0]).toMatchObject({
+      candidateCount,
+      exclusionCount: 0,
+      sourceSha256: document.sha256,
+      blockers: ['crosswalk'],
+      action: 'review-source',
+    });
+  },
+);
 
 it('binds row identity to the exact reported section digest for blocked and located rows', () => {
   const blocked = {

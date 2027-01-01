@@ -299,6 +299,13 @@ unreadable sections, no-studies, adult-only scope, scoped negative statements,
 conflicts, and unresolved rows remain distinct. A scoped negative is limited to
 its stated source scope and is never generalized to safety.
 
+A single source key whose crosswalk kind is `combination` leaves ingredient
+attribution unresolved even when its identity evidence is exact. The candidate
+retains its source identity, direction and excerpt. It has no pair key or
+pair-based review links. The identity review flag continues to describe only
+identity evidence. A whole combination mentioned as the counterpart remains
+subject to the usual complete-term rules.
+
 Combination, salt, class, and nonmedicinal-context phrases are matched only as
 explicit complete crosswalk terms. They are not silently split into components,
 and class membership is never inferred. Unsupported identities do not
