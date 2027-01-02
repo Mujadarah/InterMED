@@ -66,6 +66,14 @@ final class InterMEDUITests: XCTestCase {
         scrollContentUntilReachable(email, app: app)
         XCTAssertTrue(email.waitForExistence(timeout: 10))
         assertInputFullyVisibleAbovePrimaryAction(email, send, app: app)
+        if accessibilityXXXL {
+            let pinned = app.descendants(matching: .any)["catalogue-persistent-accessibility-warning"].firstMatch
+            XCTAssertTrue(pinned.exists)
+            print("no-catalogue-pinned-warning frame=\(pinned.frame) label=\(pinned.label)")
+            XCTAssertTrue(pinned.isHittable)
+            XCTAssertEqual(pinned.label, "Versiune de dezvoltare. Nu pentru uz clinic.")
+        }
+        assertDedicatedNonclinicalWarning(app, label: "Versiune de dezvoltare. Nu pentru uz clinic.")
         email.tap()
         let partialAddress = "first@ex"
         email.typeText(partialAddress)
@@ -470,6 +478,7 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(favorite.label.contains("Disponibilitatea nu poate fi verificată"), favorite.label)
         catalog.tap()
         XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch.exists)
         XCTAssertFalse(search.exists)
         if fromSettings { settings.tap() }
         let recover = fromSettings ? check : retry
@@ -535,6 +544,16 @@ final class InterMEDUITests: XCTestCase {
         let search = app.textFields["catalogue-search"]
         XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5),
                       "Search must be usable on the ready Catalog screen without a swipe.")
+        let demoWarning = app.descendants(matching: .any)["catalogue-development-warning"].firstMatch
+        XCTAssertTrue(demoWarning.wait(for: \.label, toEqual: "Date demonstrative. Nu pentru uz clinic.", timeout: 5))
+        for dimension in ["activeSubstance", "strength", "form"] {
+            let chipFrame = app.buttons["catalogue-filter-open-" + dimension].frame
+            print("default-filter-chip \(dimension) frame=\(chipFrame)")
+            XCTAssertGreaterThanOrEqual(chipFrame.width, 44, "\(dimension) \(chipFrame)")
+            XCTAssertGreaterThanOrEqual(chipFrame.height, 44, "\(dimension) \(chipFrame)")
+        }
+        XCTAssertFalse(app.buttons["catalogue-filters-toggle"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch.exists)
         search.tap()
         search.typeText("fictivol")
         let firstResult = app.buttons["catalogue-product-demo-fictivol-50"]
@@ -551,6 +570,8 @@ final class InterMEDUITests: XCTestCase {
         let title = app.staticTexts["medication-detail-name"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         XCTAssertEqual(title.label, "Șirex 40")
+        XCTAssertTrue(app.staticTexts["Date demonstrative. Nu pentru uz clinic."].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch.exists)
 
         // A retained detail route should explain why it can't resolve and
         // take the user to the right recovery screen without changing product.
@@ -827,6 +848,7 @@ final class InterMEDUITests: XCTestCase {
             XCTAssertTrue(selected.label.contains(expected), selected.label)
         }
         XCTAssertFalse(selected.label.contains("FICT-CIM-P010"), selected.label)
+        assertPersistentAccessibilityWarning(app)
         tapVisibleArea(of: selected, app: app)
         XCTAssertTrue(app.staticTexts["medication-detail-name"].waitForExistence(timeout: 5))
         attachRecoveryScreenshot(app, name: "presentation-detail-identity-xxxl")
@@ -851,6 +873,7 @@ final class InterMEDUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
         back.tap()
+        assertPersistentAccessibilityWarning(app)
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, query)
         for _ in 0..<5 where !exposesVisibleAreaInContent(selected, app: app) {
@@ -1099,6 +1122,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(openRCP.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(openRCP.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertTrue(isFullyVisibleInContentArea(openRCP, app: app))
+        let rcpActionFrame = openRCP.frame
+        print("DOCUMENT_ACTION_GEOMETRY RCP \(rcpActionFrame)")
+        XCTAssertGreaterThanOrEqual(rcpActionFrame.width, 44, "\(rcpActionFrame)")
+        XCTAssertGreaterThanOrEqual(rcpActionFrame.height, 44, "\(rcpActionFrame)")
         openRCP.tap()
         let rcpConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
         XCTAssertTrue(rcpConfirmation.waitForExistence(timeout: 2))
@@ -1117,6 +1144,10 @@ final class InterMEDUITests: XCTestCase {
         XCTAssertTrue(openPIL.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(openPIL.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertTrue(isFullyVisibleInContentArea(openPIL, app: app))
+        let pilActionFrame = openPIL.frame
+        print("DOCUMENT_ACTION_GEOMETRY PIL \(pilActionFrame)")
+        XCTAssertGreaterThanOrEqual(pilActionFrame.width, 44, "\(pilActionFrame)")
+        XCTAssertGreaterThanOrEqual(pilActionFrame.height, 44, "\(pilActionFrame)")
         openPIL.tap()
         let pilConfirmation = app.staticTexts["regulatory-document-open-confirmation"]
         XCTAssertTrue(pilConfirmation.waitForExistence(timeout: 2))
@@ -1381,6 +1412,102 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    private func assertPersistentAccessibilityWarning(
+        _ app: XCUIApplication,
+        label: String = "Date demonstrative. Nu pentru uz clinic."
+    ) {
+        let warning = app.descendants(matching: .any)["catalogue-persistent-accessibility-warning"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        let frame = warning.frame
+        let windowFrame = app.windows.firstMatch.frame
+        print("persistent-accessibility-warning frame=\(frame) window=\(windowFrame) label=\(warning.label) isHittable=\(warning.isHittable)")
+        XCTAssertFalse(frame.isNull)
+        XCTAssertFalse(frame.isEmpty)
+        XCTAssertTrue(windowFrame.contains(frame), "The persistent accessibility warning must be wholly inside the window")
+        XCTAssertTrue(warning.isHittable)
+        XCTAssertEqual(warning.label, label)
+    }
+
+    @MainActor
+    private func assertDedicatedNonclinicalWarning(_ app: XCUIApplication, label: String) {
+        let dedicatedIDs = ["catalogue-development-warning", "catalogue-persistent-accessibility-warning"]
+        let inDetail = app.staticTexts["medication-detail-name"].exists
+        // Every visible element mentioning the phrase is considered, including a bare short label.
+        let mentions = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Nu pentru uz clinic"))
+        XCTAssertTrue(mentions.firstMatch.waitForExistence(timeout: 5))
+        let visible = (0..<mentions.count).map { mentions.element(boundBy: $0) }.filter { $0.isHittable }
+        print("dedicated-nonclinical-warning detail=\(inDetail) visible=\(visible.map { "\($0.elementType.rawValue)|\($0.identifier)|\($0.label)|\($0.frame)" })")
+        if inDetail {
+            XCTAssertEqual(visible.count, 1, "Medication detail must show exactly one nonclinical warning")
+            XCTAssertEqual(visible.first?.elementType, .staticText)
+            XCTAssertEqual(visible.first?.label, label)
+            return
+        }
+        let identified = visible.filter { dedicatedIDs.contains($0.identifier) }
+        guard let outer = identified.max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) else {
+            return XCTFail("The dedicated nonclinical warning element must be visible")
+        }
+        XCTAssertEqual(outer.label, label)
+        XCTAssertEqual(Set(identified.map(\.identifier)).count, 1)
+        // Only the dedicated element's own text may sit inside it; any other mention is a duplicate.
+        let outerFrame = outer.frame.insetBy(dx: -1, dy: -1)
+        for element in visible where element.frame != outer.frame || element.identifier != outer.identifier {
+            XCTAssertEqual(element.elementType, .staticText, "\(element.identifier)|\(element.label)")
+            XCTAssertEqual(element.label, label)
+            XCTAssertTrue(outerFrame.contains(element.frame), "Separate nonclinical warning at \(element.frame): \(element.label)")
+        }
+    }
+
+    @MainActor
+    private func assertSingleVisibleNonclinicalWarning(
+        _ app: XCUIApplication,
+        label: String = "Date demonstrative. Nu pentru uz clinic."
+    ) {
+        let warnings = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Nu pentru uz clinic"))
+        let visible = (0..<warnings.count).map { warnings.element(boundBy: $0) }.filter { $0.isHittable }
+        print("nonclinical-warning visible=\(visible.map { "\($0.identifier)|\($0.label)|\($0.frame)" })")
+        XCTAssertEqual(visible.count, 1, "Exactly one nonclinical warning must be visible")
+        XCTAssertEqual(visible.first?.identifier, "catalogue-persistent-accessibility-warning")
+        XCTAssertEqual(visible.first?.label, label)
+    }
+
+    @MainActor
+    private func assertFirstResultUsableInInitialViewport(
+        _ result: XCUIElement,
+        app: XCUIApplication,
+        warning: String = "Date demonstrative. Nu pentru uz clinic."
+    ) {
+        XCTAssertTrue(result.waitForExistence(timeout: 5), "The first result must be in the initial viewport without scrolling")
+        let intersection = catalogueRowVisibleIntersection(result, app: app)
+        let toggle = app.buttons["catalogue-filters-toggle"]
+        print("ax5-initial-viewport row=\(result.frame) visible=\(String(describing: intersection)) toggle=\(toggle.frame) toggleValue=\(String(describing: toggle.value))")
+        XCTAssertNotNil(intersection, "The first result needs at least 44x44 pt visible above the tab bar before any scroll")
+        XCTAssertTrue(result.isHittable)
+        XCTAssertTrue(toggle.isHittable)
+        XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
+        XCTAssertEqual(toggle.label, "Filtre")
+        XCTAssertEqual(toggle.value as? String, "Niciun filtru activ")
+        XCTAssertFalse(app.buttons["catalogue-filter-open-strength"].exists)
+        assertSingleVisibleNonclinicalWarning(app, label: warning)
+    }
+
+    @MainActor
+    private func assertNoFalseCatalogueStateWithSnapshot(_ app: XCUIApplication) {
+        for _ in 0..<3 {
+            scrollCatalogueResultsWithinContent(app: app)
+        }
+        let signIn = app.descendants(matching: .any)["catalogue-sign-in-heading"].firstMatch.exists
+        let unavailable = app.staticTexts["Niciun catalog disponibil"].exists
+        let retry = app.buttons["retry-official-catalogue"].exists
+        let loading = app.descendants(matching: .any)["official-catalogue-loading"].firstMatch.exists
+        print("catalogue-state-precedence signIn=\(signIn) unavailable=\(unavailable) retry=\(retry) loading=\(loading)")
+        XCTAssertFalse(signIn)
+        XCTAssertFalse(unavailable)
+        XCTAssertFalse(retry)
+        XCTAssertFalse(loading)
+    }
+
+    @MainActor
     private func catalogueRowVisibleBounds(app: XCUIApplication) -> CGRect? {
         guard let listFrame = catalogueListFrame(app: app) else { return nil }
         let windowFrame = app.windows.firstMatch.frame
@@ -1459,10 +1586,38 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    private func scrollTowardCatalogueElement(_ element: XCUIElement, app: XCUIApplication,
+                                              revealLaterWhenAbsent: Bool = false) {
+        // Swipe up to reveal later content only when the target sits below the visible list.
+        let bounds = catalogueRowVisibleBounds(app: app)
+        var revealLater = revealLaterWhenAbsent
+        if element.exists, let bounds {
+            let frame = element.frame
+            revealLater = frame.midY > bounds.midY
+            print("CATALOGUE_FILTER_NAVIGATION target=\(element.identifier) frame=\(frame) bounds=\(bounds) up=\(revealLater)")
+        }
+        scrollCatalogueResultsWithinContent(app: app, up: revealLater)
+    }
+
+    @MainActor
     private func selectCatalogueFilter(_ app: XCUIApplication, dimension: String, value: String, pickerQuery: String? = nil) {
         let dimensionRow = app.buttons["catalogue-filter-open-" + dimension]
+        // Navigation only: at accessibility sizes the same chips sit behind the
+        // single "Filtre" control, which is opened first.
+        let filtersToggle = app.buttons["catalogue-filters-toggle"]
+        for _ in 0..<6 where !dimensionRow.isHittable && !filtersToggle.isHittable {
+            scrollTowardCatalogueElement(dimensionRow.exists ? dimensionRow : filtersToggle, app: app)
+        }
+        // Chips already loaded mean the panel is open; toggling would collapse it.
+        let filterChipsLoaded = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "catalogue-filter-open-")
+        ).count > 0
+        if !dimensionRow.exists, !filterChipsLoaded, filtersToggle.exists {
+            XCTAssertTrue(filtersToggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            filtersToggle.tap()
+        }
         for _ in 0..<6 where !dimensionRow.isHittable {
-            scrollCatalogueResultsWithinContent(app: app, up: false)
+            scrollTowardCatalogueElement(dimensionRow, app: app)
         }
         XCTAssertTrue(dimensionRow.wait(for: \.isHittable, toEqual: true, timeout: 5))
         dimensionRow.tap()
@@ -1613,6 +1768,127 @@ final class InterMEDUITests: XCTestCase {
     }
 
     @MainActor
+    func testVerifiedCatalogueAtAccessibilityXXXLShowsFirstResultAndSingleWarning() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launch()
+
+        let warning = "Versiune de dezvoltare. Nu pentru uz clinic."
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText("fictivol\n")
+        let product = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}cache-recovery"]
+        assertFirstResultUsableInInitialViewport(product, app: app, warning: warning)
+
+        let status = app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch
+        for _ in 0..<10 where !status.exists { scrollCatalogueResultsWithinContent(app: app) }
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Catalog local verificat"), status.label)
+        XCTAssertFalse(status.label.contains("Nu pentru uz clinic"), status.label)
+        assertSingleVisibleNonclinicalWarning(app, label: warning)
+    }
+
+    @MainActor
+    func testRecoveredCatalogueAtAccessibilityXXXLShowsFirstResultStatusAndSingleWarning() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["INTERMED_TEST_PREFERENCES_ID"] = UUID().uuidString
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "online"
+        app.launchEnvironment["INTERMED_TEST_RECOVERY_REFRESH_GENERATION"] = "1"
+        app.launch()
+
+        // Same synthetic steps as testCheckForUpdatesRecoversCorruptCacheAfterFailedDownload
+        // to reach a recovered previous copy, then relaunch at the largest text size.
+        let status = app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        app.terminate()
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "offline"
+        app.launch()
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        app.tabBars.buttons["Stare și setări"].tap()
+        let check = app.buttons["Verifică actualizările"]
+        let failure = app.descendants(matching: .any)["official-catalogue-update-failed"].firstMatch
+        let refreshedVersion = app.staticTexts.matching(NSPredicate(format: "label == %@", "Versiune, cache-recovery-refresh")).firstMatch
+        XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        check.tap()
+        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        check.tap()
+        XCTAssertTrue(refreshedVersion.waitForExistence(timeout: 10))
+        app.terminate()
+
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launchEnvironment["INTERMED_TEST_DAMAGE_REFRESH_SLOT"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+
+        let warning = "Versiune de dezvoltare. Nu pentru uz clinic."
+        let recovered = "A fost recuperată copia locală anterioară."
+        let search = app.textFields["catalogue-search"]
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        search.tap()
+        search.typeText("fictivol\n")
+        let product = app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}cache-recovery"]
+        assertFirstResultUsableInInitialViewport(product, app: app, warning: warning)
+        assertDedicatedNonclinicalWarning(app, label: warning)
+
+        // The recovered status stays complete and reachable directly after the first result.
+        for _ in 0..<10 where !status.exists { scrollCatalogueResultsWithinContent(app: app) }
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Catalog local verificat"), status.label)
+        XCTAssertTrue(status.label.contains(recovered), status.label)
+        XCTAssertFalse(status.label.contains("Nu pentru uz clinic"), status.label)
+        XCTAssertGreaterThanOrEqual(status.frame.minY, product.frame.maxY - 1)
+        assertSingleVisibleNonclinicalWarning(app, label: warning)
+
+        // One control: select, clear one filter, select again, reset all.
+        let toggle = app.buttons["catalogue-filters-toggle"]
+        selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
+        XCTAssertEqual(toggle.value as? String, "1 filtru activ")
+        let clearStrength = app.buttons["catalogue-filter-clear-strength"]
+        XCTAssertTrue(clearStrength.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertGreaterThanOrEqual(clearStrength.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(clearStrength.frame.height, 44)
+        clearStrength.tap()
+        XCTAssertTrue(clearStrength.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "Niciun filtru activ")
+        assertCatalogueFiltersCleared(app)
+        selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
+        XCTAssertEqual(toggle.value as? String, "1 filtru activ")
+        let clearAll = app.buttons["clear-catalogue-filters"]
+        XCTAssertTrue(clearAll.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clearAll.tap()
+        assertCatalogueFiltersCleared(app)
+        XCTAssertEqual(toggle.value as? String, "Niciun filtru activ")
+        XCTAssertEqual(search.value as? String, "fictivol")
+
+        // Zero matches: nothing to protect, so the recovered status is shown ahead of the empty result.
+        let clear = app.buttons["Șterge căutarea"]
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clear.tap()
+        search.tap()
+        search.typeText("zero-match-query\n")
+        let emptyState = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", "Niciun rezultat", "No Results", "Fără rezultate")
+        ).firstMatch
+        for _ in 0..<10 where !emptyState.exists { scrollCatalogueResultsWithinContent(app: app) }
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 5))
+        XCTAssertFalse(product.exists)
+        for _ in 0..<10 where !status.exists { scrollCatalogueResultsWithinContent(app: app, up: false) }
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains(recovered), status.label)
+        XCTAssertFalse(status.label.contains("Nu pentru uz clinic"), status.label)
+        assertPersistentAccessibilityWarning(app, label: warning)
+        assertSingleVisibleNonclinicalWarning(app, label: warning)
+    }
+
+    @MainActor
     func testCatalogueFilterSheetDismissesWhenCatalogueAccessExpires() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -1622,6 +1898,7 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_CONTROL_ID"] = controlID
         app.launch()
 
+        XCTAssertTrue(app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch.waitForExistence(timeout: 10))
         selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
         let strengthRow = app.buttons["catalogue-filter-open-strength"]
         let selectedStrength = XCTNSPredicateExpectation(
@@ -1635,6 +1912,7 @@ final class InterMEDUITests: XCTestCase {
         postFixtureControl(controlID: controlID, action: "catalogue-expiry")
 
         XCTAssertTrue(strengthRow.waitForNonExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.searchFields["Caută valori de filtru"].waitForNonExistence(timeout: 5))
         let settings = app.tabBars.buttons["Stare și setări"]
         XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -1692,6 +1970,70 @@ final class InterMEDUITests: XCTestCase {
         app.launchEnvironment["INTERMED_TEST_RECOVERY_REFRESH_GENERATION"] = "1"
         app.launch()
 
+        let status = app.descendants(matching: .any)["catalogue-status-disclosure"].firstMatch
+        let missing = "Data publicării la sursă: indisponibilă"
+        let recovered = "A fost recuperată copia locală anterioară."
+        let retained = "Actualizarea nu a putut fi verificată. Se afișează copia locală verificată."
+        let updated = "Data publicării la sursă: 2025-12-31"
+        let catalog = app.tabBars.buttons["Catalog"]
+        let settings = app.tabBars.buttons["Stare și setări"]
+        let favorites = app.tabBars.buttons["Favorite"]
+        let search = app.textFields["catalogue-search"]
+        let id = "mp\u{1f}fictional\u{1f}cache-recovery"
+        let product = app.buttons["catalogue-product-" + id]
+        let favorite = app.descendants(matching: .any)["favorite-" + id].firstMatch
+        let title = app.staticTexts["medication-detail-name"]
+        let toggle = app.buttons["toggle-medication-favorite"]
+
+        func verifyStatus(_ source: String, failed: Bool = false, fallback: Bool = false, timeout: TimeInterval = 5) {
+            let expected = app.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "catalogue-status-disclosure", source)
+            ).firstMatch
+            XCTAssertTrue(expected.waitForExistence(timeout: timeout))
+            let label = expected.label
+            XCTAssertTrue(label.contains("Catalog local verificat"), label)
+            // The warning left the status label for its own element: it must be
+            // hittable exactly once with the exact wording, and not repeated here.
+            XCTAssertFalse(label.contains("Nu pentru uz clinic"), label)
+            assertDedicatedNonclinicalWarning(app, label: "Versiune de dezvoltare. Nu pentru uz clinic.")
+            XCTAssertEqual(label.contains(retained), failed, label)
+            XCTAssertEqual(label.contains(recovered), fallback, label)
+            XCTAssertFalse(label.contains("Se verifică actualizările"), label)
+            XCTAssertFalse(label.contains("manifest-only"), label)
+        }
+
+        func verifyPublication(version: String, published: String) {
+            XCTAssertTrue(status.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            status.tap()
+            let date = app.staticTexts["Publicat de InterMED: " + published]
+            XCTAssertTrue(date.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["Versiune: " + version].waitForExistence(timeout: 5))
+            status.tap()
+            XCTAssertTrue(date.waitForNonExistence(timeout: 5))
+        }
+
+        verifyStatus(missing, timeout: 10)
+        verifyPublication(version: "cache-recovery", published: "2026-01-01T00:00:00Z")
+        app.terminate()
+        // Reopen the intact cache. The fixture fails the next download only.
+        app.launchEnvironment["INTERMED_TEST_CATALOGUE_RECOVERY"] = "offline"
+        app.launch()
+        verifyStatus(missing, timeout: 10)
+        XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        search.tap()
+        search.typeText("fictivol\n")
+        XCTAssertTrue(product.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        product.tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Fictivol Recovery", timeout: 5))
+        verifyStatus(missing)
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Adaugă la Favorite", timeout: 5))
+        toggle.tap()
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
+        let back = app.navigationBars.buttons.matching(
+            NSPredicate(format: "identifier != %@", "toggle-medication-favorite")
+        ).firstMatch
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
         selectCatalogueFilter(app, dimension: "strength", value: "10 mg/5 ml")
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
         assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
@@ -1701,16 +2043,95 @@ final class InterMEDUITests: XCTestCase {
         let refreshedVersion = app.staticTexts.matching(NSPredicate(format: "label == %@", "Versiune, cache-recovery-refresh")).firstMatch
         XCTAssertTrue(initialVersion.waitForExistence(timeout: 5))
         XCTAssertFalse(refreshedVersion.exists)
+        XCTAssertTrue(app.staticTexts["Data publicării la sursă: indisponibilă"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Publicat de InterMED: 2026-01-01T00:00:00Z"].exists)
         let check = app.buttons["Verifică actualizările"]
         XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         check.tap()
+        let failure = app.descendants(matching: .any)["official-catalogue-update-failed"].firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(initialVersion.exists)
+        catalog.tap()
+        verifyStatus(missing, failed: true)
+        XCTAssertEqual(search.value as? String, "fictivol")
+        assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
+        XCTAssertTrue(product.waitForExistence(timeout: 5))
+        assertNoFalseCatalogueStateWithSnapshot(app)
+        favorites.tap()
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        favorite.tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Fictivol Recovery", timeout: 5))
+        verifyStatus(missing, failed: true)
+        verifyPublication(version: "cache-recovery", published: "2026-01-01T00:00:00Z")
+
+        settings.tap()
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        check.tap()
         XCTAssertTrue(refreshedVersion.waitForExistence(timeout: 10))
         XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertFalse(failure.exists)
+        XCTAssertTrue(app.staticTexts[updated].waitForExistence(timeout: 5))
+        favorites.tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Fictivol Recovery V2", timeout: 5))
+        XCTAssertTrue(toggle.wait(for: \.label, toEqual: "Elimină din Favorite", timeout: 5))
+        verifyStatus(updated)
+        verifyPublication(version: "cache-recovery-refresh", published: "2026-01-02T00:00:00Z")
         app.tabBars.buttons["Catalog"].tap()
+        verifyStatus(updated)
+        XCTAssertEqual(search.value as? String, "fictivol")
         XCTAssertTrue(app.staticTexts["Rezultate (1)"].waitForExistence(timeout: 5))
         assertCatalogueFilterSelected(app, dimension: "strength", value: "10 mg/5 ml")
         XCTAssertTrue(app.buttons["catalogue-product-mp\u{1f}fictional\u{1f}cache-recovery"].exists)
+        let refreshedProduct = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "catalogue-product-" + id, "Fictivol Recovery V2")
+        ).firstMatch
+        XCTAssertTrue(refreshedProduct.waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchEnvironment["INTERMED_TEST_DAMAGE_REFRESH_SLOT"] = "1"
+        app.launchEnvironment["INTERMED_TEST_ENABLE_FIXTURES"] = "1"
+        app.launch()
+        verifyStatus(missing, fallback: true, timeout: 10)
+        verifyPublication(version: "cache-recovery", published: "2026-01-01T00:00:00Z")
+        assertNoFalseCatalogueStateWithSnapshot(app)
+        favorites.tap()
+        XCTAssertTrue(favorite.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        favorite.tap()
+        XCTAssertTrue(title.wait(for: \.label, toEqual: "Fictivol Recovery", timeout: 5))
+        verifyStatus(missing, fallback: true)
+
+        // The demo replaces lookup only. Settings still manages the recovered official copy.
+        settings.tap()
+        openDemoCatalogueFromSettings(app)
+        let hideDemo = app.buttons["hide-demo-catalogue"]
+        XCTAssertTrue(hideDemo.waitForExistence(timeout: 5))
+        XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        check.tap()
+        XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        catalog.tap()
+        let warning = app.descendants(matching: .any)["catalogue-development-warning"].firstMatch
+        XCTAssertTrue(warning.wait(for: \.label, toEqual: "Date demonstrative. Nu pentru uz clinic.", timeout: 5))
+        XCTAssertFalse(status.exists)
+        for text in ["Data publicării la sursă", "Publicat de InterMED", retained, recovered] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch.exists)
+        }
+        settings.tap()
+        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        check.tap()
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(check.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertTrue(hideDemo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        hideDemo.tap()
+        XCTAssertTrue(refreshedVersion.waitForExistence(timeout: 5))
+        XCTAssertFalse(failure.exists)
+        catalog.tap()
+        verifyStatus(updated)
     }
 
     @MainActor
@@ -1894,8 +2315,10 @@ final class InterMEDUITests: XCTestCase {
         search.typeText(query + "\n")
 
         let result = app.buttons["catalogue-product-demo-fictivol-50"]
+        assertFirstResultUsableInInitialViewport(result, app: app)
         for _ in 0..<4 where !result.isHittable { scrollCatalogueResultsWithinContent(app: app) }
         XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        assertPersistentAccessibilityWarning(app)
         tapVisibleArea(of: result, app: app)
 
         let title = app.staticTexts["medication-detail-name"]
@@ -1907,6 +2330,7 @@ final class InterMEDUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
         back.tap()
+        assertPersistentAccessibilityWarning(app)
 
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertEqual(search.value as? String, query)
@@ -1914,6 +2338,25 @@ final class InterMEDUITests: XCTestCase {
 
         // Establish both strengths before filtering so an absent sibling is meaningful.
         let clear = app.buttons["Șterge căutarea"]
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clear.tap()
+        search.tap()
+        search.typeText("zero-match-query\n")
+        assertNoFalseCatalogueStateWithSnapshot(app)
+        let emptyState = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@", "Niciun rezultat", "No Results", "Fără rezultate")
+        ).firstMatch
+        XCTAssertTrue(emptyState.waitForExistence(timeout: 5))
+        XCTAssertFalse(result.exists)
+        assertPersistentAccessibilityWarning(app)
+        assertSingleVisibleNonclinicalWarning(app)
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        clear.tap()
+        search.tap()
+        search.typeText("fictivol\n")
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(result.label.contains("FICT-CIM-001"), result.label)
+        assertNoFalseCatalogueStateWithSnapshot(app)
         XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
         clear.tap()
         search.tap()
@@ -1932,6 +2375,35 @@ final class InterMEDUITests: XCTestCase {
             selectCatalogueFilter(app, dimension: dimension, value: value, pickerQuery: value)
             assertCatalogueFilterSelected(app, dimension: dimension, value: value)
         }
+        let filtersToggle = app.buttons["catalogue-filters-toggle"]
+        // Navigation only: the header scrolls above the list while later chips are chosen.
+        for _ in 0..<6 where !filtersToggle.isHittable {
+            scrollTowardCatalogueElement(filtersToggle, app: app)
+        }
+        XCTAssertTrue(filtersToggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(filtersToggle.value as? String, "2 filtre active")
+        for identifier in ["clear-catalogue-filters", "catalogue-filter-clear-strength", "catalogue-filter-clear-form"] {
+            let control = app.buttons[identifier]
+            for _ in 0..<6 where !control.exists {
+                scrollTowardCatalogueElement(control, app: app, revealLaterWhenAbsent: true)
+            }
+        }
+        XCTAssertTrue(app.buttons["clear-catalogue-filters"].exists)
+        XCTAssertTrue(app.buttons["catalogue-filter-clear-strength"].exists)
+        XCTAssertTrue(app.buttons["catalogue-filter-clear-form"].exists)
+        assertSingleVisibleNonclinicalWarning(app)
+        // Closing keeps the selections; reopening shows the same exact values.
+        for _ in 0..<6 where !filtersToggle.isHittable {
+            scrollTowardCatalogueElement(filtersToggle, app: app)
+        }
+        XCTAssertTrue(filtersToggle.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        filtersToggle.tap()
+        XCTAssertTrue(app.buttons["catalogue-filter-open-strength"].waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["clear-catalogue-filters"].exists)
+        XCTAssertEqual(filtersToggle.value as? String, "2 filtre active")
+        filtersToggle.tap()
+        assertCatalogueFilterSelected(app, dimension: "strength", value: strength)
+        assertCatalogueFilterSelected(app, dimension: "form", value: form)
 
         func assertFilteredSelection(checkCount: Bool, rowShouldAlreadyBeVisible: Bool = false) {
             let catalog = app.tabBars.buttons["Catalog"]

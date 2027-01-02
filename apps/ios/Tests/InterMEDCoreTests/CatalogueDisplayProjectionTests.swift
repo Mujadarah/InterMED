@@ -3,6 +3,25 @@ import XCTest
 @testable import InterMEDCore
 
 final class CatalogueDisplayProjectionTests: XCTestCase {
+    func testPublicationEvidenceKeepsBothPayloadFieldsDistinctAndVerbatim() throws {
+        var root = try readCatalogueFixture()
+        let initial = try CataloguePublicationEvidence(validatedSnapshot: root)
+        XCTAssertEqual(initial.publishedAt, .present("2026-01-01T00:00:00Z"))
+        XCTAssertEqual(initial.upstreamPublishedAt, .missing)
+        root["datasetVersions"]?[0]["publishedAt"] = ["status": "unknown", "reason": "not-determinable"]
+        root["datasetVersions"]?[0]["upstreamPublishedAt"] = ["status": "present", "value": " 31.12.2025 "]
+        let changed = try CataloguePublicationEvidence(validatedSnapshot: root)
+        XCTAssertEqual(changed.publishedAt, .unknown(reason: "not-determinable"))
+        XCTAssertEqual(changed.upstreamPublishedAt, .present(" 31.12.2025 "))
+        root["datasetVersions"]?[0]["publishedAt"] = ["status": "missing"]
+        root["datasetVersions"]?[0]["upstreamPublishedAt"] = ["status": "unknown", "reason": "source-marked-unknown"]
+        let undated = try CataloguePublicationEvidence(validatedSnapshot: root)
+        XCTAssertEqual(undated.publishedAt, .missing)
+        XCTAssertEqual(undated.upstreamPublishedAt, .unknown(reason: "source-marked-unknown"))
+        root["datasetVersions"] = []
+        XCTAssertThrowsError(try CataloguePublicationEvidence(validatedSnapshot: root))
+    }
+
     func testProjectsVerbatimIdentityAndSearchesLeafFields() throws {
         let root = try readCatalogueFixture()
         let projection = try CatalogueDisplayProjection(validatedSnapshot: root)

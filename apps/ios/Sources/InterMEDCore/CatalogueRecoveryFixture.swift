@@ -90,6 +90,7 @@ private struct RecoveryFixtureDefinition {
     let generationID: String
     let version: String
     let publication: String
+    let upstreamPublication: String?
     let schema: String
     let sourceID: String
     let rights: String
@@ -111,7 +112,8 @@ private func completedRecoveryFixtureSnapshot(base: [String: [[String: Any]]],
         "id": definition.generationID, "dataset": "anmdmr", "sourceIds": [definition.sourceID],
         "upstreamVersion": ["status": "missing"],
         "version": definition.version, "publishedAt": ["status": "present", "value": definition.publication],
-        "upstreamPublishedAt": ["status": "missing"], "importedAt": definition.publication,
+        "upstreamPublishedAt": definition.upstreamPublication.map(recoveryFixtureEvidence) ?? ["status": "missing"],
+        "importedAt": definition.publication,
         "schemaVersion": definition.schema,
         "minimumClientVersion": "0.0.0", "recordCounts": counts, "coverage": definition.coverage,
         "rightsApprovalReference": definition.rights, "clinicalReviewReference": definition.review,
@@ -142,7 +144,7 @@ private func makeRecoveryFixtureGeneration(base: [String: [[String: Any]]],
         "sourceIds": [definition.sourceID], "schemaVersion": definition.schema, "minimumClientVersion": "0.0.0",
         "checksum": checksum, "recordCounts": encodedCounts,
         "status": "published", "importedAt": definition.publication, "publishedAt": definition.publication,
-        "coverage": definition.coverage,
+        "upstreamPublishedAt": "manifest-only", "coverage": definition.coverage,
         "rightsApprovalReference": definition.rights, "clinicalReviewReference": definition.review
     ]
     let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))
@@ -318,7 +320,7 @@ extension NativeCatalogueRuntime {
         ]]
         let baseSnapshot = snapshot
         let initialDefinition = RecoveryFixtureDefinition(
-            generationID: generationID, version: version, publication: publication, schema: schema,
+            generationID: generationID, version: version, publication: publication, upstreamPublication: nil, schema: schema,
             sourceID: sourceID, rights: rights, review: review, coverage: coverage,
             validUntil: validUntil, permitsDirectLinks: includeDirectLinkProduct
         )
@@ -327,12 +329,21 @@ extension NativeCatalogueRuntime {
         if includeRefreshGeneration {
             let refreshedDefinition = RecoveryFixtureDefinition(
                 generationID: generationID + "-refresh", version: version + "-refresh",
-                publication: refreshedPublication, schema: schema, sourceID: sourceID, rights: rights,
+                publication: refreshedPublication, upstreamPublication: "2025-12-31", schema: schema,
+                sourceID: sourceID, rights: rights,
                 review: review, coverage: coverage, validUntil: validUntil,
                 permitsDirectLinks: includeDirectLinkProduct
             )
-            let refreshed = try makeRecoveryFixtureGeneration(base: baseSnapshot, definition: refreshedDefinition)
+            var refreshedSnapshot = baseSnapshot
+            refreshedSnapshot["products"]?[0]["commercialName"] = "Fictivol Recovery V2"
+            let refreshed = try makeRecoveryFixtureGeneration(base: refreshedSnapshot, definition: refreshedDefinition)
             generations.append(refreshed)
+            // The isolated simulator store installs v1 in A and the refresh in B.
+            // Exercise the real fallback reader on a subsequent cold launch.
+            if ProcessInfo.processInfo.environment["INTERMED_TEST_DAMAGE_REFRESH_SLOT"] == "1" {
+                try Data("corrupt".utf8).write(to: directory.appendingPathComponent("catalogue-v1-b.json"),
+                                              options: .atomic)
+            }
         }
         return Self(directory: directory, grants: generations.map(\.grant),
                     loader: RecoveryFixtureLoader(candidates: generations.map(\.candidate),

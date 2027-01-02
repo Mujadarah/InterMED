@@ -88,13 +88,14 @@ export function intakeLedger(registry: RcpEvidenceRegistry) {
     if (
       !known(d.crosswalkVersion) ||
       d.crosswalkVersion !== registry.crosswalk.version ||
-      // Pairing currently requires exactly one source ingredient, even with no matches.
+      // A single source key can itself represent a combination.
       d.sourceProductIngredientKeys.length !== 1 ||
       d.sourceProductIngredientKeys.some(
         (key) =>
           !registry.crosswalk.entries.some(
             (entry) =>
               entry.key === key &&
+              entry.kind !== 'combination' &&
               effectiveIdentityStatus(entry) === 'exact-authority',
           ),
       ) ||

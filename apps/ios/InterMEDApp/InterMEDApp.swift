@@ -138,6 +138,7 @@ private struct InterMEDHome: View {
     @FocusState private var signInFocus: SignInField?
     @State private var restoreSignInFocus = false
     @State private var activeCatalogueFilterDimension: CatalogueFilterDimension?
+    @State private var accessibilityFiltersExpanded = false
 
     var body: some View {
         TabView(selection: $selectedTab) {
@@ -309,8 +310,10 @@ private struct InterMEDHome: View {
         // Search stays in the catalogue layout instead of entering a system
         // search presentation that can cover tab navigation on iPhone.
         VStack(spacing: 0) {
-            if !prioritizeSignInInput(in: .catalogue) {
+            if !dynamicTypeSize.isAccessibilitySize {
                 compactDevelopmentWarning
+            } else {
+                persistentAccessibilityWarning
             }
             if catalogue.snapshot != nil {
                 VStack(spacing: 6) {
@@ -358,15 +361,34 @@ private struct InterMEDHome: View {
         }
     }
 
+    private var developmentWarningText: String {
+        catalogue.snapshot?.isDemo == true
+            ? "Date demonstrative. Nu pentru uz clinic."
+            : "Versiune de dezvoltare. Nu pentru uz clinic."
+    }
+
+    private var persistentAccessibilityWarning: some View {
+        // One text carries the icon and the exact warning so the visible
+        // wording and the accessibility label cannot diverge.
+        (Text(Image(systemName: "exclamationmark.triangle.fill")).foregroundStyle(.orange)
+            + Text(verbatim: " " + developmentWarningText))
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 2)
+            .accessibilityLabel(Text(developmentWarningText))
+        .accessibilityIdentifier("catalogue-persistent-accessibility-warning")
+    }
+
     private var compactDevelopmentWarning: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.orange)
                 .accessibilityHidden(true)
-            Text(catalogue.snapshot?.isDemo == true
-                 ? "Date demonstrative. Nu pentru uz clinic."
-                 : "Versiune de dezvoltare. Nu pentru uz clinic.")
+            Text(developmentWarningText)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -384,21 +406,25 @@ private struct InterMEDHome: View {
             ForEach(CatalogueFilterDimension.allCases) { dimension in
                 catalogueFilterChip(dimension)
             }
-            if !catalogue.searchFilters.isEmpty {
-                Button {
-                    catalogue.clearSearchFilters(query: query)
-                } label: {
-                    Text("Șterge tot")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("clear-catalogue-filters")
-                .accessibilityLabel("Șterge toate filtrele")
+            if !filterChipsScrollWithCatalogue && !catalogue.searchFilters.isEmpty {
+                clearAllFiltersButton
             }
         }
+    }
+
+    private var clearAllFiltersButton: some View {
+        Button {
+            catalogue.clearSearchFilters(query: query)
+        } label: {
+            Text("Șterge tot")
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("clear-catalogue-filters")
+        .accessibilityLabel("Șterge toate filtrele")
     }
 
     private func catalogueFilterChip(_ dimension: CatalogueFilterDimension) -> some View {
@@ -433,7 +459,7 @@ private struct InterMEDHome: View {
                 .padding(.leading, 10)
                 .padding(.trailing, selected == nil ? 10 : 2)
                 .padding(.vertical, 8)
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .frame(maxWidth: 280, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -448,14 +474,14 @@ private struct InterMEDHome: View {
                     next.set(nil, for: dimension)
                     catalogue.updateSearchFilters(next, query: query)
                 } label: {
+                    // Accessibility sizes get a 48 pt minimum target; the frame can still grow.
                     Image(systemName: "xmark.circle.fill")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: clearFilterTargetSize, minHeight: clearFilterTargetSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
                 .accessibilityLabel("Șterge filtrul \(filterDimensionTitle(dimension))")
                 .accessibilityIdentifier("catalogue-filter-clear-\(dimension.rawValue)")
             }
@@ -466,6 +492,10 @@ private struct InterMEDHome: View {
                 : warned ? Color.orange.opacity(0.18) : Color.accentColor.opacity(0.16),
             in: Capsule()
         )
+    }
+
+    private var clearFilterTargetSize: CGFloat {
+        dynamicTypeSize.isAccessibilitySize ? 48 : 44
     }
 
     private func catalogueFilterChipHint(missing: Bool, zeroMatchSelection: Bool) -> String {
@@ -480,24 +510,30 @@ private struct InterMEDHome: View {
 
     private var catalogueList: some View {
         List {
-            if prioritizeSignInInput(in: .catalogue) {
-                compactDevelopmentWarning
-                    .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            }
             if filterChipsScrollWithCatalogue, catalogue.snapshot != nil {
                 Section {
-                    catalogueFilterChips
-                        .padding(.horizontal, 4)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
+                    accessibilityFiltersToggle
+                    if accessibilityFiltersExpanded {
+                        // Reset sits next to the control that owns the filters, ahead of
+                        // the reflowed chips, so it stays reachable above the tab bar.
+                        if !catalogue.searchFilters.isEmpty {
+                            clearAllFiltersButton
+                                .listRowSeparator(.hidden)
+                        }
+                        catalogueFilterChips
+                            .padding(.horizontal, 4)
+                            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                 }
             }
-            statusSection
+            statusSection(lookup: !healthyLookupStatusFollowsResults && !degradedLookupStatusFollowsFirstResult)
             if let snapshot = catalogue.snapshot {
                 resultsSection(snapshot)
+                if healthyLookupStatusFollowsResults {
+                    statusSection(lookup: true, missingFilters: false)
+                }
             } else if catalogue.catalogueIsUpdating {
                 ProgressView(catalogue.catalogueLoadingTitle)
                     .accessibilityIdentifier("official-catalogue-loading")
@@ -560,16 +596,117 @@ private struct InterMEDHome: View {
         }
     }
 
-    private var statusSection: some View {
+    private func publicationText(_ field: CatalogueDisplayField) -> String {
+        switch field {
+        case .present(let text): return text
+        case .missing: return "indisponibilă"
+        case .unknown: return "necunoscută conform sursei"
+        }
+    }
+
+    private func publicationDetails(_ approved: NativeApprovedCatalogue) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.publication.publishedAt))
+            Text(verbatim: "Versiune: " + approved.manifest.version)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func lookupStatus(_ approved: NativeApprovedCatalogue) -> some View {
+        let sourceDate = publicationText(approved.publication.upstreamPublishedAt)
+        // Status only: the nonclinical warning has its own dedicated element.
+        var lines = ["Catalog local verificat", "Data publicării la sursă: " + sourceDate]
+        if approved.recoveredPrevious {
+            lines.append("A fost recuperată copia locală anterioară.")
+        }
+        if catalogue.isRefreshingCatalogue {
+            lines.append("Se verifică actualizările")
+        } else if catalogue.showingRetainedCatalogue {
+            lines.append("Actualizarea nu a putut fi verificată. Se afișează copia locală verificată.")
+        }
+        return DisclosureGroup {
+            publicationDetails(approved)
+        } label: {
+            Text(verbatim: lines.joined(separator: "\n"))
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(Text(verbatim: lines.joined(separator: " ")))
+        }
+        .font(.footnote)
+        .accessibilityIdentifier("catalogue-status-disclosure")
+    }
+
+    private var activeCatalogueFilterSummary: String {
+        let count = CatalogueFilterDimension.allCases.filter { catalogue.searchFilters.value(for: $0) != nil }.count
+        switch count {
+        case 0: return "Niciun filtru activ"
+        case 1: return "1 filtru activ"
+        default: return "\(count) filtre active"
+        }
+    }
+
+    // At accessibility sizes one control discloses the existing filter chips
+    // so results are not pushed out of the first viewport.
+    private var accessibilityFiltersToggle: some View {
+        Button {
+            catalogueSearchFocused = false
+            accessibilityFiltersExpanded.toggle()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                // The count is shown only when filters are active so the idle
+                // control stays on one line and results keep the space.
+                (Text("Filtre").fontWeight(.semibold)
+                    + Text(verbatim: catalogue.searchFilters.isEmpty ? "" : " · " + activeCatalogueFilterSummary)
+                        .foregroundStyle(.secondary))
+                    .font(.footnote)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: accessibilityFiltersExpanded ? "chevron.up" : "chevron.down")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filtre")
+        .accessibilityValue(activeCatalogueFilterSummary)
+        .accessibilityHint(accessibilityFiltersExpanded
+            ? "Filtrele sunt afișate. Apasă pentru a le ascunde."
+            : "Filtrele sunt ascunse. Apasă pentru a afișa filtrele și valorile selectate.")
+        .accessibilityIdentifier("catalogue-filters-toggle")
+    }
+
+    // Only a healthy loaded status may follow the results; recovery, refresh
+    // and retained-copy states stay ahead of them.
+    private var healthyLookupStatusFollowsResults: Bool {
+        guard dynamicTypeSize.isAccessibilitySize, let approved = catalogue.snapshot?.approved else { return false }
+        return !approved.recoveredPrevious && !catalogue.isRefreshingCatalogue && !catalogue.showingRetainedCatalogue
+    }
+
+    // A recovered or retained copy is still searchable: with matches its full
+    // status follows the first result instead of pushing every row off screen.
+    // Without matches, and while refreshing, it stays ahead of the results.
+    private var degradedLookupStatusFollowsFirstResult: Bool {
+        guard dynamicTypeSize.isAccessibilitySize, let approved = catalogue.snapshot?.approved,
+              !catalogue.isRefreshingCatalogue,
+              approved.recoveredPrevious || catalogue.showingRetainedCatalogue,
+              !CatalogueSearchIndex.normalize(query).isEmpty || !catalogue.searchFilters.isEmpty
+        else { return false }
+        return catalogue.results?.matches.isEmpty == false
+    }
+
+    private func statusSection(lookup: Bool, missingFilters: Bool = true) -> some View {
         Section {
-            if let snapshot = catalogue.snapshot {
-                if let approved = snapshot.approved, approved.recoveredPrevious {
-                    Label("Se folosește ultima versiune disponibilă.", systemImage: "clock.arrow.circlepath")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            if let snapshot = catalogue.snapshot, snapshot.isCurrentlyAccessible {
+                // The persistent development warning already identifies demo data.
+                if lookup, let approved = snapshot.approved {
+                    lookupStatus(approved)
                 }
-                if let missing = missingFilterSummary(in: snapshot) {
+                if missingFilters, let missing = missingFilterSummary(in: snapshot) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Filtru indisponibil în catalogul curent: \(missing)")
                             .font(.footnote)
@@ -581,23 +718,6 @@ private struct InterMEDHome: View {
                     }
                     .fixedSize(horizontal: false, vertical: true)
                 }
-                DisclosureGroup {
-                    LabeledContent("Catalog", value: snapshot.version)
-                    if snapshot.isDemo {
-                        Label("Date demonstrative, disponibile offline", systemImage: "internaldrive")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else if snapshot.approved != nil {
-                        Label("Catalog local verificat", systemImage: "internaldrive")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                } label: {
-                    Text("Stare catalog")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityIdentifier("catalogue-status-disclosure")
             }
         }
     }
@@ -689,6 +809,11 @@ private struct InterMEDHome: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("catalogue-product-" + medicine.id)
+                        if degradedLookupStatusFollowsFirstResult,
+                           medicine.rowIdentity == medicines.first?.rowIdentity,
+                           let approved = snapshot.approved {
+                            lookupStatus(approved)
+                        }
                     }
                 } header: {
                     if results.truncated {
@@ -830,22 +955,34 @@ private struct InterMEDHome: View {
                     .font(.title2.bold())
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("medication-detail-name")
+                if let snapshot = catalogue.snapshot, snapshot.isCurrentlyAccessible {
+                    if let approved = snapshot.approved {
+                        lookupStatus(approved)
+                    }
+                    Text(developmentWarningText)
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 detailValue("Substanță activă", medicine.ingredient, state: medicine.fieldState["ingredient"])
                 detailPresentationValue("Concentrație", medicine.strength, state: medicine.fieldState["strength"],
                                         identifier: "medication-detail-strength")
                 detailPresentationValue("Formă farmaceutică", medicine.form, state: medicine.fieldState["form"],
                                         identifier: "medication-detail-form")
                 detailValue("CIM", medicine.cim, state: medicine.fieldState["cim"])
-                detailValue("ATC", medicine.atc)
-                detailValue("Producător", medicine.manufacturer)
-                detailValue("Cale de administrare", field: medicine.fieldState["route"])
-                detailValue("Ambalaj", field: medicine.fieldState["pack"])
                 if let status = medicine.status, status != "active" {
                     Text("Statutul produsului nu este activ în catalogul local.")
                         .font(.footnote)
                 }
             }
             officialDocumentsSection(medicine)
+            // Secondary catalogue metadata follows the documents so the official
+            // actions stay in the first default viewport under status and warning.
+            Section("Detalii produs") {
+                detailValue("ATC", medicine.atc)
+                detailValue("Producător", medicine.manufacturer)
+                detailValue("Cale de administrare", field: medicine.fieldState["route"])
+                detailValue("Ambalaj", field: medicine.fieldState["pack"])
+            }
             Section("Compoziție") {
                 if medicine.linkedIngredients.isEmpty {
                     Text("Catalogul nu oferă înregistrări de compoziție asociate acestui produs.")
@@ -1115,9 +1252,10 @@ private struct InterMEDHome: View {
                     openVerifiedDocument(productID: productID, documentID: document.id)
                 } label: {
                     Label(directDocumentActionTitle(document.type), systemImage: "safari")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(.interaction, Rectangle())
                 }
                 .buttonStyle(.bordered)
-                .frame(minHeight: 44)
                 .accessibilityIdentifier("open-regulatory-document-" + document.id)
                 .accessibilityHint("Deschide linkul extern exact în browser.")
                 Text(verbatim: url.absoluteString)
@@ -1660,13 +1798,13 @@ private struct InterMEDHome: View {
                     privateCatalogueAccess
                 }
                 Section("Catalog local") {
-                    if let snapshot = catalogue.snapshot {
+                    if let snapshot = catalogue.snapshot, snapshot.isCurrentlyAccessible {
                         LabeledContent("Versiune", value: snapshot.version)
-                        if let published = snapshot.approved?.manifest.publicationDate {
-                            detailValue("Publicat de InterMED", published)
-                        }
-                        if let upstream = snapshot.approved?.manifest.upstreamPublicationDate {
-                            detailValue("Data publicării la sursă", upstream)
+                        if let approved = snapshot.approved {
+                            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.publication.publishedAt))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(verbatim: "Data publicării la sursă: " + publicationText(approved.publication.upstreamPublishedAt))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if NativeReferenceState.fixtureCatalogueEnabled {
@@ -1682,9 +1820,9 @@ private struct InterMEDHome: View {
                         Button("Verifică actualizările") { refreshCatalogue() }
                             .disabled(catalogue.catalogueIsUpdating)
                         if catalogue.catalogueIsUpdating {
-                            ProgressView(catalogue.snapshot == nil
-                                ? catalogue.catalogueLoadingTitle
-                                : "Se verifică actualizările")
+                            ProgressView(catalogue.isRefreshingCatalogue && catalogue.snapshot != nil
+                                ? "Se verifică actualizările"
+                                : catalogue.catalogueLoadingTitle)
                         }
                     } else if !catalogue.canSignInForCatalogue {
                         Text("Descărcarea catalogului oficial nu este autorizată în această versiune.")
@@ -1698,7 +1836,7 @@ private struct InterMEDHome: View {
                             Label("Versiunea anterioară verificată a fost recuperată.", systemImage: "arrow.counterclockwise")
                                 .accessibilityIdentifier("official-catalogue-recovered")
                         }
-                        if catalogue.catalogueProblem {
+                        if catalogue.retainedOfficialCatalogue {
                             Text("Actualizarea nu a putut fi verificată. Catalogul salvat rămâne disponibil offline.")
                                 .accessibilityIdentifier("official-catalogue-update-failed")
                         }
@@ -1871,6 +2009,7 @@ private struct CatalogueFilterDimensionSheet: View {
     @State private var choiceQuery = ""
     @State private var availableValues: [String]?
     @State private var availableValuesRequest: FacetRequest?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var facetRequest: FacetRequest {
         FacetRequest(generation: Array(snapshot.version.utf8),
@@ -1890,11 +2029,8 @@ private struct CatalogueFilterDimensionSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    Text("Valorile provin exact din catalogul activ pentru căutarea și celelalte filtre curente. Câmpurile lipsă nu sunt înlocuite.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    choiceExplanation
                 }
                 if let warning = selectedValueWarning {
                     Section {
@@ -1917,6 +2053,10 @@ private struct CatalogueFilterDimensionSheet: View {
                             filterChoiceRow(choice.value)
                         }
                     }
+                }
+                // At accessibility sizes the choices come first; the explanation follows them.
+                if dynamicTypeSize.isAccessibilitySize {
+                    choiceExplanation
                 }
             }
             .navigationTitle(catalogueFilterDimensionTitle(dimension))
@@ -1941,8 +2081,17 @@ private struct CatalogueFilterDimensionSheet: View {
                 availableValuesRequest = request
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    private var choiceExplanation: some View {
+        Section {
+            Text("Valorile provin exact din catalogul activ pentru căutarea și celelalte filtre curente. Câmpurile lipsă nu sunt înlocuite.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var selectedValueWarning: String? {
