@@ -20,16 +20,24 @@ public enum NativeCatalogueLoadStage: Equatable, Sendable {
 
 public struct NativeApprovedCatalogue: Sendable {
     public let manifest: NativeCatalogueManifest
+    public let publication: CataloguePublicationEvidence
     public let recoveredPrevious: Bool
     public let validUntil: Date
     private let clock: @Sendable () -> Date
     private let display: CatalogueDisplayProjection
 
-    fileprivate init(manifest: NativeCatalogueManifest, recoveredPrevious: Bool,
+    /// InterMED's own generation publication: the raw manifest value that
+    /// `checkedSnapshot` matched to the stored stamp. Never a source date.
+    public var generationPublishedAt: CatalogueDisplayField {
+        manifest.publicationDate.map(CatalogueDisplayField.present) ?? .missing
+    }
+
+    fileprivate init(manifest: NativeCatalogueManifest, publication: CataloguePublicationEvidence, recoveredPrevious: Bool,
                      validUntil: Date, clock: @escaping @Sendable () -> Date, display: CatalogueDisplayProjection) {
         self.validUntil = validUntil
         self.clock = clock
         self.manifest = manifest
+        self.publication = publication
         self.recoveredPrevious = recoveredPrevious
         self.display = display
     }
@@ -159,7 +167,11 @@ public actor NativeCatalogueRuntime {
             report?(.preparingSearch)
             // Projection errors remain separate from slot validation: they do not
             // turn an otherwise valid active generation into a fallback.
-            let view = Result { try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot, now: now()) }
+            let view = Result {
+                let publication = try CataloguePublicationEvidence(validatedSnapshot: validated.snapshot)
+                let display = try CatalogueDisplayProjection(validatedSnapshot: validated.snapshot, now: now())
+                return (publication: publication, display: display)
+            }
             return (manifest: manifest, validUntil: validated.validUntil, view: view)
         })
         guard let stored, revision == started else { return nil }
@@ -168,8 +180,8 @@ public actor NativeCatalogueRuntime {
         else { return nil }
         let validUntil = min(stored.value.validUntil, privateExpiry)
         guard clock() < validUntil else { throw Failure.noGrant }
-        return .init(manifest: stored.value.manifest, recoveredPrevious: stored.recoveredPrevious,
-                     validUntil: validUntil, clock: clock, display: view)
+        return .init(manifest: stored.value.manifest, publication: view.publication, recoveredPrevious: stored.recoveredPrevious,
+                     validUntil: validUntil, clock: clock, display: view.display)
     }
 
     /// Reopen a verified local catalogue without using the network. Only a

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "testClass": "InterMEDUITests/InterMEDUITests",
-  "measurementBasis": "Hosted macOS measurements from job 161392202546 where available; hosted job 161356595122 for the pre-existing positive and clipboard cases; controlled local simulator measurement only for the interrupted shared-deadline case.",
+  "measurementBasis": "Hosted macOS measurements from job 161392202546 where available; hosted job 161356595122 for the pre-existing positive and clipboard cases; controlled local simulator measurement only for the interrupted shared-deadline case. Measured on RC1 e96847a (verified AX5) and helper2 29afc72 (recovered AX5), iPhone 17/iOS 26.5/Xcode 26.6",
   "measuredSeconds": {
     "testCatalogueFilterSelectionSurvivesSuccessfulCatalogueRefresh": 72.798,
     "testCatalogueFilterSheetDismissesWhenCatalogueAccessExpires": 34.955,
@@ -35,7 +35,9 @@
     "testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground": 75.943,
     "testNormalLaunchDoesNotOfferFictionalCatalogue": 24.722,
     "testPrivateCatalogueSignOutClearsResultsAndFilters": 34.763,
+    "testRecoveredCatalogueAtAccessibilityXXXLShowsFirstResultStatusAndSingleWarning": 95.679,
     "testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue": 38.394,
+    "testVerifiedCatalogueAtAccessibilityXXXLShowsFirstResultAndSingleWarning": 16.064,
     "testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork": 66.498
   },
   "shards": [
@@ -58,14 +60,15 @@
         "testCompletePresentationSearchIsDiscoverableInEmptyCatalogueState",
         "testCompletePresentationSearchSelectsExactPackAndCIMFavorite",
         "testDevelopmentCalculatorRejectsEmptyInputAndClearsStaleBMI",
+        "testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit",
         "testDirectDocumentDetailRetainsDeepScrollAndActionsAcrossForeground",
         "testFailedCatalogueCodeResendReturnsToEmailAndClearsCode",
         "testFavoriteRemovalLabelsDistinguishIdenticalPresentationsByOriginalDCI",
         "testFavoritesBackupNeedsConfirmationAndPersistsOnlyApprovedEntries",
         "testHighCardinalityCatalogueFiltersReachDimensionsDirectlyAndClearAcrossDimensions",
-        "testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord",
         "testMedicationDetailOffersGenericReferenceAndCopiesSelectedExactCIM",
         "testPrivateCatalogueSignOutClearsResultsAndFilters",
+        "testRecoveredCatalogueAtAccessibilityXXXLShowsFirstResultStatusAndSingleWarning",
         "testVerifiedProductDocumentsOpenExactSyntheticTargetsWithoutNetwork"
       ]
     },
@@ -87,16 +90,17 @@
         "testCompletePresentationSearchMatchesConnectorFormPhraseInMainField",
         "testDemoCatalogueSignOutRefreshesUnfilteredNonemptyQuery",
         "testDevelopmentBSAUsesMostellerFixture",
-        "testDevelopmentClearanceUsesExplicitWeightConventionAndUnindexedUnit",
         "testDevelopmentEGFRUsesSelectedCoefficientAndIndexedUnit",
         "testFictionalCataloguePreservesSearchWhenGoingBackAtAccessibilityXXXL",
         "testFictionalCatalogueSearchBackAndFavoriteSurvivesRelaunch",
         "testIdenticalCatalogueRowsOpenAndSaveDistinctProducts",
+        "testInteractionPreviewRequiresOptInAndDisplaysFictionalRecord",
         "testMedicationDetailRejectsUnsupportedCIMNavigationButPreservesExactCopy",
         "testMedicationDetailSeparatesOfficialDocumentTypesAndKeepsCIMFallback",
         "testNoDocumentDetailRetainsDeepScrollAndActionsAcrossForeground",
         "testNormalLaunchDoesNotOfferFictionalCatalogue",
-        "testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue"
+        "testSharedPeerDeadlineRefreshesDirectDocumentRowWithoutReopeningCatalogue",
+        "testVerifiedCatalogueAtAccessibilityXXXLShowsFirstResultAndSingleWarning"
       ]
     }
   ]

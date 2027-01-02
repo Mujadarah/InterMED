@@ -23,6 +23,29 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testMissingPayloadPublicationShowsValidatedManifestGenerationDateOnly() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let raw = "2025-12-31T23:00:00.121+00:00"
+        let (manifest, data) = try identityFixture(publication: raw, payloadPublishedAt: ["status": "missing"])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                          loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                          clock: { instant })
+        let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                            clock: { instant })
+        for approved in [try await first.openOrDownload(), try await offline.openOrDownload()] {
+            XCTAssertEqual(approved?.publication.publishedAt, .missing)
+            XCTAssertEqual(approved?.publication.upstreamPublishedAt, .missing)
+            XCTAssertEqual(approved?.generationPublishedAt, .present(raw))
+            XCTAssertEqual(approved?.manifest.upstreamPublicationDate, "manifest only")
+        }
+    }
+
     func testFirstLaunchDownloadsApprovedCatalogueAndColdReopenUsesOnlyCache() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture(publication: "2025-12-31T23:00:00.121+00:00")
@@ -37,11 +60,19 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
                                           clock: { instant })
         let initial = try await first.openOrDownload()
         XCTAssertEqual(initial?.manifest.identity, manifest.identity)
+        XCTAssertNotEqual(initial?.manifest.publicationDate, initial?.publication.publishedAt.value)
+        XCTAssertEqual(initial?.publication.publishedAt, .present("2026-01-01T00:00:00Z"))
+        XCTAssertEqual(initial?.publication.upstreamPublishedAt, .missing)
+        XCTAssertEqual(initial?.manifest.upstreamPublicationDate, "manifest only")
         XCTAssertEqual(initial?.search("FICT-CIM-0001").matches.count, 1)
         let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
                                             clock: { instant })
         let reopened = try await offline.openOrDownload()
         XCTAssertEqual(reopened?.manifest.identity, manifest.identity)
+        XCTAssertNotEqual(reopened?.manifest.publicationDate, reopened?.publication.publishedAt.value)
+        XCTAssertEqual(reopened?.publication.publishedAt, .present("2026-01-01T00:00:00Z"))
+        XCTAssertEqual(reopened?.publication.upstreamPublishedAt, .missing)
+        XCTAssertEqual(reopened?.manifest.upstreamPublicationDate, "manifest only")
         XCTAssertEqual(reopened?.search("FICT-CIM-0001").matches.count, 1)
         let disabled = NativeCatalogueRuntime(directory: directory, grants: [], loader: NoDownloadExpected(),
                                              clock: { instant })
@@ -393,8 +424,9 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let previousTime = instant.addingTimeInterval(-3600)
         let activeTime = instant
-        let previous = try identityFixture()
-        let active = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z")
+        let previous = try identityFixture(sourceDate: ["status": "unknown", "reason": "source-marked-unknown"])
+        let active = try identityFixture(generation: 2, publication: "2026-01-01T00:00:00Z",
+                                         sourceDate: ["status": "present", "value": "31.12.2025"])
         XCTAssertNotEqual(previous.0.identity, active.0.identity)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -416,6 +448,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let latest = try await beforeCorruption.current()
         XCTAssertEqual(latest?.manifest.identity, active.0.identity)
         XCTAssertEqual(latest?.recoveredPrevious, false)
+        XCTAssertEqual(latest?.publication.upstreamPublishedAt, .present("31.12.2025"))
 
         // Recover using local bytes alone; no network or trusted build grants.
         try Data("corrupt synthetic generation".utf8)
@@ -425,6 +458,9 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         let recovered = try await cold.current()
         XCTAssertEqual(recovered?.manifest.identity, previous.0.identity)
         XCTAssertEqual(recovered?.recoveredPrevious, true)
+        XCTAssertEqual(recovered?.publication.publishedAt, .present("2026-01-01T00:00:00Z"))
+        XCTAssertNotEqual(recovered?.manifest.publicationDate, recovered?.publication.publishedAt.value)
+        XCTAssertEqual(recovered?.publication.upstreamPublishedAt, .unknown(reason: "source-marked-unknown"))
         XCTAssertEqual(recovered?.search("FICT-CIM-0001").matches.count, 1)
 
         let afterRevocation = NativeCatalogueRuntime(directory: directory, grants: [grant(active.0)],
@@ -677,11 +713,14 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
 
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
                                  overrideName: String? = nil, syntheticProductCount: Int? = nil,
-                                 includeDirectLink: Bool = false)
+                                 includeDirectLink: Bool = false, sourceDate: [String: String]? = nil,
+                                 payloadPublishedAt: [String: String]? = nil)
         throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
+        if let sourceDate { root["datasetVersions"]?[0]["upstreamPublishedAt"] = sourceDate }
+        if let payloadPublishedAt { root["datasetVersions"]?[0]["publishedAt"] = payloadPublishedAt }
         let removed = ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
                        "marketingAuthorizationHolders", "regulatoryDocuments"]
         for key in removed { root[key] = [] }
@@ -800,6 +839,7 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
             "schemaVersion": "medication-catalogue-1", "minimumClientVersion": "0.0.0",
             "checksum": appleCatalogueDigest(bytes), "recordCounts": encodedCounts,
             "status": "published", "importedAt": "2026-01-01T00:00:00Z", "publishedAt": publication,
+            "upstreamPublishedAt": "manifest only",
             "coverage": "Synthetic identity test", "rightsApprovalReference": rights, "clinicalReviewReference": review
         ]
         let manifest = try ShellTestCatalogueTransport().decodeManifest(JSONSerialization.data(withJSONObject: ["rows": [row]]))

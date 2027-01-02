@@ -156,6 +156,20 @@ public struct CatalogueDisplayRecord: Equatable, Identifiable, Sendable {
     }
 }
 
+/// Publication evidence belongs to the checked payload, independently of transport timestamps.
+public struct CataloguePublicationEvidence: Equatable, Sendable {
+    public let publishedAt: CatalogueDisplayField
+    public let upstreamPublishedAt: CatalogueDisplayField
+
+    init(validatedSnapshot snapshot: [String: [[String: Any]]]) throws {
+        guard let versions = snapshot["datasetVersions"], versions.count == 1, let version = versions.first else {
+            throw CatalogueSnapshotReferences.Failure.malformedIdentity
+        }
+        publishedAt = try CatalogueDisplayProjection.field(version["publishedAt"])
+        upstreamPublishedAt = try CatalogueDisplayProjection.field(version["upstreamPublishedAt"])
+    }
+}
+
 /// Projection requires the same checked shape and relationships used in the
 /// downloader. It does not grant stored or shown use of the catalogue.
 struct CatalogueDisplayProjection: Sendable {
@@ -876,7 +890,7 @@ struct CatalogueDisplayProjection: Sendable {
         return date.timeIntervalSince1970 + TimeInterval(millisecond) / 1000
     }
 
-    private static func field(_ object: Any?) throws -> CatalogueDisplayField {
+    fileprivate static func field(_ object: Any?) throws -> CatalogueDisplayField {
         if let row = object as? [String: Any], let status = row["status"] as? String {
             switch status {
             case "present":

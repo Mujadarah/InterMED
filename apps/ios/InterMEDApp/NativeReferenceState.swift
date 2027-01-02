@@ -68,6 +68,25 @@ final class NativeReferenceState {
     private(set) var catalogueIsUpdating = false
     private(set) var catalogueLoadStage: NativeCatalogueLoadStage?
     private(set) var catalogueProblem = false
+    private(set) var isRefreshingCatalogue = false
+    private var failedRefreshRevision: UUID?
+
+    // Settings manages the official copy even while lookup displays a demo.
+    var retainedOfficialCatalogue: Bool {
+        guard let officialSnapshot, officialSnapshot.isCurrentlyAccessible else { return false }
+        return failedRefreshRevision == officialSnapshot.accessRevision
+    }
+
+    var showingRetainedCatalogue: Bool {
+        guard let snapshot, !snapshot.isDemo, snapshot.isCurrentlyAccessible else { return false }
+        return failedRefreshRevision == snapshot.accessRevision
+    }
+
+    private func clearCatalogueFeedback() {
+        catalogueProblem = false
+        failedRefreshRevision = nil
+    }
+
     private(set) var localDataIsClearing = false
     var showsClearError = false
     private var officialSnapshot: NativeCatalogueSnapshot?
@@ -268,6 +287,7 @@ final class NativeReferenceState {
         hasPrivateSession = false
         hasCatalogueGrant = false
         officialSnapshot = nil
+        clearCatalogueFeedback()
         invalidateCatalogueSearchState(query: query)
         if !isDemoSelected { snapshot = nil }
         signIn = CatalogueSignIn()
@@ -317,6 +337,7 @@ final class NativeReferenceState {
     func openOfficial(currentQuery: @MainActor () -> String) async {
         guard !didOpenOfficial, !catalogueIsUpdating, !localDataIsClearing, let runtime else { return }
         didOpenOfficial = true
+        clearCatalogueFeedback()
         catalogueIsUpdating = true
         catalogueLoadStage = nil
         defer {
@@ -345,9 +366,11 @@ final class NativeReferenceState {
     func refreshOfficial(query: String) async {
         guard let runtime, !catalogueIsUpdating else { return }
         catalogueIsUpdating = true
-        catalogueProblem = false
+        isRefreshingCatalogue = true
+        clearCatalogueFeedback()
         catalogueLoadStage = nil
         defer {
+            isRefreshingCatalogue = false
             catalogueIsUpdating = false
             catalogueLoadStage = nil
         }
@@ -367,11 +390,13 @@ final class NativeReferenceState {
         } catch {
             catalogueProblem = true
             officialSnapshot = (try? await runtime.current()).map(NativeCatalogueSnapshot.init)
+            failedRefreshRevision = officialSnapshot?.accessRevision
         }
         if !isDemoSelected { snapshot = officialSnapshot; search(query) }
         hasCatalogueGrant = await runtime.hasCurrentGrant
         hasPrivateSession = await privateSessionIsActive
         if !hasCatalogueGrant {
+            failedRefreshRevision = nil
             officialSnapshot = nil
             invalidateCatalogueSearchState(query: query)
             if !isDemoSelected { snapshot = nil }
@@ -412,6 +437,7 @@ final class NativeReferenceState {
         let sessionEnded = hadPrivateSession && !hasPrivateSession
         guard catalogueInvalidated || sessionEnded else { return }
         officialSnapshot = nil
+        clearCatalogueFeedback()
         invalidateCatalogueSearchState(query: query)
         if !isDemoSelected { snapshot = nil }
         if let runtime { hasCatalogueGrant = await runtime.hasCurrentGrant }
@@ -552,13 +578,13 @@ final class NativeReferenceState {
         isDemoSelected = false
         snapshot = nil
         officialSnapshot = nil
+        clearCatalogueFeedback()
         invalidateCatalogueSearchState()
         do {
             try await runtime?.clearLocalCatalogue()
             let empty = LocalPreferences()
             try store.save(empty)
             preferences = empty
-            catalogueProblem = false
             return true
         } catch {
             showsClearError = true

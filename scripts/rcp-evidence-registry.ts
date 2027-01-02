@@ -1290,7 +1290,10 @@ function buildCandidateForMatch(
     ? effectiveIdentityStatus(sourceEntry)
     : null;
   const targetCrosswalkStatus = effectiveIdentityStatus(match.entry);
+  // An exact combination identity does not establish ingredient attribution.
+  const combinationSource = sourceEntry?.kind === 'combination';
   const canPair =
+    !combinationSource &&
     singleSourceIngredient !== null &&
     sourceEntry !== undefined &&
     sourceCrosswalkStatus !== 'unsupported' &&
@@ -1298,6 +1301,7 @@ function buildCandidateForMatch(
     targetCrosswalkStatus !== 'unsupported' &&
     match.entry.kind !== 'unresolved';
   const status: RcpEvidenceClaimStatus =
+    !combinationSource &&
     sourceCrosswalkStatus === 'exact-authority' &&
     targetCrosswalkStatus === 'exact-authority'
       ? baseStatus

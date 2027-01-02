@@ -9,6 +9,11 @@ struct DevelopmentCalculatorsView: View {
     @State private var result: Engine.Result?
     @State private var confirmations: Set<Engine.Confirmation> = []
     @State private var validationMessage: String?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case age, weight, height, creatinine
+    }
 
     private struct Draft: Equatable {
         var formula = Engine.Formula.bmi
@@ -40,16 +45,16 @@ struct DevelopmentCalculatorsView: View {
                 }
                 .pickerStyle(.navigationLink)
                 .accessibilityIdentifier("calculator-formula-picker")
-                numberField("Vârsta (ani)", text: $draft.age).accessibilityIdentifier("calculator-input-age")
+                numberField("Vârsta (ani)", text: $draft.age, field: .age).accessibilityIdentifier("calculator-input-age")
                 if draft.formula != .egfr {
-                    numberField("Greutate", text: $draft.weight).accessibilityIdentifier("calculator-input-weight")
+                    numberField("Greutate", text: $draft.weight, field: .weight).accessibilityIdentifier("calculator-input-weight")
                     unitPicker("Unitatea greutății", options: ["kg", "lb"], selection: $draft.weightUnit)
                 }
                 if draft.formula == .bmi || draft.formula == .bsa {
-                    numberField("Înălțime", text: $draft.height).accessibilityIdentifier("calculator-input-height")
+                    numberField("Înălțime", text: $draft.height, field: .height).accessibilityIdentifier("calculator-input-height")
                     unitPicker("Unitatea înălțimii", options: ["cm", "m", "in"], selection: $draft.heightUnit)
                 } else {
-                    numberField("Creatinină serică", text: $draft.creatinine).accessibilityIdentifier("calculator-input-creatinine")
+                    numberField("Creatinină serică", text: $draft.creatinine, field: .creatinine).accessibilityIdentifier("calculator-input-creatinine")
                     unitPicker("Unitatea creatininei", options: ["mg/dL", "µmol/L"], selection: $draft.creatinineUnit)
                     Picker("Coeficientul folosit de formulă", selection: $draft.sex) {
                         Text("Alege").tag("")
@@ -125,9 +130,10 @@ struct DevelopmentCalculatorsView: View {
         }
     }
 
-    private func numberField(_ title: LocalizedStringKey, text: Binding<String>) -> some View {
+    private func numberField(_ title: LocalizedStringKey, text: Binding<String>, field: Field) -> some View {
         TextField(title, text: text)
             .keyboardType(.decimalPad)
+            .focused($focusedField, equals: field)
     }
 
     private func unitPicker(_ title: LocalizedStringKey, options: [String], selection: Binding<String>) -> some View {
@@ -176,6 +182,7 @@ struct DevelopmentCalculatorsView: View {
     }
 
     private func calculate() {
+        focusedField = nil
         result = nil
         validationMessage = nil
         do {
