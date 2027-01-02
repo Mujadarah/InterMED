@@ -90,6 +90,8 @@ private struct RecoveryFixtureDefinition {
     let generationID: String
     let version: String
     let publication: String
+    // Payload-only publication evidence; the manifest keeps `publication`.
+    let payloadPublication: String?
     let upstreamPublication: String?
     let schema: String
     let sourceID: String
@@ -111,7 +113,7 @@ private func completedRecoveryFixtureSnapshot(base: [String: [[String: Any]]],
     snapshot["datasetVersions"] = [[
         "id": definition.generationID, "dataset": "anmdmr", "sourceIds": [definition.sourceID],
         "upstreamVersion": ["status": "missing"],
-        "version": definition.version, "publishedAt": ["status": "present", "value": definition.publication],
+        "version": definition.version, "publishedAt": definition.payloadPublication.map(recoveryFixtureEvidence) ?? ["status": "missing"],
         "upstreamPublishedAt": definition.upstreamPublication.map(recoveryFixtureEvidence) ?? ["status": "missing"],
         "importedAt": definition.publication,
         "schemaVersion": definition.schema,
@@ -320,7 +322,8 @@ extension NativeCatalogueRuntime {
         ]]
         let baseSnapshot = snapshot
         let initialDefinition = RecoveryFixtureDefinition(
-            generationID: generationID, version: version, publication: publication, upstreamPublication: nil, schema: schema,
+            generationID: generationID, version: version, publication: publication, payloadPublication: nil,
+            upstreamPublication: nil, schema: schema,
             sourceID: sourceID, rights: rights, review: review, coverage: coverage,
             validUntil: validUntil, permitsDirectLinks: includeDirectLinkProduct
         )
@@ -329,7 +332,8 @@ extension NativeCatalogueRuntime {
         if includeRefreshGeneration {
             let refreshedDefinition = RecoveryFixtureDefinition(
                 generationID: generationID + "-refresh", version: version + "-refresh",
-                publication: refreshedPublication, upstreamPublication: "2025-12-31", schema: schema,
+                publication: refreshedPublication, payloadPublication: refreshedPublication,
+                upstreamPublication: "2025-12-31", schema: schema,
                 sourceID: sourceID, rights: rights,
                 review: review, coverage: coverage, validUntil: validUntil,
                 permitsDirectLinks: includeDirectLinkProduct

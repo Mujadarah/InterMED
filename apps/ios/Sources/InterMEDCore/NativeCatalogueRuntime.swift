@@ -26,6 +26,12 @@ public struct NativeApprovedCatalogue: Sendable {
     private let clock: @Sendable () -> Date
     private let display: CatalogueDisplayProjection
 
+    /// InterMED's own generation publication: the raw manifest value that
+    /// `checkedSnapshot` matched to the stored stamp. Never a source date.
+    public var generationPublishedAt: CatalogueDisplayField {
+        manifest.publicationDate.map(CatalogueDisplayField.present) ?? .missing
+    }
+
     fileprivate init(manifest: NativeCatalogueManifest, publication: CataloguePublicationEvidence, recoveredPrevious: Bool,
                      validUntil: Date, clock: @escaping @Sendable () -> Date, display: CatalogueDisplayProjection) {
         self.validUntil = validUntil

@@ -606,7 +606,7 @@ private struct InterMEDHome: View {
 
     private func publicationDetails(_ approved: NativeApprovedCatalogue) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.publication.publishedAt))
+            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.generationPublishedAt))
             Text(verbatim: "Versiune: " + approved.manifest.version)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -1801,7 +1801,7 @@ private struct InterMEDHome: View {
                     if let snapshot = catalogue.snapshot, snapshot.isCurrentlyAccessible {
                         LabeledContent("Versiune", value: snapshot.version)
                         if let approved = snapshot.approved {
-                            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.publication.publishedAt))
+                            Text(verbatim: "Publicat de InterMED: " + publicationText(approved.generationPublishedAt))
                                 .fixedSize(horizontal: false, vertical: true)
                             Text(verbatim: "Data publicării la sursă: " + publicationText(approved.publication.upstreamPublishedAt))
                                 .fixedSize(horizontal: false, vertical: true)

@@ -23,6 +23,29 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testMissingPayloadPublicationShowsValidatedManifestGenerationDateOnly() async throws {
+        let instant = Date(timeIntervalSince1970: 1_767_225_600)
+        let raw = "2025-12-31T23:00:00.121+00:00"
+        let (manifest, data) = try identityFixture(publication: raw, payloadPublishedAt: ["status": "missing"])
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let grant = ShellTestCatalogueApproval(generationID: manifest.identity, checksum: manifest.checksum,
+                                              rightsReference: "fictional-rights-v1", clinicalReviewReference: "fictional-review-v1",
+                                              validUntil: instant.addingTimeInterval(100))
+        let first = NativeCatalogueRuntime(directory: directory, grants: [grant],
+                                          loader: FirstDownload(candidate: .init(manifest: manifest, payload: data)),
+                                          clock: { instant })
+        let offline = NativeCatalogueRuntime(directory: directory, grants: [grant], loader: NoDownloadExpected(),
+                                            clock: { instant })
+        for approved in [try await first.openOrDownload(), try await offline.openOrDownload()] {
+            XCTAssertEqual(approved?.publication.publishedAt, .missing)
+            XCTAssertEqual(approved?.publication.upstreamPublishedAt, .missing)
+            XCTAssertEqual(approved?.generationPublishedAt, .present(raw))
+            XCTAssertEqual(approved?.manifest.upstreamPublicationDate, "manifest only")
+        }
+    }
+
     func testFirstLaunchDownloadsApprovedCatalogueAndColdReopenUsesOnlyCache() async throws {
         let instant = Date(timeIntervalSince1970: 1_767_225_600)
         let (manifest, data) = try identityFixture(publication: "2025-12-31T23:00:00.121+00:00")
@@ -690,12 +713,14 @@ final class NativeCatalogueRuntimeTests: XCTestCase {
 
     private func identityFixture(generation: Int = 1, publication: String = "2025-12-31T23:00:00Z",
                                  overrideName: String? = nil, syntheticProductCount: Int? = nil,
-                                 includeDirectLink: Bool = false, sourceDate: [String: String]? = nil)
+                                 includeDirectLink: Bool = false, sourceDate: [String: String]? = nil,
+                                 payloadPublishedAt: [String: String]? = nil)
         throws -> (NativeCatalogueManifest, Data) {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "synthetic-catalogue", withExtension: "fixture",
                                                  subdirectory: "Fixtures"))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: [[String: Any]]])
         if let sourceDate { root["datasetVersions"]?[0]["upstreamPublishedAt"] = sourceDate }
+        if let payloadPublishedAt { root["datasetVersions"]?[0]["publishedAt"] = payloadPublishedAt }
         let removed = ["activeIngredients", "medicationIngredients", "atcCodes", "manufacturers",
                        "marketingAuthorizationHolders", "regulatoryDocuments"]
         for key in removed { root[key] = [] }
